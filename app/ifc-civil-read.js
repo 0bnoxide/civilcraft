@@ -173,23 +173,30 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   // Slice 2: which foot. A feet project's own (foot: units.js footOf); a fresh one takes the file's, international or US survey
   const fileFoot = Math.abs(fileUnit - FOOT_M.ft) < 1e-12 ? 'ft' : Math.abs(fileUnit - FOOT_M.ftUS) < 1e-12 ? 'ftUS' : null;
   const pf = pu === 'm' ? null : units ? (foot === 'ft' ? 'ft' : 'ftUS') : fileFoot || 'ftUS';
-  const k = fileUnit / (pf ? FOOT_M[pf] : M_PER[pu]);   // file units → project units
+  const projectUnit = pf ? FOOT_M[pf] : M_PER[pu];
+  const k = fileUnit / projectUnit;   // file units → CivilCraft project units
   if (pf && fileFoot && fileFoot !== pf) notes.push(t('ifc.in.foot', { file: t('units.foot.' + fileFoot), project: t('units.foot.' + pf) }));
   const P = props(f, g), N = nests(f, g), raw = String(f.fileSchema || '').toUpperCase();
   // the file's local coordinates → project coordinates
   const geo = g.georef();
+  // The map conversion matrix already applies the model-to-map scale. Its result is in the target map unit.
+  const mapToProject = (geo?.mapUnit ?? fileUnit) / projectUnit;
   let toProject, rot = 0, sc = 1;
   if (geo) {
     rot = geo.rotation; sc = geo.scale || 1;
     const M = geo.matrix;
-    toProject = (x, y, z = 0) => [(M[0] * x + M[4] * y + M[8] * z + M[12]) * k, (M[1] * x + M[5] * y + M[9] * z + M[13]) * k, (M[2] * x + M[6] * y + M[10] * z + M[14]) * k];
+    toProject = (x, y, z = 0) => [
+      (M[0] * x + M[4] * y + M[8] * z + M[12]) * mapToProject,
+      (M[1] * x + M[5] * y + M[9] * z + M[13]) * mapToProject,
+      (M[2] * x + M[6] * y + M[10] * z + M[14]) * mapToProject,
+    ];
   } else {
     const site = f.ofType('IFCSITE')[0], cc = site !== undefined ? P.get(site)?.CadCraft_Site : null;
     const ox = fin(cc?.OriginEasting) ? cc.OriginEasting : 0, oy = fin(cc?.OriginNorthing) ? cc.OriginNorthing : 0;
     toProject = (x, y, z = 0) => [(x + ox) * k, (y + oy) * k, z * k];
   }
   const out = { schema: raw.startsWith('IFC4X1') ? 'IFC4X1' : f.schemaName, fileUnit, units: pu, foot: pf, georef: geo ? { crs: geo.crs?.name || '', eastings: geo.eastings, northings: geo.northings, height: geo.height, rotation: rot, scale: sc } : null, alignments: [], surfaces: [], refs: [], counts: { alignments: 0, surfaces: 0, refs: 0, triangles: 0 }, notes };
-  const LEN = sc * k;   // a length in the file → project units
+  const LEN = sc * mapToProject;   // a map-scaled local length → project units
   const used = new Set();   // products read as alignments or surfaces (not repeated as reference elements)
 
   // 0.7.1 71.24: the design speed and class CivilCraft wrote (CadCraft_Alignment)
@@ -223,7 +230,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
 
   // ---- IFC 4.3: layouts
   const segsOf = (layout) => (N.get(layout) || []).map((s) => g.ref(g.a(s, 'DesignParameters'))).filter((x) => x !== null);
-  const vSegsOf = (lay) => segsOf(lay).map((dp) => ({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * sc + (geo?.height || 0)) * k, g0: g.num(g.a(dp, 'StartGradient'), 0), g1: g.num(g.a(dp, 'EndGradient'), 0) }));
+  const vSegsOf = (lay) => segsOf(lay).map((dp) => ({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * sc + (geo?.height || 0)) * mapToProject, g0: g.num(g.a(dp, 'StartGradient'), 0), g1: g.num(g.a(dp, 'EndGradient'), 0) }));
   // Slice 4: child alignments (IFC 4.3 "reusing horizontal layout": an IfcAlignment aggregated to another, nesting only a vertical
   // layout) are the parent's other design profiles
   const childrenOf = new Map(), hasLayout = (al, tp) => (N.get(al) || []).some((x) => g.t(x) === tp);
@@ -319,7 +326,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     }
     if (vt !== null) for (const segId of g.refs(f.params(vt)[0])) {
       const tp = f.type(segId), q = f.params(segId);
-      const d0 = g.num(q[3], 0) * LEN - start, len = g.num(q[4], 0) * LEN, z0 = (g.num(q[5], 0) * sc + (geo?.height || 0)) * k, g0 = g.num(q[6], 0);
+      const d0 = g.num(q[3], 0) * LEN - start, len = g.num(q[4], 0) * LEN, z0 = (g.num(q[5], 0) * sc + (geo?.height || 0)) * mapToProject, g0 = g.num(q[6], 0);
       if (tp === 'IFCALIGNMENT2DVERSEGLINE') v.push({ type: 'CONSTANTGRADIENT', d0, len, z0, g0, g1: g0 });
       else { const conv = g.bool(q[8], false), Rv = g.num(q[7], 1) * LEN; v.push({ type: tp === 'IFCALIGNMENT2DVERSEGPARABOLICARC' ? 'PARABOLICARC' : 'CIRCULARARC', d0, len, z0, g0, g1: g0 + (conv ? -1 : 1) * (len / Rv) }); }
     }

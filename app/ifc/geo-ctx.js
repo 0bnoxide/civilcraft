@@ -13,7 +13,7 @@
  *   g.axis2(id) / g.axis2d(id) / g.operator(id)    matrices of the placement entities
  *   g.note(text)  a note for the report (each text once)
  *   g.georef()   IfcMapConversion (+ Scaled) / IfcRigidOperation → { kind, crs, eastings, northings, height, xAxis,
- *                rotation (radians from map east to the model's x axis), scale, matrix (model units → map) } | null
+ *                rotation (radians from map east to the model's x axis), scale, mapUnit (metres per declared map unit), matrix (model units → map) } | null
  */
 
 import { I4, mul, frame, norm, cross, dot, sub, scale, perp } from './geo-math.js';
@@ -268,6 +268,9 @@ GeoCtx.prototype.georef = function georef() {
     const e = this.num(this.a(op, 'FirstCoordinate'), 0), n = this.num(this.a(op, 'SecondCoordinate'), 0), h = this.num(this.a(op, 'Height'), 0);
     return { kind: 'rigid', crs, eastings: e, northings: n, height: h, xAxis: [1, 0], rotation: 0, scale: 1, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, e, n, h, 1] };
   }
+  const unit = crsId === null ? null : this.ref(this.a(crsId, 'MapUnit'));
+  const factor = unit !== null && this.enm(this.a(unit, 'UnitType')) === 'LENGTHUNIT' ? this.unitFactor(unit, 'METRE') : null;
+  const mapUnit = Number.isFinite(factor) && factor > 0 ? factor : null;
   const e = this.num(this.a(op, 'Eastings'), 0), n = this.num(this.a(op, 'Northings'), 0), h = this.num(this.a(op, 'OrthogonalHeight'), 0);
   let ax = this.num(this.a(op, 'XAxisAbscissa'), 1), ay = this.num(this.a(op, 'XAxisOrdinate'), 0);
   const l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l;
@@ -277,7 +280,7 @@ GeoCtx.prototype.georef = function georef() {
   const sy = this.num(this.a(op, 'FactorY'), s), sz = this.num(this.a(op, 'FactorZ'), s);
   // map = (E, N, H) + R(θ) · S · model, θ from the map's east axis to the model's x axis
   const m = [ax * s, ay * s, 0, 0, -ay * sy, ax * sy, 0, 0, 0, 0, sz, 0, e, n, h, 1];
-  return { kind: 'map-conversion', crs, eastings: e, northings: n, height: h, xAxis: [ax, ay], rotation: Math.atan2(ay, ax), scale: s, matrix: m };
+  return { kind: 'map-conversion', crs, eastings: e, northings: n, height: h, xAxis: [ax, ay], rotation: Math.atan2(ay, ax), scale: s, mapUnit, matrix: m };
 };
 
 /** IFC IfcFirstProjAxis: X projected into the plane normal to Z (default (1,0,0), or (0,1,0) when Z is X). */
