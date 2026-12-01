@@ -123,6 +123,9 @@ try {
     const rf = RD.applyIfcImport(full, back, { eg: 0, refs: true, file: 'more.ifc' });
     ok(rf.kept === 1 && rf.left === 1 && full.state.moreSurfaces.length === PJ.MAX_MORE_SURFACES && names(full).at(-1) === 'FG Top', 'room for one: FG Top kept, Datum 2019 not', rf);
     ok(full.ifcRefs.filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'Datum 2019', 'Datum 2019 shown as reference (FG Top is drawn from the project)', full.ifcRefs.map((x) => x.name));
+    // a new ground chosen from the file: the old ground's name is no longer the project's, so a file surface of that name is kept
+    const swap = site(), rs = RD.applyIfcImport(swap, back, { eg: 1, refs: true, file: 'more.ifc' });
+    ok(swap.state.surface.name === 'FG Top' && !rs.dup && JSON.stringify(names(swap)) === JSON.stringify(['EG survey', 'Datum 2019']), 'FG Top made the ground: EG survey from the file kept, not skipped as the replaced ground', { rs, n: names(swap) });
     // keep: false (the IFC of a project-file pair, shown as reference only): as before, no surface kept
     const pair = site(), rp = RD.applyIfcImport(pair, back, { eg: -1, refs: true, keep: false, file: 'more.ifc' });
     ok(!rp.kept && !pair.state.moreSurfaces && pair.ifcRefs.filter((x) => x.cls === 'surface').length === 3 && !pair.undoStack.length, 'keep: false: all three shown as reference, the project unchanged', rp);

@@ -421,7 +421,8 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   const s = project.state, added = [];
   // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for; one whose
   // name the project already has is skipped (the same file opened again), not added twice
-  const have = new Set([...(s.surface.tin ? [s.surface.name] : []), ...(s.moreSurfaces || []).map((x) => x.name)]);
+  const ground = eg >= 0 ? r.surfaces[eg]?.name.slice(0, 120) : s.surface.tin ? s.surface.name : null;   // the ground after the import
+  const have = new Set([...(ground != null ? [ground] : []), ...(s.moreSurfaces || []).map((x) => x.name)]);
   const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), fresh = keep ? others.filter((x) => !have.has(x.name.slice(0, 120))) : others;
   const kept = keep ? fresh.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
   const change = (st) => {
