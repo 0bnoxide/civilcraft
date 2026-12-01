@@ -336,7 +336,7 @@ function init(root) {
   // 0.4 V14: feature lines (features-ui.js)
   const flUi = createFeatures({ el, project: () => ST.project, units, say, numInput, row,
     select: (x) => { ST.sel = x; ST.selPvi = -1; ST.picked.clear(); refresh(); }, command, eg: () => eg().surface,
-    hot: setHot, pickBtn, armPick, graded: () => graded().surface });   // 0.10.1 #1970
+    hot: setHot, pickBtn, armPick, graded: () => graded().surface, redraw: () => view.invalidate() });   // 0.10.1 #1970
   const drUi = createDrainage({ el, root, download, fileStem, project: () => ST.project, units, numInput, row, say,   // 0.4 V19/V20
     select: (x) => { ST.picked.clear(); ST.sel = x; ST.selPvi = -1; refresh(); }, refresh: () => refresh(), tool: (x) => { if (ST.tool !== x) setTool(x); } });
   const seUi = createSewer({ el, project: () => ST.project, units, numInput, row, say,   // 0.6 LC.16 S1

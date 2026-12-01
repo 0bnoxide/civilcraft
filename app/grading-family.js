@@ -1,0 +1,190 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+import { samples } from './feature-grade.js';
+import { cutSection } from './terrain-section.js';
+import { clipConvex, polyArea } from './tin.js';
+import { cleanText } from './project-rows.js';
+
+export const MAX_GRADING_STEPS = 8;
+const MAX_STATIONS = 512;
+export const MAX_GRADING_TIN_POINTS = MAX_STATIONS * (MAX_GRADING_STEPS + 2);
+export const MAX_GRADING_TIN_FACES = (MAX_STATIONS - 1) * (MAX_GRADING_STEPS + 1) * 2;
+const XY_EPS = 1e-8;
+const Z_EPS = 1e-8;
+const xyz = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
+  && Math.abs(p.x) < 1e9 && Math.abs(p.y) < 1e9 && Math.abs(p.z) < 1e6;
+const positive = (x) => Number.isFinite(x) && x > 0;
+const familyTargetId = (id) => id === 'eg' || /^ts\d{1,16}$/.test(id);
+
+export function cleanGradingRecipe(input) {
+  if (!input || typeof input.name !== 'string') return null;
+  const { targetId, side, steps, cut, fill } = input;
+  const name = cleanText(input.name, 120).trim();
+  if (!name || typeof targetId !== 'string' || !familyTargetId(targetId) || (side !== 1 && side !== -1)
+    || !positive(cut) || !positive(fill) || !Array.isArray(steps) || !steps.length || steps.length > MAX_GRADING_STEPS) return null;
+  for (const step of steps) {
+    if (!step || !positive(step.width) || step.width <= XY_EPS
+      || (step.mode !== 'slope' && step.mode !== 'delta') || !Number.isFinite(step.value)) return null;
+  }
+  return { name, targetId, side, steps: steps.map(({ width, mode, value }) => ({ width, mode, value })), cut, fill };
+}
+
+export function gradingParentProblem(parent) {
+  if (!Array.isArray(parent?.pts) || parent.closed || parent.pts.length < 2 || parent.pts.some((p) => !xyz(p) || p.b)) return 'parent';
+  if (parent.pts.length > MAX_STATIONS) return 'stations';
+  if (parent.pts.some((p, i, pts) => i && Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) <= XY_EPS)) return 'fold';
+  return null;
+}
+
+const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+const sameXY = (a, b) => a.x === b.x && a.y === b.y;
+const lerp = (a, b, t) => a + (b - a) * t;
+
+export function buildGradingFamily(parent, recipe, ground) {
+  const result = { problem: gradingParentProblem(parent), offsets: [], ties: [], tin: null };
+  if (result.problem) return result;
+  const vertices = samples(parent).map(({ d, x, y, z, nx, ny, m, sharp }) =>
+    ({ d, x, y, z, dx: recipe.side * nx * m, dy: recipe.side * ny * m, sharp }));
+  if (vertices.length !== parent.pts.length || vertices.some((v) => v.sharp)) return { ...result, problem: 'fold' };
+
+  const stations = [vertices[0]];
+  // shortcut: fixed station spacing at 1/40 of the parent length. Add spacing controls when families need denser ties.
+  const spacing = vertices.at(-1).d / 40;
+  for (let i = 1; i < vertices.length; i++) {
+    const a = vertices[i - 1], b = vertices[i];
+    const count = Math.max(1, Math.ceil((b.d - a.d) / spacing - 1e-9));
+    if (stations.length + count > MAX_STATIONS) return { ...result, problem: 'stations' };
+    // Interpolate between mitres so the inner offsets follow the segment without doubling back at each sample.
+    for (let j = 1; j < count; j++) {
+      const u = j / count;
+      stations.push({ d: lerp(a.d, b.d, u), x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u),
+        z: lerp(a.z, b.z, u), dx: lerp(a.dx, b.dx, u), dy: lerp(a.dy, b.dy, u) });
+    }
+    stations.push(b);
+  }
+  const parentLine = stations.map(({ x, y, z }) => ({ x, y, z }));
+  let width = 0, rise = 0;
+  for (const step of recipe.steps) {
+    width += step.width;
+    rise += step.mode === 'delta' ? step.value : step.width * (step.value / 100);
+    const offset = stations.map((s) => ({ x: s.x + s.dx * width, y: s.y + s.dy * width, z: s.z + rise }));
+    if (!offset.every(xyz)) return { ...result, problem: 'numbers' };
+    result.offsets.push(offset);
+  }
+  if (!ground) return { ...result, problem: 'surface' };
+
+  const outer = result.offsets.at(-1);
+  result.ties = stations.map((s, i) => tieAt(ground, outer[i], s, recipe));
+  if (result.ties.some((tie) => !tie.point)) return { ...result, problem: 'ties' };
+  const daylight = result.ties.map((tie) => tie.point);
+  const mesh = stripTin([parentLine, ...result.offsets, daylight], recipe.side);
+  if (!mesh) return { ...result, problem: 'fold' };
+  if (!mesh.faces.every((face) => coveredByGround(ground, face.map((i) => mesh.pts[i])))) return { ...result, problem: 'coverage' };
+  result.tin = mesh;
+  return result;
+}
+
+function tieAt(ground, origin, station, { cut, fill }) {
+  const { x, y, z } = origin, { d, dx, dy } = station;
+  const miss = { station: d, origin, point: null, kind: 'coverage' };
+  const tol = Math.max(XY_EPS, Math.max(Math.abs(x), Math.abs(y)) * 4 * Number.EPSILON);
+  const zg = ground.elevationAt(x, y, tol);
+  if (!Number.isFinite(zg)) return miss;
+  if (Math.abs(zg - z) <= Z_EPS) return { station: d, origin, point: origin, kind: 'flat' };
+
+  const kind = zg > z ? 'cut' : 'fill';
+  const norm = Math.hypot(dx, dy), ux = dx / norm, uy = dy / norm;
+  const grade = (kind === 'cut' ? 1 / cut : -1 / fill) / norm;
+  if (!Number.isFinite(grade) || grade === 0) return { ...miss, kind: 'slope' };
+  const bounds = ground.bounds;
+  const exit = (p, u, lo, hi) => u > 0 ? (hi - p) / u : u < 0 ? (lo - p) / u : Infinity;
+  const far = Math.min(exit(x, ux, bounds.minX, bounds.maxX), exit(y, uy, bounds.minY, bounds.maxY));
+  if (!(far > XY_EPS)) return miss;
+
+  const end = { x: x + far * ux, y: y + far * uy };
+  const run = cutSection(ground, [origin, end]).runs[0];
+  if (!run || run[0].d !== 0) return miss;
+  for (let i = 1; i < run.length; i++) {
+    const a = run[i - 1], b = run[i];
+    // Both ends of a NoData interval can lie on covered edges. Never solve across it.
+    if (!Number.isFinite(ground.elevationAt(lerp(a.x, b.x, 0.5), lerp(a.y, b.y, 0.5), tol))) return miss;
+    const f0 = z + grade * a.d - a.z, f1 = z + grade * b.d - b.z;
+    if (!Number.isFinite(f0) || !Number.isFinite(f1)) return { ...miss, kind: 'slope' };
+    if (Math.abs(f1) <= Z_EPS || Math.sign(f0) !== Math.sign(f1)) {
+      const u = Math.abs(f1) <= Z_EPS ? 1 : f0 / (f0 - f1);
+      const point = { x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), z: lerp(a.z, b.z, u) };
+      return xyz(point) ? { station: d, origin, point, kind } : { ...miss, kind: 'slope' };
+    }
+  }
+  return miss;
+}
+
+function stripTin(lines, side) {
+  const pts = [], faces = [];
+  const grid = lines.map((line, band) => line.map((p, i) => {
+    if (band === lines.length - 1 && sameXY(p, lines[band - 1][i])) return -1;
+    pts.push(p);
+    return pts.length - 1;
+  }));
+  const tip = grid.at(-1);
+  for (let i = 0; i < tip.length; i++) if (tip[i] < 0) tip[i] = grid.at(-2)[i];
+  const addFace = (a, b, c) => {
+    if (a === b || a === c || b === c) return true;   // an exact zero-width tie at this station
+    if (cross(pts[a], pts[b], pts[c]) * side >= 0) return false;
+    faces.push(side === 1 ? [a, c, b] : [a, b, c]);
+    return true;
+  };
+  for (let band = 1; band < grid.length; band++) {
+    const inner = grid[band - 1], outer = grid[band];
+    for (let i = 1; i < outer.length; i++) {
+      if (!addFace(inner[i - 1], inner[i], outer[i]) || !addFace(inner[i - 1], outer[i], outer[i - 1])) return null;
+    }
+  }
+  // Consistent face winding plus a simple boundary prevents both local folds and overlaps across non-adjacent strips.
+  const boundary = [...lines[0], ...lines.at(-1).slice().reverse()];
+  return simpleRing(boundary) ? { pts, faces } : null;
+}
+
+function simpleRing(ring) {
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    if (sameXY(a, b)) return false;
+    const next = ring[(i + 2) % ring.length];
+    if (cross(a, b, next) === 0 && (a.x - b.x) * (next.x - b.x) + (a.y - b.y) * (next.y - b.y) > 0) return false;
+    for (let j = i + 2; j < ring.length; j++) {
+      if (!i && j === ring.length - 1) continue;
+      const c = ring[j], d = ring[(j + 1) % ring.length];
+      if (Math.max(a.x, b.x) < Math.min(c.x, d.x) || Math.max(c.x, d.x) < Math.min(a.x, b.x)
+        || Math.max(a.y, b.y) < Math.min(c.y, d.y) || Math.max(c.y, d.y) < Math.min(a.y, b.y)) continue;
+      if (Math.sign(cross(a, b, c)) * Math.sign(cross(a, b, d)) <= 0
+        && Math.sign(cross(c, d, a)) * Math.sign(cross(c, d, b)) <= 0) return false;
+    }
+  }
+  return true;
+}
+
+function coveredByGround(ground, face) {
+  const { X, Y, tris, ox, oy } = ground, { b, cw, ch, nx, ny, start, items } = ground.grid();
+  const local = face.map((p) => ({ x: p.x - ox, y: p.y - oy }));
+  const ix = (x) => Math.min(nx - 1, Math.max(0, Math.floor((x - b.minX) / cw)));
+  const iy = (y) => Math.min(ny - 1, Math.max(0, Math.floor((y - b.minY) / ch)));
+  const xs = local.map((p) => p.x), ys = local.map((p) => p.y);
+  const i0 = ix(Math.min(...xs)), i1 = ix(Math.max(...xs)), j0 = iy(Math.min(...ys)), j1 = iy(Math.max(...ys));
+  // Compute areas near the proposal triangle's origin even when the project has large eastings/northings.
+  const shift = (p) => ({ x: p.x - local[0].x, y: p.y - local[0].y });
+  const clip = local.map(shift);
+  const area = polyArea(clip), seen = new Set();
+  if (!face.every((p) => Number.isFinite(ground.elevationAt(p.x, p.y,
+    Math.max(XY_EPS, Math.max(Math.abs(p.x), Math.abs(p.y)) * 4 * Number.EPSILON))))) return false;
+  let covered = 0;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const cell = j * nx + i;
+    for (let k = start[cell]; k < start[cell + 1]; k++) {
+      const t = items[k];
+      if (seen.has(t)) continue;
+      seen.add(t);
+      const groundFace = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map((v) => shift({ x: X[v], y: Y[v] }));
+      covered += Math.abs(polyArea(clipConvex(groundFace, clip)));
+    }
+  }
+  return Math.abs(covered - area) <= 1e-8 + area * 1e-9;
+}

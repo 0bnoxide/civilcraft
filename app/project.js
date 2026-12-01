@@ -106,6 +106,8 @@ import { PointTable } from './point-table.js';   // 0.11 (perf-finish-11 civil, 
 import { t } from './i18n.js';
 import { embeddedGridLoads } from './crs-grid-state.js';
 import { cleanLandXmlSource } from './landxml.js';
+import { cleanGradingRecipe, gradingParentProblem, MAX_GRADING_TIN_POINTS, MAX_GRADING_TIN_FACES } from './grading-family.js';
+import { applyGradingFamily, cleanGradingFamilies, isGradingOutput, previewGradingFamily, replaceGradingFamily } from './grading-family-store.js';
 import { ChunkHistory, objectJournal, recoverState, recoverExtras, join, KEYS, serializeKeys } from './history/index.js';
 import { openBlock, nextNumber, savedCounter, idNumbers, narrowIds, maxOf, OLD_LIMIT, FILE_IDS } from './history/ids.js';   // 0.11 DC.27: each session's ids from its own random tag   // 0.10 PERF.21 / PERF.24: undo by change records, autosave that writes what changed
 import { cleanAcceptedCivil } from './problems-civilcraft.js';   // 0.7.1 → 0.8: problems accepted as intended (docs/0.8-PROBLEMS-SPEC.md)
@@ -114,10 +116,11 @@ import { cleanIdsRecord, idsTextStore } from './ids/record.js';   // 0.7.1 71.25
 export const MAX_MORE_PROFILES = 20;
 /** Slice 3: the most other surfaces (TINs) a project keeps besides its existing ground. */
 export const MAX_MORE_SURFACES = 10;
-/** Slice 3: the other surfaces without their TINs (the TINs stay out of the history and of Live snapshots, as surface.tin does). */
-const surfsLight = (list) => list.map(({ tin, ...x }) => x);
-/** …and with them again: each takes the TIN the state holds for its id now, else the one the project kept for that id (a removed surface brought back by an undo, here or in Live). */
-const surfsWithTins = (list, from, kept) => list.map((x) => ({ ...x, tin: (from || []).find((y) => y.id === x.id)?.tin ?? kept?.get(x.id) ?? null }));
+const MAX_FEATURES = 1000;
+// Imported TINs can be large and stay out of history. A bounded family TIN changes in place and must follow undo and redo.
+const surfsLight = (list) => list.map(({ tin, ...x }) => x.gradingFamily === true ? { ...x, tin } : x);
+const surfsWithTins = (list, from, kept) => list.map((x) => x.gradingFamily === true ? x
+  : { ...x, tin: (from || []).find((y) => y.id === x.id)?.tin ?? kept?.get(x.id) ?? null });
 
 // profFeatures / profWithin (0.5 WL.20): feature lines in the profile view — their crossings, and (within > 0) the lines running
 // alongside within that distance of the centerline; gradeOverlay (0.5 WL.21): grades and elevations along feature lines, screen only
@@ -144,7 +147,7 @@ export function blocksFromColumns(c, pts) {
 }
 /** How the state is cut into chunks (lib/history): display settings and the TIN stay out of the history (they are not undo steps); the lists of objects with an id are one chunk per object. */
 export const HISTORY_SPEC = Object.freeze({
-  arrays: { alignments: 'id', pads: 'id', features: 'id', parcels: 'id', masses: 'id', zoning: 'id', ponds: 'id', rivers: 'id', swept: 'id', templates: 'id', terrainTemplates: 'id', issues: 'id', parking: 'id', fences: 'id', sectionLines: 'id', progress: 'id' },
+  arrays: { alignments: 'id', pads: 'id', features: 'id', parcels: 'id', masses: 'id', zoning: 'id', ponds: 'id', rivers: 'id', swept: 'id', templates: 'id', terrainTemplates: 'id', issues: 'id', parking: 'id', fences: 'id', sectionLines: 'id', progress: 'id', gradingFamilies: 'id' },
   view: (s) => { const { display, ...rest } = s; const { tin, ...surf } = s.surface; return { ...rest, surface: surf, ...(s.moreSurfaces ? { moreSurfaces: surfsLight(s.moreSurfaces) } : {}) }; },
   revive: (key, v, state) => (key === 'k:surface' ? { ...v, tin: state.surface ? state.surface.tin : null } : key === 'k:moreSurfaces' ? surfsWithTins(v, state.moreSurfaces) : v),
 });
@@ -396,7 +399,7 @@ export class Project {
   // display settings are not undo steps: they stay as they are through undo/redo
   snapshot() { const { tin, ...surf } = this.state.surface; const { display, ...rest } = this.state; return JSON.stringify({ ...rest, surface: surf, ...(rest.moreSurfaces ? { moreSurfaces: surfsLight(rest.moreSurfaces) } : {}) }); }
   /** Slice 3: remember the TIN of every other surface the state holds now (a change from Studio Live may remove one, and its undo bring it back). */
-  keepSurfTins(state = this.state) { for (const x of state.moreSurfaces || []) if (x.tin) this.surfTins.set(x.id, x.tin); }
+  keepSurfTins(state = this.state) { for (const x of state.moreSurfaces || []) if (x.tin && x.gradingFamily !== true) this.surfTins.set(x.id, x.tin); }
   restore(json) {
     const s = JSON.parse(json);
     const source = cleanLandXmlSource(s.landXmlSource);
@@ -740,10 +743,26 @@ export class Project {
     return this.memo('eg:' + a.id, this.surfaceDeps() + JSON.stringify([a.pis, a.start]), () => sampleSurface(sf, al));
   }
   designProfile(a) { return this.memo('fg:' + a.id, JSON.stringify(a.pvis), () => buildProfile(a.pvis || [])); }
-  /** Slice 3: the project's other surfaces, built ({ id, name, desc, surface, breaklines, boundary }; kept and exported, not used for design). */
-  otherSurfaces() {
+  gradingFamily(parentId) { return (this.state.gradingFamilies || []).find((family) => family.id === parentId) || null; }
+  isGradingOutput(id) { return isGradingOutput(this.state, id); }
+  saveGradingFamily(parentId, input) {
+    const recipe = cleanGradingRecipe(input), old = this.gradingFamily(parentId);
+    const parents = this.state.features.filter((f) => f.id === parentId);
+    const problem = gradingParentProblem(parents.length === 1 && !this.isGradingOutput(parentId) ? parents[0] : null);
+    if (problem || !recipe) return { problem: problem || 'numbers' };
+    if (!old && this.state.gradingFamilies?.length >= MAX_FEATURES) return { problem: 'limit' };
+    const changed = this.change(t('fl.family.save.undo'), (state) => replaceGradingFamily(state, { v: 1, id: parentId, recipe, run: old?.run || null }));
+    return { problem: null, changed };
+  }
+  previewGradingFamily(parentId, input) {
+    return previewGradingFamily(this, parentId, input, MAX_MORE_SURFACES, MAX_FEATURES);
+  }
+  applyGradingFamily(preview) { return applyGradingFamily(this, preview); }
+
+  /** Other named TINs in the project. A caller may request just one without building the others. */
+  otherSurfaces(id = null) {
     const built = (this._otherTins ||= new WeakMap());
-    return (this.state.moreSurfaces || []).filter((x) => x.tin).map((x) => {
+    return (this.state.moreSurfaces || []).filter((x) => x.tin && (id === null || x.id === id)).map((x) => {
       let b = built.get(x.tin);
       if (!b) built.set(x.tin, b = surfaceFromFaces(x.tin));
       return { id: x.id, name: x.name, desc: x.desc || '', surface: b.surface, breaklines: x.breaklines || [], boundary: x.boundary || null };
@@ -1144,6 +1163,7 @@ export class Project {
       surface: this.state.surface, ...(this.state.moreSurfaces?.length ? { moreSurfaces: this.state.moreSurfaces } : {}), display: this.state.display,
       alignments: this.state.alignments, pads: this.state.pads, network: this.state.network, seq: savedCounter(this, this.state.seq),
       features: this.state.features || [],   // 0.4 V14
+      ...(this.state.gradingFamilies?.length ? { gradingFamilies: this.state.gradingFamilies } : {}),
       parcels: this.state.parcels || [],   // 0.4 V21
       ...((this.state.masses || []).length ? { masses: this.state.masses } : {}),   // 0.7 LC.1: building masses
       ...((this.state.rivers || []).length ? { rivers: this.state.rivers } : {}),   // 0.8 SU.957: rivers (models only; results are computed again)
@@ -1297,7 +1317,7 @@ export class Project {
       const tf = x.tin.faces.slice(0, 1e7).filter((f) => Array.isArray(f) && f.length === 3 && f.every((i) => Number.isInteger(i) && i >= 0 && i < tp.length));
       if (!tf.length) return null;
       const bl = list(x.breaklines, (b) => { const q = list(b?.pts, xyz, 1e6); return q.length >= 2 ? { name: str(b.name, 120), pts: q } : null; }, 1e5), bd = list(x.boundary, xy, 1e6);
-      return { id: /^ts\d+$/.test(String(x.id)) ? String(x.id) : null, name: (typeof x.name === 'string' ? str(x.name, 120).trim() : '') || t('lx.def.surface'), ...(typeof x.desc === 'string' && x.desc.trim() ? { desc: str(x.desc, 200).trim() } : {}), tin: { pts: tp, faces: tf }, ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
+      return { id: /^ts\d+$/.test(String(x.id)) ? String(x.id) : null, name: (typeof x.name === 'string' ? str(x.name, 120).trim() : '') || t('lx.def.surface'), ...(typeof x.desc === 'string' && x.desc.trim() ? { desc: str(x.desc, 200).trim() } : {}), ...(x.gradingFamily === true && tp.length <= MAX_GRADING_TIN_POINTS && tf.length <= MAX_GRADING_TIN_FACES ? { gradingFamily: true } : {}), tin: { pts: tp, faces: tf }, ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
     }, MAX_MORE_SURFACES);
     { const seen = new Set(); for (const x of ms) { if (x.id && seen.has(x.id)) x.id = null; if (x.id) seen.add(x.id); } }   // ids given once the sequence is past every kept id (below)
     if (ms.length) s.moreSurfaces = ms;
@@ -1341,7 +1361,9 @@ export class Project {
       const sides = cleanPadSides(d.sides, s.units, q.length);   // 0.7.1 71.22: slopes per side, retaining walls
       return { id: id(d.id, 'p'), name: str(d.name, 120) || t('scene.pad.default'), pts: q, z: d.z, cut: fin(d.cut) && d.cut > 0 ? d.cut : 2, fill: fin(d.fill) && d.fill > 0 ? d.fill : 2, ...(sides ? { sides } : {}) };
     }, 1000);
-    s.features = list(obj.features, (f) => { const c = cleanFeature(f, s.units); if (c) c.id = id(f?.id, 'f'); return c; }, 1000);   // 0.4 V14
+    s.features = list(obj.features, (f) => { const c = cleanFeature(f, s.units); if (c) c.id = id(f?.id, 'f'); return c; }, MAX_FEATURES);   // 0.4 V14
+    const gradingFamilies = cleanGradingFamilies(obj.gradingFamilies, MAX_FEATURES);
+    if (gradingFamilies.length) s.gradingFamilies = gradingFamilies;
     s.parcels = list(obj.parcels, (f) => { const c = cleanParcel(f); if (c) c.id = id(f?.id, 'r'); return c; }, 2000);   // 0.4 V21
     s.masses = list(obj.masses, (f) => { const c = cleanMass(f, s.units); if (c) c.id = id(f?.id, 'm'); return c; }, MAX_MASSES);   // 0.7 LC.1 (untrusted)
     s.rivers = list(obj.rivers, (r) => cleanRiver(r), 50).filter((r, i, a) => a.findIndex((y) => y.id === r.id) === i);   // 0.8 SU.957 (untrusted; ids rv<n>, own counter in river-ui.js)
