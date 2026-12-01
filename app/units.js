@@ -156,14 +156,14 @@ export const pct = (g, d = 2) => (Number.isFinite(g) ? (g * 100 >= 0 ? '+' : '')
  * A volume in the unit's report unit (cu yd for feet, cu m for metres), or in the volume unit starred in Settings ›
  * General › Units (0.7 UNITS: acre-feet, litres …); the same for areas (acres, hectares …).
  */
-export function volumeText(v, unit = 'ft', d = 1) {
+export function volumeText(v, unit = 'ft', d = 1, foot = null) {
   const s = starred('volume', unit, { ft: 'yd3', m: 'm3' });
-  if (s) return grouped(fromBase(v * (M_PER_UNIT[unit] || M_PER_UNIT.ft) ** 3, s.id), s.dec) + ' ' + s.mark;
+  if (s) return grouped(fromBase(v * (FOOT_M[foot] || M_PER_UNIT[unit] || M_PER_UNIT.ft) ** 3, s.id), s.dec) + ' ' + s.mark;
   const u = unitOf(unit); return grouped(v / u.volPer, d) + ' ' + u.vol;
 }
-export function areaText(a, unit = 'ft', d = 0) {
+export function areaText(a, unit = 'ft', d = 0, foot = null) {
   const s = starred('area', unit, { ft: 'ft2', m: 'm2' });
-  if (s) return grouped(fromBase(a * (M_PER_UNIT[unit] || M_PER_UNIT.ft) ** 2, s.id), s.dec) + ' ' + s.mark;
+  if (s) return grouped(fromBase(a * (FOOT_M[foot] || M_PER_UNIT[unit] || M_PER_UNIT.ft) ** 2, s.id), s.dec) + ' ' + s.mark;
   return grouped(a, d) + ' ' + unitOf(unit).area;
 }
 /** The starred unit of a kind when it is not the project's own report unit, else null. */

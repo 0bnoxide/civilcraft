@@ -44,41 +44,65 @@ const z = (x, y) => 100 + x / 4 + y / 8;
 const base = mesh(xy, xy, z);
 const grade = mesh(xy, xy, (x, y) => z(x, y) + x - 3, { flip: true });
 // With depth x - 3, the cut and fill wedges have widths 3 and 7 and run 10 units.
-check('intersecting planes with opposite triangulation', compareTinVolumes(base, grade),
+check('intersecting planes with opposite triangulation', await compareTinVolumes(base, grade),
   { status: 'ok', cut: 45, fill: 245, net: 200, coveredArea: 100, excludedArea: 0, totalArea: 100 });
-check('swapping named TINs swaps cut and fill', compareTinVolumes(grade, base),
+check('swapping named TINs swaps cut and fill', await compareTinVolumes(grade, base),
   { status: 'ok', cut: 245, fill: 45, net: -200, coveredArea: 100, excludedArea: 0, totalArea: 100 });
-check('equal elevations over common coverage are a genuine zero', compareTinVolumes(base, mesh(xy, xy, z, { flip: true })),
+check('equal elevations over common coverage are a genuine zero', await compareTinVolumes(base, mesh(xy, xy, z, { flip: true })),
   { status: 'ok', cut: 0, fill: 0, net: 0, coveredArea: 100, excludedArea: 0 });
-check('disjoint rectangles', compareTinVolumes(base, mesh([20, 30], xy, z)),
+check('disjoint rectangles', await compareTinVolumes(base, mesh([20, 30], xy, z)),
   { status: 'no-overlap', cut: undefined, fill: undefined, net: undefined, coveredArea: 0, excludedArea: 200, totalArea: 200 });
 const pts = [{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }, { x: 0, y: 10, z: 0 }, { x: 10, y: 10, z: 0 }];
 check('faces with coincident bounds that touch only along an edge',
-  compareTinVolumes(surfaceFromFaces({ pts, faces: [[0, 1, 2]] }).surface, surfaceFromFaces({ pts, faces: [[1, 3, 2]] }).surface),
+  await compareTinVolumes(surfaceFromFaces({ pts, faces: [[0, 1, 2]] }).surface, surfaceFromFaces({ pts, faces: [[1, 3, 2]] }).surface),
   { status: 'no-overlap', cut: undefined, coveredArea: 0, excludedArea: 100, totalArea: 100 });
-check('partial coverage uses the area of the union', compareTinVolumes(base, mesh([5, 15], xy, (x, y) => z(x, y) + 3)),
+const xyFace = (points, z) => surfaceFromFaces({ pts: points.map(([x, y]) => ({ x, y, z })), faces: [[0, 1, 2]] }).surface;
+const edgeA = [829, 178], edgeB = [-612, -758];
+check('a shared non-axis-aligned edge contributes no area',
+  await compareTinVolumes(xyFace([edgeA, edgeB, [-493, 884]], 0), xyFace([edgeB, edgeA, [880, 154]], 2)),
+  { status: 'no-overlap', cut: undefined, coveredArea: 0 });
+const repeated = surfaceFromFaces({ pts: [
+  { x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }, { x: 0, y: 10, z: 0 },
+  { x: 0, y: 0, z: 1 }, { x: 10, y: 0, z: 1 }, { x: 0, y: 10, z: 1 },
+], faces: [[0, 1, 2], [3, 4, 5]] }).surface;
+const across = xyFace([[8, 0], [28, 0], [8, 20]], 2);
+check('partially covered TIN with internal overlapping faces is refused', await compareTinVolumes(repeated, across),
+  { status: 'invalid', fill: undefined, coveredArea: undefined });
+check('internal overlapping faces are also refused in the second TIN', await compareTinVolumes(across, repeated),
+  { status: 'invalid', cut: undefined });
+check('partial coverage uses the area of the union', await compareTinVolumes(base, mesh([5, 15], xy, (x, y) => z(x, y) + 3)),
   { status: 'ok', cut: 0, fill: 150, net: 150, coveredArea: 50, excludedArea: 100, totalArea: 150 });
 const ringCoords = [0, 4, 6, 10], hole = { skip: (i, j) => i === 1 && j === 1 };
-check('a hole excludes its actual area and volume', compareTinVolumes(base, mesh(ringCoords, ringCoords, (x, y) => z(x, y) + 2, hole)),
+check('a hole excludes its actual area and volume', await compareTinVolumes(base, mesh(ringCoords, ringCoords, (x, y) => z(x, y) + 2, hole)),
   { status: 'ok', cut: 0, fill: 192, net: 192, coveredArea: 96, excludedArea: 4, totalArea: 100 });
 check('a hole missing from both surfaces is outside their combined footprint',
-  compareTinVolumes(mesh(ringCoords, ringCoords, z, hole), mesh(ringCoords, ringCoords, (x, y) => z(x, y) + 2, hole)),
+  await compareTinVolumes(mesh(ringCoords, ringCoords, z, hole), mesh(ringCoords, ringCoords, (x, y) => z(x, y) + 2, hole)),
   { status: 'ok', cut: 0, fill: 192, net: 192, coveredArea: 96, excludedArea: 0, totalArea: 96 });
 // Independent closed-form cases used to verify the app's report after LandXML Open.
 const crest = (x, y) => x === 2 && y === 2 ? 2 : 0;
 const x2 = [0, 2];
 check('opposite crease directions give a pyramid of volume 4/3',
-  compareTinVolumes(mesh(x2, x2, crest), mesh(x2, x2, crest, { flip: true })),
+  await compareTinVolumes(mesh(x2, x2, crest), mesh(x2, x2, crest, { flip: true })),
   { status: 'ok', cut: 0, fill: 4 / 3, net: 4 / 3, coveredArea: 4, excludedArea: 0 });
 check('zero line at three eighths splits a unit square',
-  compareTinVolumes(mesh([0, 1], [0, 1], () => 0), mesh([0, 1], [0, 1], (x) => x - 3 / 8)),
+  await compareTinVolumes(mesh([0, 1], [0, 1], () => 0), mesh([0, 1], [0, 1], (x) => x - 3 / 8)),
   { status: 'ok', cut: 9 / 128, fill: 25 / 128, net: 1 / 8, coveredArea: 1 });
 const wideDatum = [{ x: 0, y: 0, z: 100 }, { x: 10, y: 0, z: -1e-9 }, { x: 0, y: 10, z: -1e-9 }];
-const tinyCut = compareTinVolumes(surfaceFromFaces({ pts, faces: [[0, 1, 2]] }).surface,
+const tinyCut = await compareTinVolumes(surfaceFromFaces({ pts, faces: [[0, 1, 2]] }).surface,
   surfaceFromFaces({ pts: wideDatum, faces: [[0, 1, 2]] }).surface);
 assert.ok(tinyCut.cut > 0 && tinyCut.cut < 1e-17, 'small cut survives alongside much larger fill');
 const offset = { x0: 0, y0: 0 }, strip = 2 ** -31;
-check('narrow common coverage is measured', compareTinVolumes(mesh(xy, xy, () => 0, offset), mesh([10 - strip, 20], xy, () => 2, offset)),
+check('narrow common coverage is measured', await compareTinVolumes(mesh(xy, xy, () => 0, offset), mesh([10 - strip, 20], xy, () => 2, offset)),
   { status: 'ok', cut: 0, fill: 20 * strip, coveredArea: 10 * strip });
-check('a missing or degenerate TIN is refused', compareTinVolumes(base, mesh(xy, [0, 0], z)), { status: 'empty' });
-check('non-finite elevations are refused', compareTinVolumes(base, mesh(xy, xy, () => Infinity)), { status: 'invalid' });
+check('a missing or degenerate TIN is refused', await compareTinVolumes(base, mesh(xy, [0, 0], z)), { status: 'empty' });
+check('non-finite elevations are refused', await compareTinVolumes(base, mesh(xy, xy, () => Infinity)), { status: 'invalid' });
+
+const { volumeText, areaText } = await load('units.js');
+Object.defineProperty(globalThis, 'localStorage', {
+  value: { getItem: () => JSON.stringify({ star: { volume: 'm3', area: 'm2' } }) },
+  configurable: true,
+});
+const intlFeet = 1e8, formatMetric = (n, digits) => n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+assert.equal(volumeText(intlFeet, 'ft', 3, 'ft'), formatMetric(intlFeet * 0.3048 ** 3, 3) + ' m³');
+assert.equal(areaText(intlFeet, 'ft', 3, 'ft'), formatMetric(intlFeet * 0.3048 ** 2, 2) + ' m²');
+console.log('  ok alternate units use the declared international foot');

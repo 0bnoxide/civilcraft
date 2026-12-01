@@ -6,7 +6,7 @@
  */
 import { t } from './i18n.js';
 import { el, num, fillDl } from './ui-util.js';
-import { fixed, volumeText, grouped, parseStation, formatStation, dms, bearing, pct, areaText, footMismatch, footWarning } from './units.js';
+import { fixed, volumeText, grouped, parseStation, formatStation, dms, bearing, pct, areaText, FOOT_M, METRES_PER, footOf, footMismatch, footWarning } from './units.js';
 import { earthworkFile, QTY_EXT } from './qtyout.js';
 import { cleanDesign, SPEED_UNITS } from './project.js';
 import { curveWhy, verticalWhy } from './solve-why.js';
@@ -19,12 +19,37 @@ import { superProps } from './super-ui.js';
 import { bearingBetween, setTangent, copyOf, translate, rotate } from './snap.js';
 import { slopeInput, sidesBlock } from './sides-ui.js';
 import { polyArea, pointInPoly, surfaceFromFaces } from './tin.js';
-import { crsProblem } from './crs.js';
+import { crsProblem, loadCatalog } from './crs.js';
 import { compareTinVolumes } from './grading.js';
 import { cleanSides } from './sides.js';
 import { autoInverts } from './pipes.js';
 import { editPoint } from './point-edit.js';
 import { cornerZ, hasCornerZ, setCornerZ, levelPad, edgeGrades, insertCorner, removeCorner, nearestSide } from './pad-edit.js';   // 0.10.1 #1970
+
+/** Check the saved project basis and any declarations available from this LandXML open. */
+async function tinComparisonProblem(project) {
+  const s = project.state, source = project.landXmlTinBasis;
+  const problem = (crs) => {
+    const mismatch = footMismatch({ ...s, crs });
+    return crsProblem(crs, s.units) || (mismatch ? footWarning(mismatch) : null);
+  };
+  const issue = problem(s.crs);
+  if (issue || !source) return issue;
+  const unit = footOf(s.units, s.crs, s.foot);
+  if (source.linearUnit && METRES_PER[source.linearUnit] !== (unit === 'm' ? 1 : FOOT_M[unit])) {
+    return t('cv.tin.sourceunit', { unit: source.linearUnit });
+  }
+  const cs = source.coordinateSystem;
+  if (!cs) return null;
+  try {
+    const [{ crsFromLandXml }] = await Promise.all([import('./gis-read.js'), loadCatalog()]);
+    const r = crsFromLandXml(cs);
+    if (r.crs) return problem(r.crs);
+    return cs.epsgCode || cs.ogcWktCode ? r.why : null;
+  } catch {
+    return t('cv.tin.sourcecrs');
+  }
+}
 
 export function mountProps(ctx) {
   const { ui, secUi, flUi, drUi, seUi, pcUi, msUi, tvUi, skUi, stUi, swUi, rvUi, wmUi, tpUi, codesUi, ppUi, pprUi, fileStem, download, units, u, eg, graded, findAl, findPad, net, findStruct, findPipe, diaU, refresh, renderProps, numInput, row, gridRow, roRow, propGrid, numberSpan, showProfile, renderProfile, pviPickBtn, slopeCell, command, armPick, say } = ctx;   // ctx.hot(pt | null) rings a vertex on the plan (0.10.1 #1970)
@@ -67,30 +92,39 @@ export function mountProps(ctx) {
       ...moreSurfaces.filter((x) => x.tin),
     ];
     const outcome = el('div', { role: 'status', 'data-tin-result': '' });
+    let generation = 0;
     const message = (text) => outcome.replaceChildren(el('p', { className: 'cv-report is-error' }, text));
     const select = (label, field, selected) => el('select', {
-      className: 'cv-select', 'aria-label': t(label), [field]: '', onchange: () => outcome.replaceChildren(),
+      className: 'cv-select', 'aria-label': t(label), [field]: '', onchange: () => { generation++; outcome.replaceChildren(); },
     }, ...choices.map(({ id, name }, i) => el('option', { value: id, selected: i === selected },
       choices.some((other) => other.id !== id && other.name === name) ? t('cv.tin.duplicate', { name, number: i + 1 }) : name)));
     const base = select('cv.tin.base', 'data-tin-base', 0);
     const comparison = select('cv.tin.comparison', 'data-tin-comparison', 1);
-    const run = () => {
+    const run = async () => {
+      const request = ++generation;
       if (project !== ctx.project) return message(t('cv.tin.changed'));
       if (base.value === comparison.value) return message(t('cv.tin.distinct'));
-      const s = project.state, footIssue = footMismatch(s);
-      const issue = crsProblem(s.crs, s.units) || (footIssue && footWarning(footIssue));
+      const current = () => dlg.open && project === ctx.project && request === generation;
+      const pause = async () => { await new Promise((resume) => setTimeout(resume, 0)); return current(); };
+      outcome.textContent = t('cv.tin.calculating');
+      if (!await pause()) return;
+      const issue = await tinComparisonProblem(project);
+      if (!current()) return;
       if (issue) return message(t('cv.tin.incompatible', { reason: issue }));
+      const s = project.state;
       const read = (id) => {
         if (id === 'eg') return s.surface.tin ? project.eg().surface : null;
         const tin = s.moreSurfaces?.find((x) => x.id === id)?.tin;
         return tin ? surfaceFromFaces(tin).surface : null;
       };
       let r;
-      try { r = compareTinVolumes(read(base.value), read(comparison.value)); }
-      catch (err) { if (err instanceof RangeError) return message(t('cv.tin.invalid')); throw err; }
+      try { r = await compareTinVolumes(read(base.value), read(comparison.value), pause); }
+      catch (err) { if (err instanceof RangeError) { if (current()) message(t('cv.tin.invalid')); return; } throw err; }
+      if (!current()) return;
       if (r.status === 'empty' || r.status === 'invalid') return message(t('cv.tin.' + r.status));
 
-      const area = (n) => areaText(n, s.units, 3), volume = (n) => volumeText(n, s.units, 3);
+      const foot = footOf(s.units, s.crs, s.foot);
+      const area = (n) => areaText(n, s.units, 3, foot), volume = (n) => volumeText(n, s.units, 3, foot);
       const values = el('dl', { className: 'cv-vol' });
       fillDl(values, [
         ...(r.status === 'ok' ? [[t('cv.ew.cut'), volume(r.cut)], [t('cv.ew.fill'), volume(r.fill)], [t('cv.tin.net'), volume(r.net)]] : []),
@@ -99,7 +133,7 @@ export function mountProps(ctx) {
         [t('cv.tin.combined'), area(r.totalArea)],
       ]);
       outcome.replaceChildren(
-        r.status === 'no-overlap' ? el('p', { className: 'cv-report is-error' }, t('cv.tin.nooverlap')) : null,
+        ...(r.status === 'no-overlap' ? [el('p', { className: 'cv-report is-error' }, t('cv.tin.nooverlap'))] : []),
         values, el('p', { className: 'cv-note' }, t('cv.tin.method')));
     };
     const field = (label, input) => el('label', {}, t(label), ' ', input);

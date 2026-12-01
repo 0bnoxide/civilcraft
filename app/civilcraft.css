@@ -182,6 +182,8 @@ body.app-shell .sp-tab { bottom: 2.6rem; }
 
 /* ---- dialogs ---- */
 .cv-dialog { width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; color: var(--ink); background: var(--sheet-2); border: var(--pen-2) solid var(--ink); border-radius: var(--radius); }
+[data-tin-dialog] .cv-actions > label { min-width: 0; max-width: 100%; }
+[data-tin-dialog] .cv-select { display: block; max-width: 100%; }
 .cv-dialog::backdrop { background: color-mix(in srgb, var(--ink) 35%, transparent); }
 .cv-dlg { display: flex; flex-direction: column; max-height: calc(100vh - 2.5rem); }
 .cv-dlg-head, .cv-dlg-foot { display: flex; align-items: center; gap: .75rem; padding: .65rem 1rem; }

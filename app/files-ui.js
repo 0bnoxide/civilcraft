@@ -136,6 +136,7 @@ export function mountFiles(ctx) {
       // Slice 3: the other surfaces with a TIN are kept (and exported); the first is the existing ground
       const more = d.surfaces.slice(1).filter((x) => x.faces.length), kept = more.slice(0, MAX_MORE_SURFACES);
       if (kept.length) {
+        p.landXmlTinBasis = { linearUnit: d.linearUnit, coordinateSystem: d.coordinateSystem };
         p.state.moreSurfaces = kept.map((x) => ({ id: p.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: { pts: x.pts, faces: x.faces },
           ...(x.breaklines.length ? { breaklines: x.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts })) } : {}), ...(x.boundary ? { boundary: x.boundary } : {}) }));
         notes.push(t('cv.lx.surfaces.kept', { name: s0.name, n: kept.length }));

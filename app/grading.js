@@ -33,6 +33,7 @@
 
 import { t } from "./i18n.js";
 import { ccw, clipConvex, pointInPoly, polyArea } from './tin.js';
+import { orient2d } from 'robust-predicates';
 import { wallRuns, sideWarnings } from './sides.js';   // 0.7.1 71.22: walls and slope settings per side
 
 export function daylightPad(surface, pad, { spacing, fanStep = Math.PI / 18, maxDist } = {}) {
@@ -279,54 +280,50 @@ export function gridVolume(base, top, { cell, region = null, bounds = null, maxC
   return { cut: cutV, fill: fillV, net: fillV - cutV, cells, cell: c, area: cells * A };
 }
 
-/** Integrate the height difference over the intersection of two TINs, in project units. */
-export function compareTinVolumes(base, comparison) {
+/** Integrate the height difference over the intersection of two non-overlapping face meshes, in project units. */
+export async function compareTinVolumes(base, comparison, pause = null) {
   if (!base?.nT || !comparison?.nT) return { status: 'empty' };
   const a = base.stats(), b = comparison.stats();
   if (![a.area2d, b.area2d, a.area3d, b.area3d].every(Number.isFinite)) return { status: 'invalid' };
   if (!(a.area2d > 0 && b.area2d > 0)) return { status: 'empty' };
 
+  let status = await scanTinFaces(base, tinFaceIndex(base), null, pause);
+  if (status !== 'ok') return { status };
+  const index = tinFaceIndex(comparison);
+  status = await scanTinFaces(comparison, index, null, pause);
+  if (status !== 'ok') return { status };
   let cut = 0, fill = 0, coveredArea = 0;
   if (boxesOverlap(a.bounds, b.bounds)) {
-    const grid = comparison.grid();
-    const dx = base.ox - comparison.ox, dy = base.oy - comparison.oy;
-    for (let i = 0; i < base.nT; i++) {
-      const first = tinFace(base, i, dx, dy), box = faceBounds(first);
-      const candidates = facesInBox(grid, box);
-      for (const j of candidates) {
-        const second = tinFace(comparison, j);
-        if (!boxesOverlap(box, faceBounds(second))) continue;
-        const poly = clipConvex(first, second, 0);
-        if (poly.length < 3) continue;
-        const p = first[0], q = second[0];
-        const g = base.slopeOf(i), h = comparison.slopeOf(j);
-        const dz = poly.map((v) => (q.z - p.z) + (h.gx * (v.x - q.x) - g.gx * (v.x - p.x)) + (h.gy * (v.y - q.y) - g.gy * (v.y - p.y)));
-        const o = poly[0];
-        for (let k = 1; k + 1 < poly.length; k++) {
-          const u = poly[k], v = poly[k + 1];
-          const area = Math.abs((u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x)) / 2;
-          if (area === 0) continue;
-          coveredArea += area;
-          const heights = [dz[0], dz[k], dz[k + 1]];
-          const signed = area * (heights[0] + heights[1] + heights[2]) / 3;
-          const nPositive = heights.filter((z) => z > 0).length;
-          if (!nPositive) cut -= signed;
-          else if (heights.every((z) => z >= 0)) fill += signed;
-          else {
-            // The zero line cuts a triangle off the vertex whose sign differs from the other two.
-            const solitary = heights.findIndex(nPositive === 1 ? (z) => z > 0 : (z) => z < 0);
-            const z = heights[solitary], d = Math.abs(z);
-            const u = Math.abs(heights[(solitary + 1) % 3]), v = Math.abs(heights[(solitary + 2) % 3]);
-            const f = d / (d + u);
-            const corner = area / 3 * f * (d / (d + v)) * d;
-            // Integrate the two remaining triangles directly to preserve small amounts of the other sign.
-            const rest = area / 3 * ((u / (d + u)) * (u + v) + f * (v / (d + v)) * v);
-            fill += z > 0 ? corner : rest;
-            cut += z < 0 ? corner : rest;
-          }
+    status = await scanTinFaces(base, index, (i, j, first, second) => {
+      const poly = clipConvex(first, second, 0);
+      if (poly.length < 3) return;
+      const p = first[0], q = second[0], g = base.slopeOf(i), h = comparison.slopeOf(j);
+      const dz = poly.map((v) => (q.z - p.z) + (h.gx * (v.x - q.x) - g.gx * (v.x - p.x)) + (h.gy * (v.y - q.y) - g.gy * (v.y - p.y)));
+      const o = poly[0];
+      for (let k = 1; k + 1 < poly.length; k++) {
+        const u = poly[k], v = poly[k + 1];
+        const area = Math.abs((u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x)) / 2;
+        if (area === 0) continue;
+        coveredArea += area;
+        const heights = [dz[0], dz[k], dz[k + 1]];
+        const signed = area * (heights[0] + heights[1] + heights[2]) / 3;
+        const nPositive = heights.filter((z) => z > 0).length;
+        if (!nPositive) cut -= signed;
+        else if (heights.every((z) => z >= 0)) fill += signed;
+        else {
+          // Split along the zero line and integrate each sign directly to preserve very small wedges.
+          const solitary = heights.findIndex(nPositive === 1 ? (z) => z > 0 : (z) => z < 0);
+          const z = heights[solitary], d = Math.abs(z);
+          const u = Math.abs(heights[(solitary + 1) % 3]), v = Math.abs(heights[(solitary + 2) % 3]);
+          const f = d / (d + u);
+          const corner = area / 3 * f * (d / (d + v)) * d;
+          const rest = area / 3 * ((u / (d + u)) * (u + v) + f * (v / (d + v)) * v);
+          fill += z > 0 ? corner : rest;
+          cut += z < 0 ? corner : rest;
         }
       }
-    }
+    }, pause);
+    if (status !== 'ok') return { status };
   }
 
   const smallerArea = Math.min(a.area2d, b.area2d);
@@ -353,17 +350,72 @@ function boxesOverlap(a, b) {
   return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
 }
 
-function facesInBox(grid, box) {
-  const { b, nx, ny, cw, ch, start, items } = grid, faces = new Set();
-  if (!boxesOverlap(b, box)) return faces;
-  const index = (d, size, count) => Math.max(0, Math.min(count - 1, Math.floor(d / size)));
-  const x0 = index(box.minX - b.minX, cw, nx), x1 = index(box.maxX - b.minX, cw, nx);
-  const y0 = index(box.minY - b.minY, ch, ny), y1 = index(box.maxY - b.minY, ch, ny);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const k = y * nx + x;
-    for (let s = start[k]; s < start[k + 1]; s++) faces.add(items[s]);
+/** A separating edge puts every vertex of the other face on its outside or boundary. */
+function separates(first, second) {
+  return first.some((p, i) => {
+    const q = first[(i + 1) % 3];
+    return second.every((r) => orient2d(p.x, p.y, q.x, q.y, r.x, r.y) >= 0);
+  });
+}
+
+// A wide face goes in one list so a long diagonal cannot fill the index with copies.
+function tinFaceIndex(surface) {
+  const { minX, minY, maxX, maxY } = surface.bounds, side = Math.ceil(Math.sqrt(surface.nT / 2));
+  const x = minX - surface.ox, y = minY - surface.oy, w = maxX - minX, h = maxY - minY;
+  const cell = (f) => Math.max(0, Math.min(side - 1, Math.floor(f * side)));
+  const range = (box) => [cell((box.minX - x) / w), cell((box.maxX - x) / w), cell((box.minY - y) / h), cell((box.maxY - y) / h)];
+  const bins = new Map(), wide = [], maxBins = 16;
+  for (let t = 0; t < surface.nT; t++) {
+    const [x0, x1, y0, y1] = range(faceBounds(tinFace(surface, t)));
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > maxBins) {
+      wide.push(t);
+      continue;
+    }
+    for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+      const key = j * side + i;
+      let faces = bins.get(key);
+      if (!faces) bins.set(key, faces = []);
+      faces.push(t);
+    }
   }
-  return faces;
+  return { surface, *candidates(box) {
+    const [x0, x1, y0, y1] = range(box);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > maxBins) {
+      for (let t = 0; t < surface.nT; t++) yield t;
+    } else {
+      yield* wide;
+      const seen = new Set();
+      for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+        for (const t of bins.get(j * side + i) || []) seen.add(t);
+      }
+      yield* seen;
+    }
+  } };
+}
+
+async function scanTinFaces(base, index, visit, pause) {
+  const top = index.surface, dx = base.ox - top.ox, dy = base.oy - top.oy;
+  const self = !visit, batch = 8192;
+  let count = 0, tick = performance.now();
+  for (let i = 0; i < base.nT; i++) {
+    if (pause && i && i % batch === 0 && !await pause()) return 'cancelled';
+    const first = tinFace(base, i, dx, dy), box = faceBounds(first);
+    for (const j of index.candidates(box)) {
+      if (pause && ++count === batch) {
+        count = 0;
+        if (performance.now() - tick > 24) {
+          if (!await pause()) return 'cancelled';
+          tick = performance.now();
+        }
+      }
+      if (self && j <= i) continue;
+      const second = tinFace(top, j);
+      if (!boxesOverlap(box, faceBounds(second)) || separates(first, second) || separates(second, first)) continue;
+      if (self) return 'invalid';
+      visit(i, j, first, second);
+    }
+  }
+  return 'ok';
 }
 
 function niceCell(v) {
