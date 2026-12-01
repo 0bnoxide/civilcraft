@@ -129,20 +129,21 @@ export function mountFiles(ctx) {
     if (d.points.length) p.setPoints(d.points, name);
     const s0 = d.surfaces[0];
     if (s0) {
+      const sourceVertical = d.sourceVertical;
+      const tinOf = ({ pts, faces }) => ({ pts, faces, ...(sourceVertical ? { sourceVertical } : {}) });
       p.state.surface.name = s0.name.slice(0, 120);
       p.state.surface.breaklines = s0.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts }));
       p.state.surface.boundary = s0.boundary;
-      if (s0.faces.length) p.state.surface.tin = { pts: s0.pts, faces: s0.faces };
+      if (s0.faces.length) p.state.surface.tin = tinOf(s0);
       // Slice 3: the other surfaces with a TIN are kept (and exported); the first is the existing ground
       const more = d.surfaces.slice(1).filter((x) => x.faces.length), kept = more.slice(0, MAX_MORE_SURFACES);
       if (kept.length) {
-        p.state.moreSurfaces = kept.map((x) => ({ id: p.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: { pts: x.pts, faces: x.faces },
+        p.state.moreSurfaces = kept.map((x) => ({ id: p.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: tinOf(x),
           ...(x.breaklines.length ? { breaklines: x.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts })) } : {}), ...(x.boundary ? { boundary: x.boundary } : {}) }));
         notes.push(t('cv.lx.surfaces.kept', { name: s0.name, n: kept.length }));
       }
       if (s0.faces.length || kept.length) {
-        const basis = { generation: p.documentGeneration, linearUnit: d.linearUnit, coordinateSystem: d.coordinateSystem,
-          verticalDatum: source?.verticalDatum, verticalCoordinateSystemName: source?.verticalCoordinateSystemName };
+        const basis = { generation: p.documentGeneration, linearUnit: d.linearUnit, coordinateSystem: d.coordinateSystem };
         p.tinVolumeSources = new WeakMap();
         for (const { tin } of [p.state.surface, ...(p.state.moreSurfaces || [])]) if (tin) p.tinVolumeSources.set(tin, basis);
       }

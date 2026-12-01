@@ -35,22 +35,25 @@ async function tinComparisonProblem(project, tins) {
   };
   const issue = problem(s.crs);
   if (issue) return issue;
+  const basisName = (value) => value?.trim().toLowerCase().replace(/\s+/g, ' ') || '';
+  const [baseDatum, comparisonDatum] = tins.map((tin) => {
+    const source = tin?.sourceVertical;
+    return basisName(source?.verticalDatum || source?.verticalCoordinateSystemName).replace(/\s+height(?:\s.*)?$/, '');
+  });
+  if (baseDatum && comparisonDatum && baseDatum !== comparisonDatum) return t('cv.tin.verticaldatum');
+
   const bases = tins.map((tin) => project.tinVolumeSources?.get(tin));
   const sources = new Set(bases.filter((source) => source?.generation === project.documentGeneration));
   const sameSource = bases[0] === bases[1];
-  const basisName = (value) => value?.trim().toLowerCase().replace(/\s+/g, ' ') || '';
   let reference = s.crs, unresolved = '';
-  let verticalDatum = '', horizontalDatum = '', horizontalProjection = '', zone = '';
+  let horizontalDatum = '', horizontalProjection = '', zone = '';
   for (const source of sources) {
-    const datum = basisName(source.verticalDatum || source.verticalCoordinateSystemName).replace(/\s+height(?:\s.*)?$/, '');
     const geodetic = basisName(source.geodeticDatum), projection = basisName(source.projection), mapZone = basisName(source.zone);
     if (projection && horizontalProjection && projection !== horizontalProjection) return t('cv.tin.mixedcrs');
     if (mapZone && zone && mapZone !== zone) return t('cv.tin.mixedcrs');
     horizontalProjection ||= projection;
     zone ||= mapZone;
-    if (verticalDatum && datum && verticalDatum !== datum) return t('cv.tin.verticaldatum');
     if (horizontalDatum && geodetic && horizontalDatum !== geodetic) return t('cv.tin.geodeticdatum');
-    verticalDatum ||= datum;
     horizontalDatum ||= geodetic;
     if (source.linearUnit && METRES_PER[source.linearUnit] !== (unit === 'm' ? 1 : FOOT_M[unit])) {
       return t('cv.tin.sourceunit', { unit: source.linearUnit });

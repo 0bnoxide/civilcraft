@@ -41,6 +41,7 @@ import { GeoCtx } from './ifc/geo-ctx.js';
 import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
+import { cleanTinVerticalSource } from './landxml.js';
 import { MAX_MORE_SURFACES } from './project.js';
 import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
@@ -413,12 +414,14 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
 
 export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, file = 'file.ifc', label = t('ifc.in.undo') } = {}) {
   const s = project.state, added = [];
+  const sourceVertical = cleanTinVerticalSource(r.georef);
+  const tinOf = ({ pts, faces }) => ({ pts, faces, ...(sourceVertical ? { sourceVertical } : {}) });
   // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for
   const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length);
   const kept = keep ? others.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
   const change = (st) => {
     if (kept.length) {
-      st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: { pts: x.pts, faces: x.faces } }))];
+      st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: tinOf(x) }))];
     }
     addAlignments(st);
   };
@@ -432,7 +435,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (!s.alignments.length && !project.points.length && st.name === t('project.untitled')) st.name = file.replace(/\.[^.]+$/, '').slice(0, 120);
   };
   const surf = eg >= 0 ? r.surfaces[eg] : null;
-  if (surf) project.setTin(label, { pts: surf.pts, faces: surf.faces, from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); change(st); });
+  if (surf) project.setTin(label, { ...tinOf(surf), from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); change(st); });
   else if (r.alignments.length || kept.length) project.change(label, change);
   if (kept.length) project.keepSurfTins();   // TINs stay out of the history: a redo after an undo takes them from here
   // the rest is shown as reference (outside the undo snapshots: meshes can be large; kept while the project is open)
