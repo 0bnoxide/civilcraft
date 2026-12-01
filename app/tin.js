@@ -758,11 +758,11 @@ export function pointInPoly(x, y, pts) {
   return inside;
 }
 /** Sutherland–Hodgman: subject polygon clipped by a convex counter-clockwise polygon. */
-export function clipConvex(subject, clip) {
+export function clipConvex(subject, clip, tolerance = 1e-9) {
   let out = subject;
   for (let i = 0; i < clip.length && out.length; i++) {
     const a = clip[i], b = clip[(i + 1) % clip.length];
-    const inside = (p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= -1e-9;
+    const inside = (p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= -tolerance;
     const inp = out; out = [];
     for (let k = 0; k < inp.length; k++) {
       const p = inp[k], q = inp[(k + 1) % inp.length];
@@ -776,5 +776,5 @@ export function clipConvex(subject, clip) {
     }
   }
   // drop repeats
-  return out.filter((p, i) => { const q = out[(i + 1) % out.length]; return Math.hypot(p.x - q.x, p.y - q.y) > 1e-9; });
+  return out.filter((p, i) => { const q = out[(i + 1) % out.length]; return Math.hypot(p.x - q.x, p.y - q.y) > tolerance; });
 }

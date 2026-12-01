@@ -140,6 +140,12 @@ export function mountFiles(ctx) {
           ...(x.breaklines.length ? { breaklines: x.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts })) } : {}), ...(x.boundary ? { boundary: x.boundary } : {}) }));
         notes.push(t('cv.lx.surfaces.kept', { name: s0.name, n: kept.length }));
       }
+      if (s0.faces.length || kept.length) {
+        const basis = { generation: p.documentGeneration, linearUnit: d.linearUnit, coordinateSystem: d.coordinateSystem,
+          verticalDatum: source?.verticalDatum, verticalCoordinateSystemName: source?.verticalCoordinateSystemName };
+        p.tinVolumeSources = new WeakMap();
+        for (const { tin } of [p.state.surface, ...(p.state.moreSurfaces || [])]) if (tin) p.tinVolumeSources.set(tin, basis);
+      }
       if (more.length > kept.length) notes.push(t('cv.lx.surfaces.dropped', { n: more.length - kept.length }));
       if (d.surfaces.length - 1 > more.length) notes.push(t('cv.lx.surfaces.notin', { n: d.surfaces.length - 1 - more.length }));
     }
