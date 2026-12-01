@@ -147,9 +147,14 @@ try {
   const fullDatum = datumPrefix + '\u{20000}';
   const fullDatumIfc = importDatum('Full-length IFC datum', 101, datumPrefix + '\\X4\\00020000\\X0\\');
   RD.applyIfcImport(datumProject, fullDatumIfc, { refs: false, file: 'full-datum.ifc' });
+  const markedDatumIfc = importDatum('IFC datum with direction mark', 101, 'NGVD29\\X2\\200E\\X0\\');
+  RD.applyIfcImport(datumProject, markedDatumIfc, { refs: false, file: 'marked-datum.ifc' });
   const namedDatums = ({ state }) => [state.surface, ...state.moreSurfaces]
     .map(({ name, tin }) => [name, tin.sourceVertical?.verticalDatum]);
-  const expectedDatums = JSON.stringify([['Datum base', 'NAVD88'], ['Datum proposal', 'NGVD29'], ['Full-length IFC datum', fullDatum]]);
+  const expectedDatums = JSON.stringify([
+    ['Datum base', 'NAVD88'], ['Datum proposal', 'NGVD29'],
+    ['Full-length IFC datum', fullDatum], ['IFC datum with direction mark', 'NGVD29\u200E'],
+  ]);
   ok(JSON.stringify(namedDatums(datumProject)) === expectedDatums, 'separate imports keep their own source declarations');
   const { writePair, readNative } = await mod('ifc-native.js');
   const datumPair = await writePair(datumProject, { now: NOW, stem: 'datum-test' });

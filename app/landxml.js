@@ -316,10 +316,12 @@ function verticalNames(source, verticalDatum) {
   return { ...(verticalDatum ? { verticalDatum } : {}), ...(verticalCoordinateSystemName ? { verticalCoordinateSystemName } : {}) };
 }
 
-/** A stored TIN can carry an IFC IfcIdentifier of up to 255 Unicode characters. */
+/** Preserve the IFC IfcIdentifier for comparison, including Unicode format marks. */
 export function cleanTinVerticalSource(source) {
-  const datum = sourceText(source?.verticalDatum, IFC_IDENTIFIER_LIMIT * 2);
-  return verticalNames(source, [...datum].length <= IFC_IDENTIFIER_LIMIT ? datum : '');
+  const value = source?.verticalDatum;
+  const datum = typeof value === 'string' && value.length <= IFC_IDENTIFIER_LIMIT * 2 ? value : '';
+  const usable = datum.trim() && [...datum].length <= IFC_IDENTIFIER_LIMIT && !/[\ud800-\udfff]/u.test(datum);
+  return verticalNames(source, usable ? datum : '');
 }
 
 /** Source history for a project. The file name and declarations are untrusted text. */
