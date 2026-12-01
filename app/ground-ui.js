@@ -13,6 +13,9 @@
  */
 
 import { t } from './i18n.js';
+import { fmt } from './ui-util.js';
+import { footOf } from './units.js';
+import { PREFLIGHT_LIMITS, compareSurfaceEpsg, surfaceAudit } from './surface-preflight.js';
 // the three one-line readers of gis-layers.js, kept here so this start-up file does not pull the whole GIS layer module in at start
 // (0.9 SU.1080 round 2: browser-gis-vector.mjs "nothing GIS is fetched at start"); same shapes as gis-layers.js
 const gisOf = (project) => (project.state.gis ||= { layers: [], maps: [] });
@@ -125,9 +128,71 @@ export function createGround(ctx) {
     dlg.showModal();
   }
 
+
+  function preflight() {
+    const project = P(), version = project.version, generation = project.documentGeneration;
+    const { crs, units, foot } = project.state, u = footOf(units, crs, foot);
+    const id = 'cv-surface-preflight';
+    const wr = (key, vars) => t('cv.preflight.' + key, vars);
+    const input = (key, props) => el('input', { id: id + '-' + key, className: 'cv-input', ...props });
+    const source = input('epsg', { type: 'text', maxlength: 20, autocomplete: 'off', placeholder: 'EPSG:26915' });
+    const min = input('min', { type: 'number', step: 'any' });
+    const max = input('max', { type: 'number', step: 'any' });
+    const out = el('div', { className: 'cv-report', role: 'status', 'data-preflight-report': '' });
+    const field = (key, control) => [el('label', { for: control.id }, wr(key, { u })), control];
+    const line = (key, vars) => el('p', {}, wr(key, vars));
+    const close = el('button', { type: 'button', className: 'btn-line btn-sm-cc', onclick: () => dlg.close() }, t('sx.su957.close'));
+    const dlg = el('dialog', { className: 'cv-dialog', 'aria-labelledby': id, 'data-surface-preflight': '' },
+      el('form', { className: 'cv-dlg', onsubmit: (ev) => { ev.preventDefault(); run(); } },
+        el('div', { className: 'cv-dlg-head' }, el('h2', { className: 'cv-h', id }, wr('title'))),
+        el('div', { className: 'cv-dlg-body' },
+          line('scope'), line(crs?.code ? 'project-code' : 'project-unknown', { project: crs?.code }),
+          el('div', { className: 'cv-props' }, field('source', source), field('min', min), field('max', max)),
+          el('p', { className: 'cv-note' }, wr('limits', { slope: PREFLIGHT_LIMITS.slopeDegrees, area: PREFLIGHT_LIMITS.minPlanArea, u })), out),
+        el('div', { className: 'cv-dlg-foot' }, el('button', { type: 'submit', className: 'btn-plot btn-sm-cc' }, wr('run')), close)));
+
+    function run() {
+      out.hidden = false;
+      if (P() !== project || project.version !== version || project.documentGeneration !== generation) {
+        out.replaceChildren(line('changed'));
+        return;
+      }
+      const crsCheck = compareSurfaceEpsg(source.value, crs?.code);
+      const rows = [line('crs.' + crsCheck.status, crsCheck)];
+      const minElevation = min.value === '' ? null : min.valueAsNumber;
+      const maxElevation = max.value === '' ? null : max.valueAsNumber;
+      const { surface, rebuilding } = project.eg();
+      if (minElevation !== null && maxElevation !== null && minElevation > maxElevation) rows.push(line('band.invalid'));
+      else if (rebuilding) rows.push(line('rebuilding'));
+      else if (!surface) rows.push(line('no-surface'));
+      else if (!project.state.surface.tin && /^(metric-|krigerr)/.test(project.state.surface.method)) rows.push(line('measure'));
+      else {
+        if (minElevation === null && maxElevation === null) rows.push(line('band.skipped'));
+        const audit = surfaceAudit(surface, { minElevation, maxElevation });
+        for (const key of ['elevation', 'steep', 'tiny']) {
+          const { count, examples } = audit[key];
+          if (!count) continue;
+          const findings = examples.map(({ index, x, y, value }) => el('li', {},
+            wr(key + '.at', { index, x: fmt(x), y: fmt(y), value: Number(value.toPrecision(8)), u })));
+          if (count > examples.length) findings.push(el('li', {}, t('sx.su911.more', { n: count - examples.length })));
+          rows.push(line(key + '.count', { n: count }), el('ul', {}, ...findings));
+        }
+        if (audit.unchecked) rows.push(line('unchecked', { n: audit.unchecked }));
+        if (!audit.unchecked && !audit.elevation.count && !audit.steep.count && !audit.tiny.count) rows.push(line('clear'));
+      }
+      out.replaceChildren(...rows);
+    }
+
+    dlg.addEventListener('input', () => { out.hidden = true; out.replaceChildren(); });
+    dlg.addEventListener('close', () => dlg.remove());
+    ctx.root.append(dlg);
+    dlg.showModal();
+    run();
+  }
+
   function command(c) {
     if (c === 'ground-contours') { dialog(); return true; }
     return false;
   }
-  return { command };
+  return { command, preflight };
 }
