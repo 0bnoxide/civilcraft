@@ -113,7 +113,20 @@ export function installIfc(ctx) {
       ctx.setProject(np);
     }
     const p = ctx.project();
+    const previousTins = new Set([p.state.surface.tin, ...(p.state.moreSurfaces || []).map((x) => x.tin)]);
     const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: $(inDlg, '[data-ifc-in-refs]').checked, file });
+    if (res.kept || res.eg) {
+      const crsName = r.georef?.crs?.trim();
+      const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
+      const basis = {
+        generation: p.documentGeneration, mapped: !!r.georef, convertedUnit: r.units === 'm' ? 'm' : r.foot,
+        geodeticDatum: r.georef?.geodeticDatum, verticalDatum: r.georef?.verticalDatum,
+        projection: r.georef?.projection, zone: r.georef?.zone,
+        coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
+      };
+      const sources = (p.tinVolumeSources ||= new WeakMap());
+      for (const { tin } of [p.state.surface, ...(p.state.moreSurfaces || [])]) if (tin && !previousTins.has(tin)) sources.set(tin, basis);
+    }
     if (r.fresh) { p.undoStack = []; p.saved = p.version; }
     ctx.refresh(); ctx.fitAll();
     ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs })

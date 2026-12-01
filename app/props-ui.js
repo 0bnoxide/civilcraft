@@ -6,7 +6,7 @@
  */
 import { t } from './i18n.js';
 import { el, num, fillDl } from './ui-util.js';
-import { fixed, volumeText, grouped, parseStation, formatStation, dms, bearing, pct, areaText } from './units.js';
+import { fixed, volumeText, grouped, parseStation, formatStation, dms, bearing, pct, areaText, FOOT_M, METRES_PER, footOf, footMismatch, footWarning } from './units.js';
 import { earthworkFile, QTY_EXT } from './qtyout.js';
 import { cleanDesign, SPEED_UNITS } from './project.js';
 import { curveWhy, verticalWhy } from './solve-why.js';
@@ -18,11 +18,75 @@ import { targetProps } from './targets-ui.js';
 import { superProps } from './super-ui.js';
 import { bearingBetween, setTangent, copyOf, translate, rotate } from './snap.js';
 import { slopeInput, sidesBlock } from './sides-ui.js';
-import { polyArea, pointInPoly } from './tin.js';
+import { polyArea, pointInPoly, surfaceFromFaces } from './tin.js';
+import { crsProblem, loadCatalog } from './crs.js';
+import { compareTinVolumes } from './grading.js';
 import { cleanSides } from './sides.js';
 import { autoInverts } from './pipes.js';
 import { editPoint } from './point-edit.js';
 import { cornerZ, hasCornerZ, setCornerZ, levelPad, edgeGrades, insertCorner, removeCorner, nearestSide } from './pad-edit.js';   // 0.10.1 #1970
+
+/** Use the project basis and declarations available for the two selected TINs. */
+async function tinComparisonProblem(project, tins) {
+  const s = project.state, unit = footOf(s.units, s.crs, s.foot);
+  const problem = (crs) => {
+    const mismatch = footMismatch({ ...s, crs });
+    return crsProblem(crs, s.units) || (mismatch ? footWarning(mismatch) : null);
+  };
+  const issue = problem(s.crs);
+  if (issue) return issue;
+  const bases = tins.map((tin) => project.tinVolumeSources?.get(tin));
+  const sources = new Set(bases.filter((source) => source?.generation === project.documentGeneration));
+  const sameSource = bases[0] === bases[1];
+  const basisName = (value) => value?.trim().toLowerCase().replace(/\s+/g, ' ') || '';
+  let reference = s.crs, unresolved = '';
+  let verticalDatum = '', horizontalDatum = '', horizontalProjection = '', zone = '';
+  for (const source of sources) {
+    const datum = basisName(source.verticalDatum || source.verticalCoordinateSystemName).replace(/\s+height(?:\s.*)?$/, '');
+    const geodetic = basisName(source.geodeticDatum), projection = basisName(source.projection), mapZone = basisName(source.zone);
+    if (projection && horizontalProjection && projection !== horizontalProjection) return t('cv.tin.mixedcrs');
+    if (mapZone && zone && mapZone !== zone) return t('cv.tin.mixedcrs');
+    horizontalProjection ||= projection;
+    zone ||= mapZone;
+    if (verticalDatum && datum && verticalDatum !== datum) return t('cv.tin.verticaldatum');
+    if (horizontalDatum && geodetic && horizontalDatum !== geodetic) return t('cv.tin.geodeticdatum');
+    verticalDatum ||= datum;
+    horizontalDatum ||= geodetic;
+    if (source.linearUnit && METRES_PER[source.linearUnit] !== (unit === 'm' ? 1 : FOOT_M[unit])) {
+      return t('cv.tin.sourceunit', { unit: source.linearUnit });
+    }
+    if (source.convertedUnit && source.convertedUnit !== unit) return t('cv.tin.convertedunit');
+    const local = s.crs?.local;
+    if (source.mapped && local && (local.scale !== 1 || local.rotation !== 0 || local.from.some((n, i) => n !== local.to[i]))) {
+      return t('cv.tin.localcrs');
+    }
+    const cs = source.coordinateSystem;
+    if (!cs) continue;
+    try {
+      const [{ crsFromLandXml }] = await Promise.all([import('./gis-read.js'), loadCatalog()]);
+      const { crs, why } = crsFromLandXml(cs);
+      if (!crs) {
+        if (cs.epsgCode || cs.ogcWktCode) return why;
+        const label = basisName(cs.name);
+        if ((unresolved && unresolved !== label) || (reference && !sameSource && basisName(reference.name) !== label)) {
+          return t('cv.tin.sourcecrs');
+        }
+        unresolved ||= label;
+        continue;
+      }
+      if (unresolved && basisName(crs.name) !== unresolved) return t('cv.tin.sourcecrs');
+      const mismatch = source.convertedUnit ? crsProblem(crs, crs.unit === 'm' ? 'm' : 'ft') : problem(crs);
+      if (mismatch) return mismatch;
+      if (reference && (reference.code && crs.code ? reference.code !== crs.code : reference.proj4 !== crs.proj4)) {
+        return t('cv.tin.mixedcrs');
+      }
+      reference ||= crs;
+    } catch {
+      return t('cv.tin.sourcecrs');
+    }
+  }
+  return null;
+}
 
 export function mountProps(ctx) {
   const { ui, secUi, flUi, drUi, seUi, pcUi, msUi, tvUi, skUi, stUi, swUi, rvUi, wmUi, tpUi, codesUi, ppUi, pprUi, fileStem, download, units, u, eg, graded, findAl, findPad, net, findStruct, findPipe, diaU, refresh, renderProps, numInput, row, gridRow, roRow, propGrid, numberSpan, showProfile, renderProfile, pviPickBtn, slopeCell, command, armPick, say } = ctx;   // ctx.hot(pt | null) rings a vertex on the plan (0.10.1 #1970)
@@ -44,6 +108,7 @@ export function mountProps(ctx) {
         t(s.moreSurfaces.some((x) => x.gradingFamily) ? 'fl.family.surfaces.note' : 'cv.props.moresurf.note')));
       out.push(el('ul', { className: 'cv-plainlist', 'data-more-surfaces': '' }, ...s.moreSurfaces.map((x) => el('li', {}, x.name, ' · ', t('cv.props.moresurf.row', { n: x.tin?.faces?.length || 0, count: num(x.tin?.faces?.length || 0) }), ' ',
         el('button', { type: 'button', className: 'cv-x', 'data-remove-surface': x.id, 'aria-label': t('cv.props.moresurf.remove.of', { name: x.name }), onclick: () => ctx.project.removeOtherSurface(x.id) }, el('i', { className: 'bi bi-x', 'aria-hidden': 'true' }))))));
+      out.push(el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-compare-tins': '', onclick: compareSurfaces }, t('cv.tin.title'))));
     }
     if (s.pads.length || s.alignments.some((a) => a.corridor?.on || (a.corridors || []).some((c) => c.on)) || (s.terrainTemplates || []).length) out.push(volumeBlock());
     out.push(...tpUi.terrainBlock());   // 0.9 WB.6: terrain templates
@@ -56,6 +121,91 @@ export function mountProps(ctx) {
     if (s.network) out.push(...networkBlock());
     if (!s.alignments.length && !s.pads.length && !s.network) out.push(el('p', { className: 'cv-note' }, t('cv.props.empty')));
     ui.props.replaceChildren(...out);
+  }
+
+  function compareSurfaces() {
+    const project = ctx.project, version = project.version;
+    const { surface, moreSurfaces = [] } = project.state;
+    const choices = [
+      ...(surface.tin ? [{ id: 'eg', name: surface.name || t('surface.eg') }] : []),
+      ...moreSurfaces.filter((x) => x.tin),
+    ];
+    const outcome = el('div', { role: 'status', 'data-tin-result': '' });
+    let generation = 0;
+    const message = (text) => outcome.replaceChildren(el('p', { className: 'cv-report is-error' }, text));
+    const select = (label, field, selected) => el('select', {
+      className: 'cv-select', 'aria-label': t(label), [field]: '', onchange: () => { generation++; outcome.replaceChildren(); },
+    }, ...choices.map(({ id, name }, i) => el('option', { value: id, selected: i === selected },
+      choices.some((other) => other.id !== id && other.name === name) ? t('cv.tin.duplicate', { name, number: i + 1 }) : name)));
+    const base = select('cv.tin.base', 'data-tin-base', 0);
+    const comparison = select('cv.tin.comparison', 'data-tin-comparison', 1);
+    const run = async () => {
+      const request = ++generation;
+      const current = () => {
+        if (!dlg.open || request !== generation) return false;
+        if (project !== ctx.project || project.version !== version) { invalidate(); return false; }
+        return true;
+      };
+      if (!current()) return;
+      if (base.value === comparison.value) return message(t('cv.tin.distinct'));
+      const pause = async () => { await new Promise((resume) => setTimeout(resume, 0)); return current(); };
+      outcome.textContent = t('cv.tin.calculating');
+      if (!await pause()) return;
+      const s = project.state;
+      const tinAt = (id) => id === 'eg' ? s.surface.tin : s.moreSurfaces?.find((x) => x.id === id)?.tin;
+      const tins = [tinAt(base.value), tinAt(comparison.value)];
+      const issue = await tinComparisonProblem(project, tins);
+      if (!current()) return;
+      if (issue) return message(t('cv.tin.incompatible', { reason: issue }));
+      let r;
+      try {
+        const parts = tins.map((tin) => !tin ? null : tin === s.surface.tin ? project.eg() : surfaceFromFaces(tin));
+        if (parts.some((part) => part?.surface && part.report.notes.length)) return message(t('cv.tin.invalid'));
+        r = await compareTinVolumes(parts[0]?.surface, parts[1]?.surface, pause);
+      }
+      catch (err) { if (err instanceof RangeError) { if (current()) message(t('cv.tin.invalid')); return; } throw err; }
+      if (!current()) return;
+      if (r.status === 'empty' || r.status === 'invalid') return message(t('cv.tin.' + r.status));
+
+      const foot = footOf(s.units, s.crs, s.foot);
+      const area = (n) => areaText(n, s.units, 3, foot), volume = (n) => volumeText(n, s.units, 3, foot);
+      const values = el('dl', { className: 'cv-vol' });
+      fillDl(values, [
+        ...(r.status === 'ok' ? [[t('cv.ew.cut'), volume(r.cut)], [t('cv.ew.fill'), volume(r.fill)], [t('cv.tin.net'), volume(r.net)]] : []),
+        [t('cv.tin.covered'), area(r.coveredArea)],
+        [t('cv.tin.excluded'), area(r.excludedArea)],
+        [t('cv.tin.combined'), area(r.totalArea)],
+      ]);
+      outcome.replaceChildren(
+        ...(r.status === 'no-overlap' ? [el('p', { className: 'cv-report is-error' }, t('cv.tin.nooverlap'))] : []),
+        values, el('p', { className: 'cv-note' }, t('cv.tin.method')));
+    };
+    const calculate = el('button', { type: 'button', className: 'btn-line', 'data-tin-run': '', onclick: run }, t('cv.tin.run'));
+    const invalidate = () => {
+      generation++;
+      base.disabled = comparison.disabled = calculate.disabled = true;
+      message(t('cv.tin.changed'));
+    };
+    const field = (label, input) => el('label', {}, t(label), ' ', input);
+    const close = el('button', { type: 'button', className: 'btn-line', onclick: () => dlg.close() }, t('ui.close'));
+    const dlg = el('dialog', { className: 'cv-dialog', 'aria-labelledby': 'cv-tin-compare-title', 'data-tin-dialog': '' },
+      el('div', { className: 'cv-dlg' },
+        el('div', { className: 'cv-dlg-head' }, el('h2', { className: 'cv-h', id: 'cv-tin-compare-title' }, t('cv.tin.title'))),
+        el('div', { className: 'cv-dlg-body' },
+          choices.length < 2 ? el('p', { className: 'cv-note' }, t('cv.tin.tooFew')) :
+            [el('p', { className: 'cv-note' }, t('cv.tin.basis')),
+              el('div', { className: 'cv-actions' }, field('cv.tin.base', base), field('cv.tin.comparison', comparison)),
+              outcome]),
+        el('div', { className: 'cv-dlg-foot' },
+          choices.length >= 2 ? calculate : null,
+          close)));
+    const modelChanged = () => {
+      if (dlg.open && !calculate.disabled && (project !== ctx.project || project.version !== version)) invalidate();
+    };
+    window.addEventListener('cc-addon-model-changed', modelChanged);
+    dlg.addEventListener('close', () => { window.removeEventListener('cc-addon-model-changed', modelChanged); dlg.remove(); });
+    ui.props.closest('[data-civilcraft]').append(dlg);
+    dlg.showModal();
   }
 
   function volumeBlock() {
