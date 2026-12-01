@@ -121,7 +121,7 @@ export function installIfc(ctx) {
       // mapped: a map conversion placed the file; IFC2x3's name-only georef is placed by CadCraft_Site
       const basis = {
         generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined, convertedUnit: r.units === 'm' ? 'm' : r.foot,
-        geodeticDatum: r.georef?.geodeticDatum, verticalDatum: r.georef?.verticalDatum,
+        geodeticDatum: r.georef?.geodeticDatum,
         projection: r.georef?.projection, zone: r.georef?.zone,
         coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
       };

@@ -4269,7 +4269,7 @@
   "cv.tin.comparison": "Comparison",
   "cv.tin.run": "Calculate cut and fill",
   "cv.tin.tooFew": "The project needs two named TINs to compare.",
-  "cv.tin.basis": "Both TINs must use the same horizontal coordinates, units and elevation datum.",
+  "cv.tin.basis": "Both TINs must use the same horizontal coordinates, units and elevation datum. CivilCraft compares recorded datum declarations when both TINs have one. A missing declaration, including in older saves, leaves the datum unknown.",
   "cv.tin.duplicate": "{name} ({number})",
   "cv.tin.changed": "The project changed. Reopen the comparison to choose its surfaces.",
   "cv.tin.distinct": "Choose two different TINs.",

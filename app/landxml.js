@@ -309,9 +309,9 @@ function sourceText(value, maxLength) {
   return typeof value === 'string' && value.length <= maxLength && !UNSAFE_SOURCE_TEXT.test(value) ? value.trim() : '';
 }
 
-function verticalNames(source) {
-  const verticalDatum = sourceText(source.verticalDatum, VERTICAL_NAME_LIMIT);
-  const verticalCoordinateSystemName = sourceText(source.verticalCoordinateSystemName, VERTICAL_NAME_LIMIT);
+export function cleanVerticalNames(source) {
+  const verticalDatum = sourceText(source?.verticalDatum, VERTICAL_NAME_LIMIT);
+  const verticalCoordinateSystemName = sourceText(source?.verticalCoordinateSystemName, VERTICAL_NAME_LIMIT);
   if (!verticalDatum && !verticalCoordinateSystemName) return null;
   return { ...(verticalDatum ? { verticalDatum } : {}), ...(verticalCoordinateSystemName ? { verticalCoordinateSystemName } : {}) };
 }
@@ -321,7 +321,7 @@ export function cleanLandXmlSource(source) {
   if (typeof source?.file !== 'string') return null;
   const file = sourceText(source.file.split(/[\\/]/).pop(), 255);
   if (!file || file === '.' || file === '..') return null;
-  const names = verticalNames(source);
+  const names = cleanVerticalNames(source);
   return names ? { file, ...names } : null;
 }
 
