@@ -269,6 +269,13 @@ try {
       if (schema === 'IFC4X3_ADD2') ok(got && Math.hypot(got.x - want[0], got.y - want[1]) < 1e-4 && Math.abs(back.alignments[0].pis[1].r - 300 * 1.00012) < 1e-6, 'IFC 4.3 back: PIs in grid coordinates, radius × the scale', { got, want });
       else ok(got && got.x === 4600 && got.y === 4600, schema + ' back: the PI table gives the project\'s own coordinates', got);
     }
+    // IFC 4.3: design profiles past the alignment's end come back whole, scaled like the alignment (×1.00012), as its layout is
+    const pv = [{ sta: 0, z: 701, L: 0 }, { sta: 400, z: 705, L: 200 }, { sta: 1300, z: 703, L: 0 }];
+    s.alignments[0].pvis = pv;
+    s.alignments[0].moreProfiles = [{ name: 'Alt', pvis: pv.map((p) => ({ ...p, z: p.z - 1 })) }];
+    const b3 = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(IM.civilIfcModel(q), { now: NOW, seed: 'feet' }).text), { units: 'ft' }).alignments[0] || {};
+    const scaled = (want, got) => got?.length === want.length && want.every((p, i) => Math.abs(got[i].sta - p.sta * 1.00012) < 1e-6 && Math.abs(got[i].z - p.z * 1.00012) < 1e-6 && Math.abs(got[i].L - p.L * 1.00012) < 1e-6);
+    ok(scaled(pv, b3.pvis) && scaled(s.alignments[0].moreProfiles[0].pvis, b3.moreProfiles?.[0]?.pvis), 'IFC 4.3 back (local system): the whole design profiles, scaled like the alignment', { pv: b3.pvis, more: b3.moreProfiles });
   }
 
   section('IFC 4x1 alignments (IfcAlignmentCurve), read by position');
