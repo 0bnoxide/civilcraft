@@ -26,29 +26,43 @@ import { autoInverts } from './pipes.js';
 import { editPoint } from './point-edit.js';
 import { cornerZ, hasCornerZ, setCornerZ, levelPad, edgeGrades, insertCorner, removeCorner, nearestSide } from './pad-edit.js';   // 0.10.1 #1970
 
-/** Check the saved project basis and any declarations available from this LandXML open. */
-async function tinComparisonProblem(project) {
-  const s = project.state, source = project.landXmlTinBasis;
+/** Use the project basis and declarations available for the two selected TINs. */
+async function tinComparisonProblem(project, tins) {
+  const s = project.state, unit = footOf(s.units, s.crs, s.foot);
   const problem = (crs) => {
     const mismatch = footMismatch({ ...s, crs });
     return crsProblem(crs, s.units) || (mismatch ? footWarning(mismatch) : null);
   };
   const issue = problem(s.crs);
-  if (issue || !source) return issue;
-  const unit = footOf(s.units, s.crs, s.foot);
-  if (source.linearUnit && METRES_PER[source.linearUnit] !== (unit === 'm' ? 1 : FOOT_M[unit])) {
-    return t('cv.tin.sourceunit', { unit: source.linearUnit });
+  if (issue) return issue;
+  const sources = new Set(tins.map((tin) => project.tinVolumeSources?.get(tin))
+    .filter((source) => source?.generation === project.documentGeneration));
+  let reference = s.crs;
+  for (const source of sources) {
+    if (source.linearUnit && METRES_PER[source.linearUnit] !== (unit === 'm' ? 1 : FOOT_M[unit])) {
+      return t('cv.tin.sourceunit', { unit: source.linearUnit });
+    }
+    if (source.convertedUnit && source.convertedUnit !== unit) return t('cv.tin.convertedunit');
+    const cs = source.coordinateSystem;
+    if (!cs) continue;
+    try {
+      const [{ crsFromLandXml }] = await Promise.all([import('./gis-read.js'), loadCatalog()]);
+      const { crs, why } = crsFromLandXml(cs);
+      if (!crs) {
+        if (cs.epsgCode || cs.ogcWktCode) return why;
+        continue;
+      }
+      const mismatch = source.convertedUnit ? crsProblem(crs, crs.unit === 'm' ? 'm' : 'ft') : problem(crs);
+      if (mismatch) return mismatch;
+      if (reference && (reference.code && crs.code ? reference.code !== crs.code : reference.proj4 !== crs.proj4)) {
+        return t('cv.tin.mixedcrs');
+      }
+      reference ||= crs;
+    } catch {
+      return t('cv.tin.sourcecrs');
+    }
   }
-  const cs = source.coordinateSystem;
-  if (!cs) return null;
-  try {
-    const [{ crsFromLandXml }] = await Promise.all([import('./gis-read.js'), loadCatalog()]);
-    const r = crsFromLandXml(cs);
-    if (r.crs) return problem(r.crs);
-    return cs.epsgCode || cs.ogcWktCode ? r.why : null;
-  } catch {
-    return t('cv.tin.sourcecrs');
-  }
+  return null;
 }
 
 export function mountProps(ctx) {
@@ -86,7 +100,8 @@ export function mountProps(ctx) {
   }
 
   function compareSurfaces() {
-    const project = ctx.project, { surface, moreSurfaces = [] } = project.state;
+    const project = ctx.project, version = project.version;
+    const { surface, moreSurfaces = [] } = project.state;
     const choices = [
       ...(surface.tin ? [{ id: 'eg', name: surface.name || t('surface.eg') }] : []),
       ...moreSurfaces.filter((x) => x.tin),
@@ -102,23 +117,28 @@ export function mountProps(ctx) {
     const comparison = select('cv.tin.comparison', 'data-tin-comparison', 1);
     const run = async () => {
       const request = ++generation;
-      if (project !== ctx.project) return message(t('cv.tin.changed'));
+      const current = () => {
+        if (!dlg.open || request !== generation) return false;
+        if (project !== ctx.project || project.version !== version) { invalidate(); return false; }
+        return true;
+      };
+      if (!current()) return;
       if (base.value === comparison.value) return message(t('cv.tin.distinct'));
-      const current = () => dlg.open && project === ctx.project && request === generation;
       const pause = async () => { await new Promise((resume) => setTimeout(resume, 0)); return current(); };
       outcome.textContent = t('cv.tin.calculating');
       if (!await pause()) return;
-      const issue = await tinComparisonProblem(project);
+      const s = project.state;
+      const tinAt = (id) => id === 'eg' ? s.surface.tin : s.moreSurfaces?.find((x) => x.id === id)?.tin;
+      const tins = [tinAt(base.value), tinAt(comparison.value)];
+      const issue = await tinComparisonProblem(project, tins);
       if (!current()) return;
       if (issue) return message(t('cv.tin.incompatible', { reason: issue }));
-      const s = project.state;
-      const read = (id) => {
-        if (id === 'eg') return s.surface.tin ? project.eg().surface : null;
-        const tin = s.moreSurfaces?.find((x) => x.id === id)?.tin;
-        return tin ? surfaceFromFaces(tin).surface : null;
-      };
       let r;
-      try { r = await compareTinVolumes(read(base.value), read(comparison.value), pause); }
+      try {
+        const parts = tins.map((tin) => !tin ? null : tin === s.surface.tin ? project.eg() : surfaceFromFaces(tin));
+        if (parts.some((part) => part?.surface && part.report.notes.length)) return message(t('cv.tin.invalid'));
+        r = await compareTinVolumes(parts[0]?.surface, parts[1]?.surface, pause);
+      }
       catch (err) { if (err instanceof RangeError) { if (current()) message(t('cv.tin.invalid')); return; } throw err; }
       if (!current()) return;
       if (r.status === 'empty' || r.status === 'invalid') return message(t('cv.tin.' + r.status));
@@ -136,6 +156,12 @@ export function mountProps(ctx) {
         ...(r.status === 'no-overlap' ? [el('p', { className: 'cv-report is-error' }, t('cv.tin.nooverlap'))] : []),
         values, el('p', { className: 'cv-note' }, t('cv.tin.method')));
     };
+    const calculate = el('button', { type: 'button', className: 'btn-line', 'data-tin-run': '', onclick: run }, t('cv.tin.run'));
+    const invalidate = () => {
+      generation++;
+      base.disabled = comparison.disabled = calculate.disabled = true;
+      message(t('cv.tin.changed'));
+    };
     const field = (label, input) => el('label', {}, t(label), ' ', input);
     const close = el('button', { type: 'button', className: 'btn-line', onclick: () => dlg.close() }, t('ui.close'));
     const dlg = el('dialog', { className: 'cv-dialog', 'aria-labelledby': 'cv-tin-compare-title', 'data-tin-dialog': '' },
@@ -147,9 +173,10 @@ export function mountProps(ctx) {
               el('div', { className: 'cv-actions' }, field('cv.tin.base', base), field('cv.tin.comparison', comparison)),
               outcome]),
         el('div', { className: 'cv-dlg-foot' },
-          choices.length >= 2 ? el('button', { type: 'button', className: 'btn-line', 'data-tin-run': '', onclick: run }, t('cv.tin.run')) : null,
+          choices.length >= 2 ? calculate : null,
           close)));
-    dlg.addEventListener('close', () => dlg.remove());
+    const stop = project.on(() => { if (dlg.open && project.version !== version) invalidate(); });
+    dlg.addEventListener('close', () => { stop(); dlg.remove(); });
     ui.props.closest('[data-civilcraft]').append(dlg);
     dlg.showModal();
   }

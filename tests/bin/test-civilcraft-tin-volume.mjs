@@ -70,6 +70,13 @@ check('partially covered TIN with internal overlapping faces is refused', await 
   { status: 'invalid', fill: undefined, coveredArea: undefined });
 check('internal overlapping faces are also refused in the second TIN', await compareTinVolumes(across, repeated),
   { status: 'invalid', cut: undefined });
+const coarse = xyFace([[0, 0], [10000, 0], [0, 10000]], 0);
+const fine = xyFace([[245.42, 433.13], [245.42999999999998, 433.135], [245.42499999999998, 433.13]], 2);
+const fineArea = 0.000012499999999977263;
+check('a fine contained face retains its coverage against a coarse TIN', await compareTinVolumes(coarse, fine),
+  { status: 'ok', coveredArea: fineArea, totalArea: 50000000, cut: 0, fill: 2 * fineArea });
+check('reversing a fine and coarse TIN preserves the footprint and reverses the sign', await compareTinVolumes(fine, coarse),
+  { status: 'ok', coveredArea: fineArea, totalArea: 50000000, cut: 2 * fineArea, fill: 0 });
 check('partial coverage uses the area of the union', await compareTinVolumes(base, mesh([5, 15], xy, (x, y) => z(x, y) + 3)),
   { status: 'ok', cut: 0, fill: 150, net: 150, coveredArea: 50, excludedArea: 100, totalArea: 150 });
 const ringCoords = [0, 4, 6, 10], hole = { skip: (i, j) => i === 1 && j === 1 };

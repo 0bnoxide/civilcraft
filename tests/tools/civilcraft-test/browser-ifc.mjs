@@ -125,9 +125,10 @@ try {
   await page.screenshot({ path: path.join(SHOTS, '03-import-dialog.png') });
   await page.click('[data-ifc-in-ok]');
   await page.waitForFunction(() => window.civilcraft.project.state.alignments.length === 1);
-  const after = await page.evaluate(() => { const p = window.civilcraft.project, a = p.state.alignments[0]; return { units: p.state.units, name: p.state.name, start: a.start, pis: a.pis.length, r: a.pis[1].r, ls1: a.pis[1].ls1, pvis: a.pvis.length, tris: p.eg().surface?.nT, refs: (p.ifcRefs || []).length, ok: p.alignment(a).ok, status: document.querySelector('[data-status]').textContent }; });
+  const after = await page.evaluate(() => { const p = window.civilcraft.project, a = p.state.alignments[0]; return { units: p.state.units, name: p.state.name, start: a.start, pis: a.pis.length, r: a.pis[1].r, ls1: a.pis[1].ls1, pvis: a.pvis.length, tris: p.eg().surface?.nT, refs: (p.ifcRefs || []).length, kept: (p.state.moreSurfaces || []).map((x) => x.name), ok: p.alignment(a).ok, status: document.querySelector('[data-status]').textContent }; });
   ok(after.units === 'm' && after.start === 1000 && after.pis === 4 && after.r === 400 && Math.abs(after.ls1 - 80) < 1e-9 && after.pvis === 4 && after.tris === 512 && after.ok, 'imported: metres, station 1000, 4 PIs (R 400 with 80 m spirals), 4 PVIs, the existing ground (512 triangles)', after);
   ok(after.refs >= 15 && /Imported from demo-4x3\.ifc/.test(after.status), 'the rest kept as reference elements; the status line says so', after);
+  ok(after.kept.join() === 'Proposed (graded) surface' && /1 more surface was kept/.test(after.status), 'the other surface kept as the project\'s own, and said', after);
   await page.evaluate(() => window.civilcraft.command('view3d'));
   await page.waitForTimeout(2500);
   await page.screenshot({ path: path.join(SHOTS, '04-imported-3d.png') });

@@ -295,14 +295,15 @@ export async function compareTinVolumes(base, comparison, pause = null) {
   let cut = 0, fill = 0, coveredArea = 0;
   if (boxesOverlap(a.bounds, b.bounds)) {
     status = await scanTinFaces(base, index, (i, j, first, second) => {
-      const poly = clipConvex(first, second, 0);
+      const poly = triangleArea(...first) <= triangleArea(...second)
+        ? clipConvex(first, second, 0) : clipConvex(second, first, 0);
       if (poly.length < 3) return;
       const p = first[0], q = second[0], g = base.slopeOf(i), h = comparison.slopeOf(j);
       const dz = poly.map((v) => (q.z - p.z) + (h.gx * (v.x - q.x) - g.gx * (v.x - p.x)) + (h.gy * (v.y - q.y) - g.gy * (v.y - p.y)));
       const o = poly[0];
       for (let k = 1; k + 1 < poly.length; k++) {
         const u = poly[k], v = poly[k + 1];
-        const area = Math.abs((u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x)) / 2;
+        const area = triangleArea(o, u, v);
         if (area === 0) continue;
         coveredArea += area;
         const heights = [dz[0], dz[k], dz[k + 1]];
@@ -340,6 +341,10 @@ function tinFace(surface, t, dx = 0, dy = 0) {
   const { X, Y, Z, tris } = surface;
   const vertex = (i) => ({ x: X[i] + dx, y: Y[i] + dy, z: Z[i] });
   return [vertex(tris[3 * t]), vertex(tris[3 * t + 1]), vertex(tris[3 * t + 2])];
+}
+
+function triangleArea(a, b, c) {
+  return Math.abs(orient2d(a.x, a.y, b.x, b.y, c.x, c.y)) / 2;
 }
 
 function faceBounds([a, b, c]) {

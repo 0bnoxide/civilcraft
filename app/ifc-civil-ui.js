@@ -18,7 +18,7 @@ import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
 import { readCivilIfc, applyIfcImport } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
-import { Project } from './project.js';
+import { Project, MAX_MORE_SURFACES } from './project.js';
 import { t } from './i18n.js';
 
 const KEY = 'civilcraft.ifcSchema';
@@ -81,7 +81,7 @@ export function installIfc(ctx) {
     ctx.busy(t('cad.ui.reading', { file: file.name }));
     let r;
     try {
-      const p = ctx.project(), fresh = !p.points.length && !p.state.alignments.length && !p.state.surface.tin && !p.state.pads.length;
+      const p = ctx.project(), fresh = !p.points.length && !p.state.alignments.length && !p.state.surface.tin && !p.state.pads.length && !p.state.moreSurfaces?.length;
       r = readCivilIfc(new Uint8Array(await file.arrayBuffer()), fresh ? {} : { units: p.state.units, foot: footOf(p.state.units, p.state.crs, p.state.foot) });   // foot: Slice 2
       r.fresh = fresh;
     } catch (err) { ctx.say(t('ifc.in.failed', { file: file.name, why: err.message })); return; } finally { ctx.busy(null); }
@@ -113,10 +113,23 @@ export function installIfc(ctx) {
       ctx.setProject(np);
     }
     const p = ctx.project();
+    const previousTins = new Set([p.state.surface.tin, ...(p.state.moreSurfaces || []).map((x) => x.tin)]);
     const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: $(inDlg, '[data-ifc-in-refs]').checked, file });
+    if (res.kept || res.eg) {
+      const crsName = r.georef?.crs?.trim();
+      const epsg = crsName?.match(/^(?:EPSG:)?(\d{3,6})$/i);
+      const basis = {
+        generation: p.documentGeneration, convertedUnit: r.units === 'm' ? 'm' : r.foot,
+        coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
+      };
+      const sources = (p.tinVolumeSources ||= new WeakMap());
+      for (const { tin } of [p.state.surface, ...(p.state.moreSurfaces || [])]) if (tin && !previousTins.has(tin)) sources.set(tin, basis);
+    }
     if (r.fresh) { p.undoStack = []; p.saved = p.version; }
     ctx.refresh(); ctx.fitAll();
-    ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs }) + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
+    ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs })
+      + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '')   // the other surfaces, kept as the project's own
+      + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
     pending = null;
   }
 
