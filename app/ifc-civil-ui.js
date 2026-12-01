@@ -18,7 +18,7 @@ import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
 import { readCivilIfc, applyIfcImport } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
-import { Project } from './project.js';
+import { Project, MAX_MORE_SURFACES } from './project.js';
 import { t } from './i18n.js';
 
 const KEY = 'civilcraft.ifcSchema';
@@ -116,7 +116,9 @@ export function installIfc(ctx) {
     const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: $(inDlg, '[data-ifc-in-refs]').checked, file });
     if (r.fresh) { p.undoStack = []; p.saved = p.version; }
     ctx.refresh(); ctx.fitAll();
-    ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs }) + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
+    ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs })
+      + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '')   // the other surfaces, kept as the project's own
+      + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
     pending = null;
   }
 

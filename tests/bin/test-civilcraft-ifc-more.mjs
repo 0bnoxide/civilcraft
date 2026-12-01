@@ -4,7 +4,8 @@
 // only the existing ground, the graded surface and the design profile: the other TINs a LandXML file brought (state.moreSurfaces) go
 // out as TERRAIN elements under their own names; the design profile is named (profName) and each other design profile (moreProfiles)
 // is an IFC 4.3 child alignment with its own vertical layout (IFC4 / IFC2x3: CadCraft_Alignment.MoreProfiles). ifc-civil-read.js
-// reads them all back with the same names, triangles and PVIs, and the import keeps the profiles. Synthetic fixture inline.
+// reads them all back with the same names, triangles and PVIs, and the import keeps the profiles and, as the project's other surfaces,
+// the surfaces (named, saved and exported again). Synthetic fixture inline.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -82,6 +83,44 @@ try {
     ok(Math.abs(zAt(fg, X0 + 200, Y0 + 200) - 114) < 1e-6 && Math.abs(zAt(dt, X0 + 100, Y0) - 91) < 1e-6, `${schema}: and elevations`, { fg: zAt(fg, X0 + 200, Y0 + 200), dt: zAt(dt, X0 + 100, Y0) });
     ok(back.surfaces[0].kind === 'eg', `${schema}: the existing ground is still read as the existing ground`, back.surfaces.map((s) => s.kind));
     if (IOS) { const c = ios(r.text, 'surfaces-' + schema + '.ifc'); ok(c.nproblems === 0, `${schema}: IfcOpenShell finds no schema or rule problems`, c.problems); }
+  }
+
+  section('the import keeps every other surface as the project\'s own, named, saved and exported again');
+  const names = (q) => q.otherSurfaces().map((x) => x.name);
+  for (const schema of SCHEMAS) {
+    const back = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(model, { schema, now: NOW }).text), { units: 'm' });
+    ok(back.surfaces[1]?.desc === 'finished grade' && !back.surfaces[2]?.desc, `${schema}: FG Top's description read back`, back.surfaces.map((x) => x.desc));
+    const q = new PJ.Project(); q.state.units = 'm';
+    const res = RD.applyIfcImport(q, back, { eg: 0, refs: true, file: 'more.ifc' });
+    ok(res.eg && res.kept === 2 && !res.left && q.undoStack.length === 1, `${schema}: the ground and both other surfaces in ONE undo step`, { res, undo: q.undoStack.length });
+    ok(q.state.surface.name === 'EG survey' && q.eg().surface?.nT === 8, `${schema}: EG survey is the existing ground`);
+    ok(JSON.stringify(names(q)) === JSON.stringify(['FG Top', 'Datum 2019']) && q.state.moreSurfaces[0].desc === 'finished grade', `${schema}: FG Top and Datum 2019 kept with their names and FG Top's description`, q.state.moreSurfaces?.map((x) => [x.name, x.desc]));
+    ok(!(q.ifcRefs || []).some((x) => x.cls === 'surface'), `${schema}: no surface left as a reference element`, (q.ifcRefs || []).map((x) => x.name));
+    // saved and reopened, then exported again: the same three surfaces, triangles and elevations
+    const re = PJ.Project.fromJSON(JSON.parse(JSON.stringify(q.toJSON()))).project;
+    ok(JSON.stringify(names(re)) === JSON.stringify(['FG Top', 'Datum 2019']) && re.otherSurfaces().every((x) => x.surface?.nT === 8), `${schema}: saved and reopened, both kept with their TINs`, names(re));
+    const again = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(IM.civilIfcModel(re), { schema, now: NOW }).text), { units: 'm' });
+    ok(JSON.stringify(again.surfaces.map((x) => x.name)) === JSON.stringify(['EG survey', 'FG Top', 'Datum 2019']) && again.surfaces.every((x) => x.faces.length === 8), `${schema}: exported again, the same three surfaces`, again.surfaces.map((x) => [x.name, x.faces.length]));
+    ok(Math.abs(zAt(again.surfaces[1], X0 + 200, Y0 + 200) - 114) < 1e-6 && Math.abs(zAt(again.surfaces[2], X0 + 100, Y0) - 91) < 1e-6 && again.surfaces[1].desc === 'finished grade', `${schema}: with their elevations and description`);
+    // undo takes them out; redo brings them back with their TINs
+    q.undo();
+    ok(!q.state.moreSurfaces && !q.eg().surface, `${schema}: undo takes the ground and the other surfaces back out`);
+    q.redo();
+    ok(JSON.stringify(names(q)) === JSON.stringify(['FG Top', 'Datum 2019']) && q.otherSurfaces().every((x) => x.surface?.nT === 8), `${schema}: redo brings them back with their TINs`, names(q));
+  }
+  {
+    const back = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(model, { now: NOW }).text), { units: 'm' });
+    // into a project that has its own ground (none chosen in the file): all three are kept, the ground stays
+    const own = site(), res = RD.applyIfcImport(own, back, { eg: -1, refs: true, file: 'more.ifc' });
+    ok(res.kept === 3 && !res.eg && JSON.stringify(names(own)) === JSON.stringify(['EG survey', 'FG Top', 'Datum 2019']) && own.eg().surface?.nT === 8, 'no ground chosen: all three kept, the project\'s own ground stays', { res, n: names(own) });
+    // a project with room for one more: one kept, the rest shown as reference and counted
+    const full = site(Array.from({ length: PJ.MAX_MORE_SURFACES - 1 }, (_, i) => ({ name: 'S' + i, z0: 50 + i })));
+    const rf = RD.applyIfcImport(full, back, { eg: 0, refs: true, file: 'more.ifc' });
+    ok(rf.kept === 1 && rf.left === 1 && full.state.moreSurfaces.length === PJ.MAX_MORE_SURFACES && names(full).at(-1) === 'FG Top', 'room for one: FG Top kept, Datum 2019 not', rf);
+    ok(full.ifcRefs.filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'Datum 2019', 'and Datum 2019 shown as reference', full.ifcRefs.map((x) => x.name));
+    // keep: false (the IFC of a project-file pair, shown as reference only): as before, no surface kept
+    const pair = site(), rp = RD.applyIfcImport(pair, back, { eg: -1, refs: true, keep: false, file: 'more.ifc' });
+    ok(!rp.kept && !pair.state.moreSurfaces && pair.ifcRefs.filter((x) => x.cls === 'surface').length === 3 && !pair.undoStack.length, 'keep: false: all three shown as reference, the project unchanged', rp);
   }
 
   section('a project with no other surfaces writes what it did before');

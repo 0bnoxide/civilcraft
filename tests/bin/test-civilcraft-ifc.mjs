@@ -220,11 +220,12 @@ try {
     const q = new PJ.Project(); q.state.units = 'm';
     const res = RD.applyIfcImport(q, r, { eg: r.surfaces.findIndex((s) => s.kind === 'eg'), refs: true, file: 'demo-4x3.ifc' });
     ok(res.alignments.length === 1 && res.eg && q.eg().surface?.nT === 512 && q.state.surface.tin.from === 'ifc' && q.undoStack.length === 1, 'into a project: the alignment and the existing ground (marked as from IFC) in ONE undo step', { res, undo: q.undoStack.length });
-    ok(q.ifcRefs.length === r.refs.length + r.surfaces.length - 1 && q.alignment(q.state.alignments[0]).ok, 'the rest (the graded surface too) as reference elements');
+    ok(q.ifcRefs.length === r.refs.length && q.alignment(q.state.alignments[0]).ok, 'the other elements as reference elements');
+    ok(res.kept === r.surfaces.length - 1 && q.otherSurfaces().length === r.surfaces.length - 1 && q.otherSurfaces().some((x) => x.name === 'Proposed (graded) surface'), 'the other surfaces (the graded surface too) kept as the project\'s other surfaces', { kept: res.kept, n: r.surfaces.length });
     const sc = S3.buildSite3D(S3.siteInput(q), {});
     ok(sc.meshes.some((m) => m.key === 'ifc-refs' && m.indices.length > 1000), 'the 3D view draws them (mesh "ifc-refs")');
     q.undo();
-    ok(!q.state.alignments.length && !q.eg().surface, 'undo takes the alignment and the ground back out');
+    ok(!q.state.alignments.length && !q.eg().surface && !q.state.moreSurfaces, 'undo takes the alignment, the ground and the other surfaces back out');
   }
 
   section('a feet project in a local (ground) system, landscape and masses, all schemas');
