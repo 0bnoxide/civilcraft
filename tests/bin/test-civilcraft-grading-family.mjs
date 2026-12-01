@@ -172,11 +172,41 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(gapBetween.problem, 'coverage');
   assert.equal(gapBetween.tin, null);
 
+  // A dirty neighboring patch repeats the missing area's measure but leaves its hole empty.
+  const overlap = ground([-15, 0.20, 0.25, 0.30, 45], [-30, -10, -9.95, 30], () => 100, (x, y) => x === 1 && y === 1);
+  const adjacent = overlap.faces.filter((face) => face.every((v) =>
+    overlap.pts[v].x >= 0.25 && overlap.pts[v].x <= 0.30 && overlap.pts[v].y >= -10 && overlap.pts[v].y <= -9.95));
+  assert.equal(adjacent.length, 2);
+  overlap.faces.push(...adjacent);
+  const dirty = open(file({ surface: { name: 'Ground with overlapping faces and a hole', tin: overlap },
+    features: [{ ...file().features[0], pts: [xyz(0, 0, 105), xyz(20, 0, 105)] }] }));
+  const withHole = dirty.previewGradingFamily('f1', { ...recipe, steps: [{ width: 7, mode: 'delta', value: 0 }] });
+  assert.equal(dirty.eg().surface.elevationAt(0.225, -9.975), null);
+  assert.equal(withHole.problem, 'coverage', 'overlapping ground faces cannot hide NoData');
+  assert.equal(dirty.applyGradingFamily(withHole).problem, 'coverage');
+
+  // Scaling the proposed strip must not hide a real two-millimetre hole.
+  const tiny = ground([-20, 12, 12.002, 1100], [-700, -100.002, -100, 30], () => 100, (x, y) => x === 1 && y === 1);
+  const wide = open(file({ surface: { name: 'Wide ground with a small hole', tin: tiny },
+    features: [{ ...file().features[0], pts: [xyz(0, 0, 105), xyz(1000, 0, 105)] }] }));
+  const tinyGap = wide.previewGradingFamily('f1', { ...recipe, steps: [{ width: 500, mode: 'delta', value: 0 }] });
+  assert.equal(wide.eg().surface.elevationAt(12.001, -100.001), null);
+  assert.equal(tinyGap.problem, 'coverage', 'a real gap remains NoData on a wide grading face');
+  assert.equal(wide.applyGradingFamily(tinyGap).problem, 'coverage');
+
   const ridge = ground([-15, 45], [-30, -10, -9, -8, 30], (_, y) => y === -9 ? 107 : 100);
   const s = open(file({ surface: { name: 'Ground with a ridge', tin: ridge } }));
   const first = s.previewGradingFamily('f1', recipe);
   assert.equal(first.problem, null);
   near(first.ties[0].point.y, -8.573333333333334);
+
+  // A distant edge must not merge the triangle crossings of a narrow local ridge.
+  const broad = ground([-15, 45], [-11000000, -25, -7.004, -7.002, -7.001, 30], (_, y) => y === -7.002 ? 110 : 100);
+  const large = open(file({ surface: { name: 'Long ground with a narrow ridge', tin: broad },
+    features: [{ ...file().features[0], pts: [xyz(0, 0, 105), xyz(20, 0, 105)] }] }));
+  const localContact = large.previewGradingFamily('f1', { ...recipe, steps: [{ width: 7, mode: 'delta', value: 0 }] });
+  assert.equal(localContact.problem, null);
+  near(localContact.ties[0].point.y, -7.00149992500375);
 }
 
 {
@@ -185,6 +215,16 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   const before = stateOf(p);
   assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', recipe)).problem, 'limit');
   assert.deepEqual(stateOf(p), before, 'no partial apply when native save cannot hold another TIN');
+
+  const legacy = open(file({ features: [{ ...file().features[0], id: 'line42' }] }));
+  assert.equal(legacy.applyGradingFamily(legacy.previewGradingFamily('line42', recipe)).problem, null);
+  const legacyReopened = open(saved(legacy));
+  assert.deepEqual(legacyReopened.gradingFamily('line42'), legacy.gradingFamily('line42'), 'native legacy parent IDs retain their associations');
+  assert.equal(legacyReopened.applyGradingFamily(legacyReopened.previewGradingFamily('line42', recipe)).changed, false);
+
+  const survey = [-20, 0, 20, 40].flatMap((x) => [-30, -15, 0, 15].map((y) => [x + ',' + y, x, y, 100, 'G']));
+  const builtGround = open(file({ surface: { name: 'Point-built EG' }, points: survey }));
+  assert.equal(builtGround.previewGradingFamily('f1', recipe).problem, null, 'ordinary point-built ground still covers the mesh');
 
   const flat = open();
   const flatRecipe = { ...recipe, steps: [{ width: 4, mode: 'delta', value: -4 }] };

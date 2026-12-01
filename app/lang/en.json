@@ -10060,6 +10060,8 @@
   "fl.family.name": "Proposed TIN name",
   "fl.family.target": "Existing-ground TIN",
   "fl.family.target.missing": "Saved ground TIN is missing",
+  "fl.family.target.primary": "{name} (project ground)",
+  "fl.family.target.duplicate": "{name} ({id})",
   "fl.family.side.right": "+ Right of the drawn line",
   "fl.family.side.left": "− Left of the drawn line",
   "fl.family.cut": "Daylight cut (H:1)",

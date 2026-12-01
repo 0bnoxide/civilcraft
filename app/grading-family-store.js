@@ -6,6 +6,8 @@ import { FEATURE_DEFAULTS } from './featureline.js';
 import { buildGradingFamily, cleanGradingRecipe, gradingParentProblem, MAX_GRADING_STEPS } from './grading-family.js';
 
 const featureId = (id) => typeof id === 'string' && /^f\d{1,16}$/.test(id);
+// A parent can carry an older feature ID accepted by the native reader. Generated lines use f-prefixed IDs.
+const parentId = (id) => typeof id === 'string' && /^[a-z]+\d+$/.test(id);
 const tinId = (id) => typeof id === 'string' && /^ts\d{1,16}$/.test(id);
 const cleanClaim = (x, accepts) => x && accepts(x.id) && typeof x.digest === 'string' && /^[0-9a-f]{64}$/.test(x.digest)
   ? { id: x.id, digest: x.digest } : null;
@@ -14,7 +16,7 @@ const lineClaims = (run) => run ? [...run.offsets, ...(run.daylight ? [run.dayli
 export function cleanGradingFamilies(input, limit) {
   const families = [], seen = new Set();
   for (const x of (Array.isArray(input) ? input.slice(0, limit) : [])) {
-    if (!x || x.v !== 1 || !featureId(x.id) || seen.has(x.id)) continue;
+    if (!x || x.v !== 1 || !parentId(x.id) || seen.has(x.id)) continue;
     const recipe = cleanGradingRecipe(x.recipe);
     if (!recipe) continue;
     let run = null;

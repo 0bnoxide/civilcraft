@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 import { samples } from './feature-grade.js';
 import { cutSection } from './terrain-section.js';
-import { clipConvex, polyArea } from './tin.js';
 import { cleanText } from './project-rows.js';
 
 export const MAX_GRADING_STEPS = 8;
@@ -10,6 +9,7 @@ export const MAX_GRADING_TIN_POINTS = MAX_STATIONS * (MAX_GRADING_STEPS + 2);
 export const MAX_GRADING_TIN_FACES = (MAX_STATIONS - 1) * (MAX_GRADING_STEPS + 1) * 2;
 const XY_EPS = 1e-8;
 const Z_EPS = 1e-8;
+const planTolerance = ({ x, y }) => Math.max(XY_EPS, Math.max(Math.abs(x), Math.abs(y)) * 4 * Number.EPSILON);
 const xyz = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
   && Math.abs(p.x) < 1e9 && Math.abs(p.y) < 1e9 && Math.abs(p.z) < 1e6;
 const positive = (x) => Number.isFinite(x) && x > 0;
@@ -86,7 +86,7 @@ export function buildGradingFamily(parent, recipe, ground) {
 function tieAt(ground, origin, station, { cut, fill }) {
   const { x, y, z } = origin, { d, dx, dy } = station;
   const miss = { station: d, origin, point: null, kind: 'coverage' };
-  const tol = Math.max(XY_EPS, Math.max(Math.abs(x), Math.abs(y)) * 4 * Number.EPSILON);
+  const tol = planTolerance(origin);
   const zg = ground.elevationAt(x, y, tol);
   if (!Number.isFinite(zg)) return miss;
   if (Math.abs(zg - z) <= Z_EPS) return { station: d, origin, point: origin, kind: 'flat' };
@@ -101,7 +101,8 @@ function tieAt(ground, origin, station, { cut, fill }) {
   if (!(far > XY_EPS)) return miss;
 
   const end = { x: x + far * ux, y: y + far * uy };
-  const run = cutSection(ground, [origin, end]).runs[0];
+  // Keep local crossings distinct even when the bounding box puts this ray's far end well beyond the tie.
+  const run = cutSection(ground, [origin, end], { mergeTolerance: tol }).runs[0];
   if (!run || run[0].d !== 0) return miss;
   for (let i = 1; i < run.length; i++) {
     const a = run[i - 1], b = run[i];
@@ -163,28 +164,52 @@ function simpleRing(ring) {
 }
 
 function coveredByGround(ground, face) {
-  const { X, Y, tris, ox, oy } = ground, { b, cw, ch, nx, ny, start, items } = ground.grid();
+  const tol = Math.max(...face.map(planTolerance));
+  const center = { x: (face[0].x + face[1].x + face[2].x) / 3, y: (face[0].y + face[1].y + face[2].y) / 3 };
+  if (![...face, center].every((p) => Number.isFinite(ground.elevationAt(p.x, p.y, tol)))) return false;
+
+  const { X, Y, Z, tris, ox, oy } = ground, { b, cw, ch, nx, ny, start, items } = ground.grid();
   const local = face.map((p) => ({ x: p.x - ox, y: p.y - oy }));
   const ix = (x) => Math.min(nx - 1, Math.max(0, Math.floor((x - b.minX) / cw)));
   const iy = (y) => Math.min(ny - 1, Math.max(0, Math.floor((y - b.minY) / ch)));
   const xs = local.map((p) => p.x), ys = local.map((p) => p.y);
   const i0 = ix(Math.min(...xs)), i1 = ix(Math.max(...xs)), j0 = iy(Math.min(...ys)), j1 = iy(Math.max(...ys));
-  // Compute areas near the proposal triangle's origin even when the project has large eastings/northings.
-  const shift = (p) => ({ x: p.x - local[0].x, y: p.y - local[0].y });
-  const clip = local.map(shift);
-  const area = polyArea(clip), seen = new Set();
-  if (!face.every((p) => Number.isFinite(ground.elevationAt(p.x, p.y,
-    Math.max(XY_EPS, Math.max(Math.abs(p.x), Math.abs(p.y)) * 4 * Number.EPSILON))))) return false;
-  let covered = 0;
+  const edges = new Map(), seen = new Set();
+  const margin = local.map((p, i) => {
+    const q = local[(i + 1) % 3];
+    return tol * Math.hypot(q.x - p.x, q.y - p.y);
+  });
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const cell = j * nx + i;
     for (let k = start[cell]; k < start[cell + 1]; k++) {
       const t = items[k];
       if (seen.has(t)) continue;
       seen.add(t);
-      const groundFace = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map((v) => shift({ x: X[v], y: Y[v] }));
-      covered += Math.abs(polyArea(clipConvex(groundFace, clip)));
+      const tri = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map((v) => ({ x: X[v], y: Y[v], z: Z[v] }));
+      for (let e = 0; e < 3; e++) {
+        const p = tri[e], q = tri[(e + 1) % 3];
+        if (!edgeEntersFace(p, q, local, margin)) continue;
+        const forward = p.x < q.x || (p.x === q.x && p.y < q.y);
+        const a = forward ? p : q, b = forward ? q : p;
+        const key = [a.x, a.y, a.z, b.x, b.y, b.z].join(',');
+        edges.set(key, (edges.get(key) || 0) | (forward ? 1 : 2));
+      }
     }
   }
-  return Math.abs(covered - area) <= 1e-8 + area * 1e-9;
+  // A NoData boundary inside the face has an edge without an opposite neighbor.
+  // Counting directed presence, rather than area or edge multiplicity, exposes even small holes beside repeated faces.
+  for (const directions of edges.values()) if (directions !== 3) return false;
+  return true;
+}
+
+function edgeEntersFace(p, q, face, margin) {
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 3; i++) {
+    const a = face[i], b = face[(i + 1) % 3];
+    const dp = cross(a, b, p) - margin[i], dq = cross(a, b, q) - margin[i];
+    if (dp <= 0 && dq <= 0) return false;
+    if (dp <= 0) lo = Math.max(lo, dp / (dp - dq));
+    if (dq <= 0) hi = Math.min(hi, dp / (dp - dq));
+  }
+  return lo < hi;
 }
