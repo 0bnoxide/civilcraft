@@ -970,7 +970,7 @@ function init(root) {
       if (ui.gridAcc.ownerDocument.activeElement !== ui.gridAcc) ui.gridAcc.value = s.surface.gridAcc ?? 1;
       ui.gridQ.disabled = ui.gridAcc.disabled = !!s.surface.tin || s.surface.method !== 'abos';
     }
-    const acts = [];
+    const acts = [el('button', { type: 'button', className: 'cv-linkbtn', onclick: gdUi.preflight }, t('cv.preflight.title'))];
     if (s.surface.boundary) acts.push(el('button', { type: 'button', className: 'cv-linkbtn', onclick: () => ST.project.change(t('cv.undo.boundary.remove'), (st) => { st.surface.boundary = null; }) }, t('cv.sf.boundary.remove')));
     if (s.surface.breaklines.length) acts.push(el('button', { type: 'button', className: 'cv-linkbtn', onclick: () => ST.project.change(t('cv.undo.breaklines.remove'), (st) => { st.surface.breaklines = []; }) }, t('cv.sf.breaklines.remove', { n: s.surface.breaklines.length })));
     if (s.surface.tin) acts.push(el('button', { type: 'button', className: 'cv-linkbtn', onclick: () => { ST.project.setTin(t('tin.rebuild.undo'), null); say(t('tin.rebuild.done')); }, disabled: !pts.length }, t('tin.rebuild.undo')));   // 0.4 V9: undoable
