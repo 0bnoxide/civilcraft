@@ -94,6 +94,19 @@ function renderPage(query) {
   });
 }
 
+function fallbackPage() {
+  const html = fs.readFileSync(path.join(HERE, 'index.html'), 'utf8');
+  // New JavaScript labels are available with the snapshot on machines without PHP.
+  return html.replace(/(<script type="application\/json" id="cc-lang">)(.*?)(<\/script>)/s, (tag, open, encoded, close) => {
+    const catalog = JSON.parse(encoded);
+    const en = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'lang', 'en.json'), 'utf8'));
+    const missing = Object.entries(en).filter(([key]) => !key.startsWith('@') && !Object.hasOwn(catalog.strings, key));
+    if (!missing.length) return tag;
+    const strings = { ...catalog.strings, ...Object.fromEntries(missing) };
+    return open + JSON.stringify({ ...catalog, strings }).replaceAll('<', '\\u003c') + close;
+  });
+}
+
 export function start(opts = {}) {
   const o = { ...parseArgs([]), ...opts };
   const isolate = (() => {
@@ -113,7 +126,7 @@ export function start(opts = {}) {
         res.writeHead(500, { ...head, 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end('render.php failed:\n' + r.error);
       }
-      const html = r ? r.html : fs.readFileSync(path.join(HERE, 'index.html'), 'utf8');
+      const html = r ? r.html : fallbackPage();
       res.writeHead(200, { ...head, 'Content-Type': MIME['.html'] });
       return res.end(req.method === 'HEAD' ? undefined : html);
     }
