@@ -123,6 +123,8 @@ body.app-shell .sp-tab { bottom: 2.6rem; }
 .cv-plainlist { list-style: none; padding: 0; margin: .25rem 0 0; font-size: .875rem; }
 .cv-plainlist li + li { margin-top: .2rem; }
 .cv-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.cv-family-step { min-inline-size: 0; margin: .75rem 0 0; padding: .5rem .65rem; border: var(--pen-1) solid var(--line); border-radius: var(--radius); }
+.cv-family-step legend { padding: 0 .3rem; font-size: .875rem; }
 
 /* ---- stage: plan over profile ---- */
 .cv-stage { grid-area: stage; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sheet); }

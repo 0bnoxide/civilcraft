@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+/* SPDX-License-Identifier: Apache-2.0 */
+// Synthetic grading families through the same Project methods as Feature Line Properties.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const web = path.join(root, 'public_html');
+const app = path.join(web, 'assets/apps/civilcraft/dev');
+const { imports } = JSON.parse(fs.readFileSync(path.join(app, 'manifest.json'), 'utf8'));
+registerHooks({ resolve(spec, ctx, next) {
+  return imports[spec] ? { url: pathToFileURL(path.join(web, imports[spec])).href, shortCircuit: true } : next(spec, ctx);
+} });
+const { Project } = await import(pathToFileURL(path.join(app, 'project.js')));
+const { init } = await import(pathToFileURL(path.join(app, 'i18n.js')));
+const { createLive } = await import(pathToFileURL(path.join(app, 'live.js')));
+init({ strings: JSON.parse(fs.readFileSync(path.join(app, 'lang/en.json'), 'utf8')) });
+
+const xyz = (x, y, z = 100) => ({ x, y, z });
+const ground = (xs = [-15, 45], ys = [-30, 30], height = () => 100, hole = () => false) => {
+  const pts = ys.flatMap((y) => xs.map((x) => xyz(x, y, height(x, y))));
+  const faces = [];
+  for (let y = 0; y < ys.length - 1; y++) for (let x = 0; x < xs.length - 1; x++) {
+    if (hole(x, y)) continue;
+    const a = y * xs.length + x, b = a + 1, c = a + xs.length, d = c + 1;
+    faces.push([a, b, d], [a, d, c]);
+  }
+  return { pts, faces };
+};
+const recipe = {
+  name: 'Shelf proposal', targetId: 'eg', side: 1,
+  steps: [{ width: 4, mode: 'slope', value: -5 }, { width: 3, mode: 'delta', value: 1 }],
+  cut: 2, fill: 2,
+};
+const file = (opts = {}) => ({
+  format: 'civilcraft-project', version: 1, units: 'm',
+  surface: { name: 'Primary EG', tin: ground() },
+  moreSurfaces: [{ id: 'ts7', name: 'Independent EG', tin: ground(undefined, undefined, () => 106) }],
+  features: [
+    { id: 'f1', name: 'Crest', use: 'off', pts: [xyz(0, 0, 104), xyz(20, 0, 104)] },
+    { id: 'f2', name: 'Manual line', use: 'off', pts: [xyz(4, 4, 101), xyz(16, 4, 101)] },
+  ],
+  ...opts,
+});
+const open = (obj = file()) => Project.fromJSON(obj).project;
+const saved = (p) => JSON.parse(JSON.stringify(p.toJSON()));
+const stateOf = (p) => { const { saved: timestamp, ...data } = saved(p); return data; };
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b);
+
+{
+  let p = open();
+  assert.equal(typeof p.previewGradingFamily, 'function', 'Feature Line Properties can preview a saved grading family');
+  const before = stateOf(p);
+  const preview = p.previewGradingFamily('f1', recipe);
+  assert.equal(preview.problem, null);
+  assert.deepEqual(preview, p.previewGradingFamily('f1', recipe), 'deterministic repeated preview');
+  assert.deepEqual(stateOf(p), before, 'preview leaves the native project byte-equivalent apart from timestamp');
+  assert.equal(p.undoStack.length, 0);
+  near(preview.offsets[0][0].y, -4);
+  near(preview.offsets[0][0].z, 103.8);
+  near(preview.offsets[1][0].y, -7);
+  near(preview.offsets[1][0].z, 104.8);
+  near(preview.ties[0].point.y, -16.6);
+  near(preview.ties[0].point.z, 100);
+  assert.equal(preview.ties[0].kind, 'fill');
+  assert.ok(preview.tin.faces.length > 2);
+
+  assert.equal(p.applyGradingFamily(preview).problem, null);
+  const family = p.gradingFamily('f1');
+  const surfaceId = family.run.surface.id;
+  const lineIds = family.run.offsets.map((output) => output.id);
+  assert.equal(p.undoStack.length, 1);
+  assert.equal(p.state.features.length, 5);
+  assert.equal(p.state.moreSurfaces.length, 2);
+  assert.equal(p.otherSurfaces().filter((s) => s.id === surfaceId)[0].name, recipe.name);
+  near(p.otherSurfaces().find((s) => s.id === surfaceId).surface.elevationAt(10, -7), 104.8);
+  assert.deepEqual(p.state.surface, before.surface);
+  assert.deepEqual(p.state.features[1], before.features[1]);
+  p.undo();
+  assert.deepEqual(stateOf(p), before);
+  p.redo();
+  assert.equal(p.gradingFamily('f1').run.surface.id, surfaceId);
+
+  p = open(saved(p));
+  assert.deepEqual(p.gradingFamily('f1'), family);
+  const rerun = p.previewGradingFamily('f1', recipe);
+  assert.equal(p.applyGradingFamily(rerun).problem, null);
+  assert.equal(p.undoStack.length, 0, 'unchanged replay adds no undo step');
+  assert.equal(p.state.features.length, 5);
+
+  const updated = { ...recipe, steps: [{ width: 4, mode: 'slope', value: -10 }, recipe.steps[1]] };
+  assert.equal(p.saveGradingFamily('f1', updated).problem, null);
+  const reopened = open(saved(p));
+  assert.deepEqual(reopened.gradingFamily('f1').recipe, updated);
+  assert.deepEqual(reopened.gradingFamily('f1').run.recipe, recipe);
+  assert.equal(reopened.state.moreSurfaces.length, 2, 'save recipe leaves last run outputs alone');
+  const updatePreview = reopened.previewGradingFamily('f1', updated);
+  assert.equal(reopened.applyGradingFamily(updatePreview).problem, null);
+  const newRun = reopened.gradingFamily('f1').run;
+  assert.deepEqual(newRun.offsets.map((output) => output.id), lineIds);
+  assert.equal(reopened.state.moreSurfaces.length, 2);
+  const z = () => reopened.otherSurfaces().find((s) => s.name === recipe.name).surface.elevationAt(10, -7);
+  near(z(), 104.6);
+  reopened.undo();
+  near(z(), 104.8);
+  reopened.redo();
+  near(z(), 104.6);
+
+  const stale = reopened.previewGradingFamily('f1', updated);
+  reopened.change('Manual line edit', (s) => { s.features.find((x) => x.id === 'f2').pts[0].z += 1; });
+  const changed = stateOf(reopened);
+  assert.equal(reopened.applyGradingFamily(stale).problem, 'stale');
+  assert.deepEqual(stateOf(reopened), changed);
+
+  const edited = open(saved(reopened));
+  edited.change('Edit generated line', (s) => { s.features.find((x) => x.id === lineIds[0]).pts[0].z += 1; });
+  const conflict = edited.previewGradingFamily('f1', updated);
+  assert.equal(conflict.problem, 'owned');
+  assert.equal(edited.applyGradingFamily(conflict).problem, 'owned');
+  assert.equal(edited.state.features.find((x) => x.id === lineIds[0]).pts[0].z, 104.6);
+  const editedTin = open(saved(p));
+  editedTin.change('Edit proposal mesh', (s) => { s.moreSurfaces.find((x) => x.id === surfaceId).tin.pts[0].z += 1; });
+  const retainedTin = stateOf(editedTin);
+  assert.equal(editedTin.applyGradingFamily(editedTin.previewGradingFamily('f1', recipe)).problem, 'owned');
+  assert.deepEqual(stateOf(editedTin), retainedTin);
+  const taken = p.previewGradingFamily('f1', { ...recipe, name: ' independent eg ' });
+  assert.equal(taken.problem, 'name');
+}
+
+{
+  const p = open();
+  const other = p.previewGradingFamily('f1', { ...recipe, side: -1, targetId: 'ts7', cut: 3 });
+  assert.equal(other.problem, null);
+  near(other.offsets[0][0].y, 4);
+  near(other.offsets[0][0].z, 103.8);
+  assert.equal(other.ties[0].kind, 'cut');
+  near(other.ties[0].point.y, 10.6);
+  near(other.ties[0].point.z, 106);
+
+  const corner = open(file({ features: [{ ...file().features[0], pts: [xyz(0, 0, 104), xyz(20, 0, 104), xyz(20, -20, 104)] }],
+    surface: { name: 'Wide EG', tin: ground([-40, 60], [-70, 30]) } }));
+  const r = corner.previewGradingFamily('f1', { ...recipe, steps: [{ width: 3, mode: 'delta', value: 0 }] });
+  assert.equal(r.problem, null);
+  const i = r.ties.findIndex((tie) => tie.station === 20);
+  assert.ok(i > 0, 'the original vertex has its own station');
+  near(r.offsets[0][i].x, 17);
+  near(r.offsets[0][i].y, -3);
+  near(r.ties[i].point.x, 9);
+  near(r.ties[i].point.y, -11);
+}
+
+{
+  // Both boundaries of a 0.02 m hole have EG elevations. A step-and-bisect
+  // caster, or a caster that checks only triangle-edge elevations, can jump it.
+  const holed = ground([-15, 45], [-30, -8.02, -8, 30], () => 100, (_, y) => y === 1);
+  const p = open(file({ surface: { name: 'Ground with a gap', tin: holed } }));
+  const gap = p.previewGradingFamily('f1', recipe);
+  assert.equal(gap.problem, 'ties');
+  assert.ok(gap.ties.every((tie) => !tie.point && tie.kind === 'coverage'));
+  assert.equal(gap.tin, null);
+  assert.equal(p.applyGradingFamily(gap).problem, 'ties');
+  assert.equal(p.gradingFamily('f1'), null);
+  assert.equal(p.undoStack.length, 0);
+
+  // This hole is wholly inside the grading footprint, between adjacent sample rays.
+  const between = ground([-15, 0.20, 0.22, 45], [-30, -9.2, -9.1, 30], () => 100, (x, y) => x === 1 && y === 1);
+  const q = open(file({ surface: { name: 'Ground with a small hole', tin: between } }));
+  const gapBetween = q.previewGradingFamily('f1', recipe);
+  assert.ok(gapBetween.ties.every((tie) => tie.point));
+  assert.equal(gapBetween.problem, 'coverage');
+  assert.equal(gapBetween.tin, null);
+
+  // A dirty neighboring patch repeats the missing area's measure but leaves its hole empty.
+  const overlap = ground([-15, 0.20, 0.25, 0.30, 45], [-30, -10, -9.95, 30], () => 100, (x, y) => x === 1 && y === 1);
+  const adjacent = overlap.faces.filter((face) => face.every((v) =>
+    overlap.pts[v].x >= 0.25 && overlap.pts[v].x <= 0.30 && overlap.pts[v].y >= -10 && overlap.pts[v].y <= -9.95));
+  assert.equal(adjacent.length, 2);
+  overlap.faces.push(...adjacent);
+  const dirty = open(file({ surface: { name: 'Ground with overlapping faces and a hole', tin: overlap },
+    features: [{ ...file().features[0], pts: [xyz(0, 0, 105), xyz(20, 0, 105)] }] }));
+  const withHole = dirty.previewGradingFamily('f1', { ...recipe, steps: [{ width: 7, mode: 'delta', value: 0 }] });
+  assert.equal(dirty.eg().surface.elevationAt(0.225, -9.975), null);
+  assert.equal(withHole.problem, 'coverage', 'overlapping ground faces cannot hide NoData');
+  assert.equal(dirty.applyGradingFamily(withHole).problem, 'coverage');
+
+  // Scaling the proposed strip must not hide a real two-millimetre hole.
+  const tiny = ground([-20, 12, 12.002, 1100], [-700, -100.002, -100, 30], () => 100, (x, y) => x === 1 && y === 1);
+  const wide = open(file({ surface: { name: 'Wide ground with a small hole', tin: tiny },
+    features: [{ ...file().features[0], pts: [xyz(0, 0, 105), xyz(1000, 0, 105)] }] }));
+  const tinyGap = wide.previewGradingFamily('f1', { ...recipe, steps: [{ width: 500, mode: 'delta', value: 0 }] });
+  assert.equal(wide.eg().surface.elevationAt(12.001, -100.001), null);
+  assert.equal(tinyGap.problem, 'coverage', 'a real gap remains NoData on a wide grading face');
+  assert.equal(wide.applyGradingFamily(tinyGap).problem, 'coverage');
+
+  const ridge = ground([-15, 45], [-30, -10, -9, -8, 30], (_, y) => y === -9 ? 107 : 100);
+  const s = open(file({ surface: { name: 'Ground with a ridge', tin: ridge } }));
+  const first = s.previewGradingFamily('f1', recipe);
+  assert.equal(first.problem, null);
+  near(first.ties[0].point.y, -8.573333333333334);
+
+  // A distant edge must not merge the triangle crossings of a narrow local ridge.
+  const broad = ground([-15, 45], [-11000000, -25, -7.004, -7.002, -7.001, 30], (_, y) => y === -7.002 ? 110 : 100);
+  const large = open(file({ surface: { name: 'Long ground with a narrow ridge', tin: broad },
+    features: [{ ...file().features[0], pts: [xyz(0, 0, 105), xyz(20, 0, 105)] }] }));
+  const localContact = large.previewGradingFamily('f1', { ...recipe, steps: [{ width: 7, mode: 'delta', value: 0 }] });
+  assert.equal(localContact.problem, null);
+  near(localContact.ties[0].point.y, -7.00149992500375);
+}
+
+{
+  const surfaces = Array.from({ length: 10 }, (_, i) => ({ id: 'ts' + (i + 10), name: 'Named TIN ' + i, tin: ground() }));
+  const p = open(file({ moreSurfaces: surfaces }));
+  const before = stateOf(p);
+  assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', recipe)).problem, 'limit');
+  assert.deepEqual(stateOf(p), before, 'no partial apply when native save cannot hold another TIN');
+
+  const legacy = open(file({ features: [{ ...file().features[0], id: 'line42' }] }));
+  assert.equal(legacy.applyGradingFamily(legacy.previewGradingFamily('line42', recipe)).problem, null);
+  const legacyReopened = open(saved(legacy));
+  assert.deepEqual(legacyReopened.gradingFamily('line42'), legacy.gradingFamily('line42'), 'native legacy parent IDs retain their associations');
+  assert.equal(legacyReopened.applyGradingFamily(legacyReopened.previewGradingFamily('line42', recipe)).changed, false);
+
+  const survey = [-20, 0, 20, 40].flatMap((x) => [-30, -15, 0, 15].map((y) => [x + ',' + y, x, y, 100, 'G']));
+  const builtGround = open(file({ surface: { name: 'Point-built EG' }, points: survey }));
+  assert.equal(builtGround.previewGradingFamily('f1', recipe).problem, null, 'ordinary point-built ground still covers the mesh');
+
+  const flat = open();
+  const flatRecipe = { ...recipe, steps: [{ width: 4, mode: 'delta', value: -4 }] };
+  const preview = flat.previewGradingFamily('f1', flatRecipe);
+  assert.equal(preview.problem, null);
+  assert.ok(preview.ties.every((tie) => tie.kind === 'flat'));
+  assert.equal(flat.applyGradingFamily(preview).problem, null);
+  assert.equal(flat.state.features.length, 3, 'flat daylight shares the outer offset');
+  assert.equal(flat.gradingFamily('f1').run.daylight, null);
+}
+
+{
+  const lower = ground([-10, 35], [-30, 15]);
+  const upper = ground([-10, 35], [-30, 15], () => 102);
+  const sheets = { pts: [...lower.pts, ...upper.pts], faces: [[4, 7, 6], [0, 1, 3], [4, 5, 7], [0, 3, 2]] };
+  const p = open(file({ surface: { name: 'Ambiguous EG', tin: sheets } }));
+  const check = p.previewGradingFamily('f1', { ...recipe, steps: [{ width: 4, mode: 'delta', value: 0 }] });
+  assert.equal(check.problem, 'ties', 'daylight may not follow a false gradient between two overlapping ground sheets');
+  assert.equal(p.applyGradingFamily(check).problem, 'ties');
+
+  const ex = 750000, ny = 4200000;
+  const projected = open(file({
+    surface: { name: 'Flat projected EG', tin: ground([ex - 10, ex + 35], [ny - 30, ny + 15]) },
+    features: [{ ...file().features[0], pts: [xyz(ex, ny, 104), xyz(ex + 20, ny, 104)] }],
+  }));
+  const vertical = projected.previewGradingFamily('f1', { ...recipe, fill: 1e-12, steps: [{ width: 4, mode: 'delta', value: 0 }] });
+  assert.equal(vertical.problem, 'ties', 'a non-flat tie cannot collapse to the same XY at a different height');
+  assert.equal(projected.applyGradingFamily(vertical).problem, 'ties');
+  assert.equal(projected.gradingFamily('f1'), null);
+  assert.equal(projected.state.moreSurfaces.length, 1);
+
+  const x = 10.1;
+  const adjoining = { pts: [xyz(-15, -30), xyz(x, -30), xyz(x, 30), xyz(-15, 30), xyz(x, -10), xyz(45, -30), xyz(45, -10), xyz(45, 30)],
+    faces: [[0, 1, 2], [0, 2, 3], [1, 5, 6], [1, 6, 4], [4, 6, 7], [4, 7, 2]] };
+  const continuous = open(file({ moreSurfaces: [{ id: 'ts00000000000000001', name: 'Ground at a split edge', tin: adjoining }] }));
+  const edge = continuous.previewGradingFamily('f1', { ...recipe, targetId: 'ts00000000000000001' });
+  assert.equal(edge.problem, null, 'a coincident split edge does not make NoData and native TIN IDs remain selectable');
+  assert.equal(continuous.applyGradingFamily(edge).problem, null);
+  assert.equal(open(saved(continuous)).gradingFamily('f1').recipe.targetId, 'ts00000000000000001');
+}
+
+{
+  const p = open(), prepared = p.previewGradingFamily('f1', recipe);
+  let submitted = 0;
+  const live = createLive(() => p);
+  live.bind({ c: 7, on() {}, undoStack: [], redoStack: [], localChange() { submitted++; } });
+  assert.equal(p.saveGradingFamily('f1', recipe).problem, 'live');
+  assert.equal(p.previewGradingFamily('f1', recipe).problem, 'live');
+  assert.equal(p.applyGradingFamily(prepared).problem, 'live');
+  assert.equal(p.gradingFamily('f1'), null);
+  assert.equal(p.state.features.length, 2);
+  assert.equal(p.state.moreSurfaces.length, 1);
+  assert.equal(submitted, 0, 'Studio Live cannot submit partial family edits');
+  live.unbind();
+  assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', recipe)).problem, null);
+}
+
+console.log('Saved grading families: deterministic preview, signed offsets, exact ties, NoData, apply, ownership, undo and reopen passed.');
