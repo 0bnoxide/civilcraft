@@ -780,6 +780,35 @@ export class Project {
       if (!s.moreSurfaces.length) delete s.moreSurfaces;
     });
   }
+  /** Make other surface `id` the existing ground, in one undo step; the existing ground takes its place in the list (when it was
+   *  built from the points, a copy of its TIN: the points and their settings stay, so "Rebuild from points" still works). What was
+   *  designed on the old ground keeps its values. → { name, was (null: no old ground to keep), families (grading families run on
+   *  the old ground), lines (its own breaklines or boundary left out) } | { problem: 'live' | 'rebuilding' | 'none' }. */
+  useOtherSurface(id) {
+    if (this.studioLiveBound) return { problem: 'live' };   // live.js rebuilds every window's ground from the points
+    const x = (this.state.moreSurfaces || []).find((y) => y.id === id);
+    if (!x?.tin || x.gradingFamily) return { problem: 'none' };
+    const g = this.eg();
+    if (g.rebuilding) return { problem: 'rebuilding' };
+    const s0 = this.state.surface, fromPts = !s0.tin, wasName = s0.name;
+    const oldTin = s0.tin || (g.surface ? g.surface.toFaces() : null), kept = !!oldTin?.faces.length;
+    const families = (this.state.gradingFamilies || []).filter((f) => f.run?.recipe.targetId === 'eg').length;
+    const lines = fromPts && !!(x.breaklines?.length || x.boundary);
+    this.keepSurfTins();   // the promoted TIN, for an undo
+    this.setTin(t('cv.undo.surf.use', { name: x.name }), x.tin, (s) => {
+      const i = s.moreSurfaces.findIndex((y) => y.id === id), sf = s.surface;
+      const was = kept ? [{ id: this.nextId('ts'), name: sf.name, tin: oldTin,   // a new id: undo finds TINs by id
+        ...(sf.breaklines.length ? { breaklines: fromPts ? structuredClone(sf.breaklines) : sf.breaklines } : {}),
+        ...(sf.boundary ? { boundary: fromPts ? structuredClone(sf.boundary) : sf.boundary } : {}) }] : [];
+      s.moreSurfaces.splice(i, 1, ...was);
+      if (!s.moreSurfaces.length) delete s.moreSurfaces;
+      sf.name = x.name;
+      if (!fromPts) { sf.breaklines = x.breaklines || []; sf.boundary = x.boundary || null; }
+      for (const f of s.gradingFamilies || []) if (f.recipe.targetId === id) f.recipe = { ...f.recipe, targetId: 'eg' };
+    });
+    this.keepSurfTins();   // the demoted TIN, for a redo after an undo
+    return { name: x.name, was: kept ? wasName : null, families, lines };
+  }
   designProfileName(a) { return a.profName || t('cv.lx.design', { name: a.name }); }   // Slice 3: the source's name for it, else "<alignment> design"
   /** Slice 3: the alignment's other design profiles, built (kept for export; not graded). */
   otherProfiles(a) { return (a.moreProfiles || []).map((x, i) => ({ name: x.name, profile: this.memo('fg' + i + ':' + a.id, JSON.stringify(x.pvis), () => buildProfile(x.pvis || [])) })); }
