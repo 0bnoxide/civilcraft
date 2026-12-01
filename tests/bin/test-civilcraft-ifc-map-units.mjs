@@ -86,7 +86,7 @@ function dialog() {
   };
 }
 
-async function open(source, fresh) {
+async function open(source, fresh, offers = []) {
   let project = new Project(), status;
   project.state.units = 'm';
   if (!fresh) project.setPoints([{ n: '1', x: 0, y: 0, z: 0 }], 'Synthetic existing project');
@@ -95,7 +95,7 @@ async function open(source, fresh) {
   const picker = installIfc({
     root: { querySelector: (selector) => selector === '[data-ifc-in]' ? inDialog : outDialog },
     project: () => project, setProject: (p) => { project = p; }, confirmDiscard: async () => true,
-    busy: noop, say, refresh: noop, fitAll: noop, refocus: noop,
+    busy: noop, say, refresh: noop, fitAll: noop, refocus: noop, crsOffer: (cs, file, p) => offers.push({ cs, file, current: p === project }),
   });
   const native = createNative({ busy: noop, importIfc: picker.importFile });
   globalThis.document = { createElement: () => ({}) };
@@ -158,3 +158,13 @@ for (const [name, mm, hasMapUnit, fresh] of [
     near((end.sta - start.sta) * metres, 10, 'profile station spacing');
   });
 }
+
+test('the file\'s coordinate system is offered for the project, as LandXML open does', async () => {
+  const offers = [];
+  await open(fixture(false, true), true, offers);
+  assert.equal(offers.length, 1, 'one offer');
+  assert.equal(offers[0].cs.epsgCode, 5555);
+  assert.equal(offers[0].cs.name, 'EPSG:5555');
+  assert.equal(offers[0].file, 'map-units.ifc');
+  assert(offers[0].current, 'offered for the imported project');
+});
