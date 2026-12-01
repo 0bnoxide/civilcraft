@@ -130,6 +130,7 @@ export function mountFiles(ctx) {
     const s0 = d.surfaces[0];
     if (s0) {
       p.state.surface.name = s0.name.slice(0, 120);
+      if (s0.desc) p.state.surface.desc = s0.desc.slice(0, 200);   // written back on export
       p.state.surface.breaklines = s0.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts }));
       p.state.surface.boundary = s0.boundary;
       if (s0.faces.length) p.state.surface.tin = { pts: s0.pts, faces: s0.faces };
@@ -314,7 +315,7 @@ export function mountFiles(ctx) {
     const s = ctx.project.state, r = ctx.eg();
     if (!ctx.project.points.length && !r.surface && !s.alignments.length && !(s.features || []).length && !(s.moreSurfaces || []).length) { say(t('cv.export.none')); return; }
     const surfaces = [];
-    if (r.surface) surfaces.push({ name: s.surface.name || t('surface.eg'), desc: t('surface.eg'), surface: r.surface, breaklines: ctx.project.egBreaklines(), boundary: s.surface.boundary });
+    if (r.surface) surfaces.push({ name: s.surface.name || t('surface.eg'), desc: s.surface.desc || t('surface.eg'), surface: r.surface, breaklines: ctx.project.egBreaklines(), boundary: s.surface.boundary });
     for (const x of ctx.project.otherSurfaces()) if (x.surface) surfaces.push({ name: x.name, desc: x.desc, surface: x.surface, breaklines: x.breaklines, boundary: x.boundary });   // Slice 3: the other surfaces a file brought
     const g = ctx.graded();
     if (g.surface) surfaces.push({ name: t('cv.lx.proposed'), desc: t('cv.lx.proposed.desc', { n: s.pads.length }), surface: g.surface });
