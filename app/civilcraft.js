@@ -1377,6 +1377,7 @@ function init(root) {
       root, say, busy, download, fileStem, refocus, fitAll, refresh: () => { refresh(); view.invalidateScene(); view.invalidate(); },
       project: () => ST.project, setProject(p) { ST.project = p; ST.projectTarget = null; rebind(); ST.sel = null; ST.selPvi = -1; ST.lastReport = null; },
       species: () => lsUi.index(), confirmDiscard, openPicker: () => command('open'),
+      crsOffer: (cs, file, p) => gisLoad().then(() => gisReg.landxmlCrs?.(cs, file, p)).catch(() => {}),
     })).catch((err) => { ST.ifcReady = null; say(t('ifc.noload', { why: err.message })); return null; }));
   }
   ui.dwg.addEventListener('click', (e) => {

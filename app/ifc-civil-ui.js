@@ -6,7 +6,7 @@
  *
  *   installIfc(ctx) → { exportDialog(), importFile(file) }
  *   ctx = { root, project(), setProject(p), say, busy, download(bytes, name, type), fileStem(), refresh(), fitAll(), refocus(),
- *           species() (the Landscape plant list), confirmDiscard() }
+ *           species() (the Landscape plant list), confirmDiscard(), crsOffer?(cs, file, project) (offers an imported file's coordinate system) }
  *
  * The export dialog: a schema choice (IFC 4.3 ADD2 first and the default; the last one picked is remembered in this browser),
  * what the file will hold (counted from the project) and what the chosen schema leaves out (SCHEMA_INFO losses), a note when the
@@ -115,9 +115,9 @@ export function installIfc(ctx) {
     const p = ctx.project();
     const previousTins = new Set([p.state.surface.tin, ...(p.state.moreSurfaces || []).map((x) => x.tin)]);
     const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: $(inDlg, '[data-ifc-in-refs]').checked, file });
+    const crsName = r.georef?.crs?.trim();
+    const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
     if (res.kept || res.eg) {
-      const crsName = r.georef?.crs?.trim();
-      const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
       // mapped: a map conversion placed the file; IFC2x3's name-only georef is placed by CadCraft_Site
       const basis = {
         generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined, convertedUnit: r.units === 'm' ? 'm' : r.foot,
@@ -133,6 +133,8 @@ export function installIfc(ctx) {
     ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs })
       + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '')   // the other surfaces, kept as the project's own
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
+    // the file's coordinate system is offered for the project, as LandXML open does
+    if (crsName) ctx.crsOffer?.({ name: crsName, epsgCode: epsg ? Number(epsg[1]) : null, ogcWktCode: null, desc: '' }, file, p);
     pending = null;
   }
 
