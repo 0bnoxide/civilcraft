@@ -6,7 +6,7 @@
  *   readCivilIfc(bytes, { units, foot, maxRefTriangles }) → {
  *     schema, fileUnit (metres per file unit), units ('m' | 'ft': the project's, or the file's when none is given),
  *     foot ('ft' | 'ftUS' | null: Slice 2, the project's foot as given, or the file's when no units are given),
- *     georef: { crs, eastings, northings, height, rotation, scale } | null,
+ *     georef: { crs, eastings, northings, height, rotation, scale } | { crs } (IFC2x3: ePSet_ProjectedCRS on the site, name only) | null,
  *     alignments: [{ name, start, pis: [{x, y, r, ls1?, ls2?}], pvis: [{sta, z, L}], from, notes, design, gid (its GlobalId),
  *                    profName? (Slice 4: the design profile's name), moreProfiles?: [{ name, pvis }] (its other design profiles: IFC 4.3
  *                    child alignments, or CivilCraft's own CadCraft_Alignment.MoreProfiles) }],
@@ -185,7 +185,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   const geo = g.georef();
   // The map conversion matrix already applies the model-to-map scale. Its result is in the target map unit.
   const mapToProject = (geo?.mapUnit ?? fileUnit) / projectUnit;
-  let toProject, rot = 0, sc = 1;
+  let toProject, rot = 0, sc = 1, siteCrs = null;
   if (geo) {
     rot = geo.rotation; sc = geo.scale || 1;
     const M = geo.matrix;
@@ -196,10 +196,11 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     ];
   } else {
     const site = f.ofType('IFCSITE')[0], cc = site !== undefined ? P.get(site)?.CadCraft_Site : null;
+    siteCrs = site !== undefined ? P.get(site)?.ePSet_ProjectedCRS?.Name || null : null;   // IFC2x3 has no IfcProjectedCRS
     const ox = fin(cc?.OriginEasting) ? cc.OriginEasting : 0, oy = fin(cc?.OriginNorthing) ? cc.OriginNorthing : 0;
     toProject = (x, y, z = 0) => [(x + ox) * k, (y + oy) * k, z * k];
   }
-  const out = { schema: raw.startsWith('IFC4X1') ? 'IFC4X1' : f.schemaName, fileUnit, units: pu, foot: pf, georef: geo ? { crs: geo.crs?.name || '', eastings: geo.eastings, northings: geo.northings, height: geo.height, rotation: rot, scale: sc } : null, alignments: [], surfaces: [], refs: [], counts: { alignments: 0, surfaces: 0, refs: 0, triangles: 0 }, notes };
+  const out = { schema: raw.startsWith('IFC4X1') ? 'IFC4X1' : f.schemaName, fileUnit, units: pu, foot: pf, georef: geo ? { crs: geo.crs?.name || '', eastings: geo.eastings, northings: geo.northings, height: geo.height, rotation: rot, scale: sc } : siteCrs ? { crs: String(siteCrs) } : null, alignments: [], surfaces: [], refs: [], counts: { alignments: 0, surfaces: 0, refs: 0, triangles: 0 }, notes };
   const LEN = sc * mapToProject;   // a map-scaled local length → project units
   const used = new Set();   // products read as alignments or surfaces (not repeated as reference elements)
 
