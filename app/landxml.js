@@ -41,7 +41,7 @@ import { METRES_PER, formatStation, footOf, footOfLinearUnit, LANDXML_FOOT } fro
 import { cutLists } from './landxml-lists.js';   // 0.11 PERF.33: the TIN's <Pnts> / <Faces> read as a stream, no element tree
 import { TextChunks } from './chunks.js';   // PERF.26: lib/textout/chunks.js, copied by tools/textout/sync.mjs
 import { groupKey } from './points.js';
-import { cubicParamFor, buildAlignment, spiralAt } from './alignment.js';   // 0.7.1 71.26: rail transitions in and out; CV.1: the curves' stations for a Cant read back
+import { cubicParamFor, buildAlignment, spiralAt, spiralConstants } from './alignment.js';   // 0.7.1 71.26: rail transitions in and out; CV.1: the curves' stations for a Cant read back
 
 /** 0.7.1 71.26: LandXML spiType ↔ alignment.js transition kinds (other spiral types are named and skipped on reading). */
 export const SPI_TYPES = { clothoid: 'clothoid', cubic: 'cubicParabola', bloss: 'bloss', helmert: 'biquadratic', sinehalf: 'cosine', sine: 'sinusoid' };
@@ -70,6 +70,9 @@ function csSpirals(e) {
 }
 const AN = (x) => { x %= 2 * Math.PI; if (x <= -Math.PI) x += 2 * Math.PI; if (x > Math.PI) x -= 2 * Math.PI; return x; };
 const ne = (p, d) => num(p.y, d) + ' ' + num(p.x, d);
+// Keep the printed coordinates and curve model consistent for shallow, endpoint-constrained alignments.
+const ALIGNMENT_DECIMALS = 8;
+const alignmentNE = (p) => ne(p, ALIGNMENT_DECIMALS);
 const nez = (p, d) => ne(p, d) + ' ' + num(p.z, d);
 
 /**
@@ -144,7 +147,7 @@ export function writeLandXmlChunks({ name = 'CivilCraft project', units = 'ft', 
       L.push('      <CoordGeom>');
       for (const e of al.elements) {
         if (e.type === 'line') {
-          L.push(`        <Line staStart="${num(e.sta)}" length="${num(e.len)}"><Start>${ne(e.p0)}</Start><End>${ne(e.p1)}</End></Line>`);
+          L.push(`        <Line staStart="${num(e.sta)}" length="${num(e.len)}"><Start>${alignmentNE(e.p0)}</Start><End>${alignmentNE(e.p1)}</End></Line>`);
         } else if (e.type === 'spiral' && e.io === 'cs') {
           // 0.11 SU.1944: a spiral between two curves. Same way: ONE Spiral with both radii. Reverse: LandXML's Spiral has one rotation, so it
           // is written as two (radius → INF, INF → radius) cut where the curvature is zero; the two lengths add up to the spiral's.
@@ -152,11 +155,11 @@ export function writeLandXmlChunks({ name = 'CivilCraft project', units = 'ft', 
         } else if (e.type === 'spiral') {
           // 0.7 D7.35: a clothoid. Radius INF at the straight end; theta in decimal degrees like Curve's delta; PI = where the end tangents meet
           const inn = e.io === 'in';
-          L.push(`        <Spiral rot="${e.ccw ? 'ccw' : 'cw'}" spiType="${SPI_TYPES[e.tr] || 'clothoid'}" length="${num(e.len)}" radiusStart="${inn ? 'INF' : num(e.r)}" radiusEnd="${inn ? num(e.r) : 'INF'}" staStart="${num(e.sta)}" theta="${num(e.theta * 180 / Math.PI, 8)}" totalX="${num(e.Xc)}" totalY="${num(e.Yc)}" tanLong="${num(e.tanLong)}" tanShort="${num(e.tanShort)}"${!e.tr || e.tr === 'clothoid' ? ` constant="${num(Math.sqrt(e.r * e.Ls))}"` : ''}>` +
-            `<Start>${ne(e.p0)}</Start><PI>${ne(e.pi)}</PI><End>${ne(e.p1)}</End></Spiral>`);
+          L.push(`        <Spiral rot="${e.ccw ? 'ccw' : 'cw'}" spiType="${SPI_TYPES[e.tr] || 'clothoid'}" length="${num(e.len, ALIGNMENT_DECIMALS)}" radiusStart="${inn ? 'INF' : num(e.r, ALIGNMENT_DECIMALS)}" radiusEnd="${inn ? num(e.r, ALIGNMENT_DECIMALS) : 'INF'}" staStart="${num(e.sta)}" theta="${num(e.theta * 180 / Math.PI, 8)}" totalX="${num(e.Xc)}" totalY="${num(e.Yc)}" tanLong="${num(e.tanLong)}" tanShort="${num(e.tanShort)}"${!e.tr || e.tr === 'clothoid' ? ` constant="${num(Math.sqrt(e.r * e.Ls))}"` : ''}>` +
+            `<Start>${alignmentNE(e.p0)}</Start><PI>${alignmentNE(e.pi)}</PI><End>${alignmentNE(e.p1)}</End></Spiral>`);
         } else {
-          L.push(`        <Curve rot="${e.ccw ? 'ccw' : 'cw'}" crvType="arc" radius="${num(e.r)}" length="${num(e.len)}" staStart="${num(e.sta)}" chord="${num(e.chord)}" delta="${num(e.delta * 180 / Math.PI, 8)}" tangent="${num(e.T)}" external="${num(e.E)}" midOrd="${num(e.M)}">` +
-            `<Start>${ne(e.p0)}</Start><Center>${ne(e.c)}</Center><End>${ne(e.p1)}</End><PI>${ne(e.pi)}</PI></Curve>`);
+          L.push(`        <Curve rot="${e.ccw ? 'ccw' : 'cw'}" crvType="arc" radius="${num(e.r, ALIGNMENT_DECIMALS)}" length="${num(e.len)}" staStart="${num(e.sta)}" chord="${num(e.chord)}" delta="${num(e.delta * 180 / Math.PI, 8)}" tangent="${num(e.T)}" external="${num(e.E)}" midOrd="${num(e.M)}">` +
+            `<Start>${alignmentNE(e.p0)}</Start><Center>${alignmentNE(e.c)}</Center><End>${alignmentNE(e.p1)}</End><PI>${alignmentNE(e.pi)}</PI></Curve>`);
         }
       }
       L.push('      </CoordGeom>');
@@ -481,16 +484,47 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
     if (els.some((e) => e.name !== 'Line' && e.name !== 'Curve' && e.name !== 'Spiral')) { note(t('lx.al.spirals', { name })); continue; }
     const odd = els.find((e) => e.name === 'Spiral' && !SPI_READ[String(e.attrs.spiType || 'clothoid').toLowerCase()]);   // 0.7.1 71.26: rail kinds read too
     if (odd) { note(t('lx.al.spitype', { name, type: odd.attrs.spiType })); continue; }
-    const pt = (el, tag) => { const v = nums(textOf(kid(el, tag))); return v.length >= 2 ? { x: v[1], y: v[0] } : null; };
-    const pis = readCoordGeom(els, pt);
+    if (badCoordGeomMeasure(a) || els.some(badCoordGeomMeasure)) { note(t('lx.al.precision', { name })); continue; }
+    const pt = (el, tag) => {
+      const v = nums(textOf(kid(el, tag)));
+      return Number.isFinite(v[0]) && Number.isFinite(v[1]) ? { x: v[1], y: v[0] } : null;
+    };
+    const alternatives = new Map();
+    let pis = readCoordGeom(els, pt, alternatives);
     if (!pis || pis.length < 2) { note(t('lx.al.unread', { name })); continue; }
-    const start = Number(a.attrs.staStart) || 0;
+    const start = coordGeomMeasure(a.attrs.staStart) ?? 0;
+    const length = a.attrs.length;
+    const bound = coordGeomBound(els) + ALIGNMENT_FIT_EPSILON;
+    let geo = buildAlignment({ pis, start }), residual = coordGeomResidual(els, geo, pt, length, bound);
+    if (residual > ALIGNMENT_FIT_FLOOR && alternatives.size) {
+      for (const kind of [0, 1, 2]) {
+        if (kind && residual <= bound) break; // Try the extra arc-based fits only when the usual reconstruction does not fit.
+        const trial = pis.map((p, i) => alternatives.get(i)?.[kind] || p);
+        if (trial.every((p, i) => p === pis[i])) continue;
+        const fitted = buildAlignment({ pis: trial, start });
+        const error = coordGeomResidual(els, fitted, pt, length, bound);
+        if (error <= bound && error < residual) { pis = trial; geo = fitted; residual = error; }
+      }
+    }
+    if (residual > bound && bound <= 3e-6 && alternatives.size > 0 && alternatives.size <= 4) {
+      const assess = (trial) => {
+        const fitted = buildAlignment({ pis: trial, start });
+        const observations = [];
+        const error = coordGeomResidual(els, fitted, pt, length, bound, observations);
+        return { pis: trial, geo: fitted, residual: error, observations };
+      };
+      const result = refineCoordGeom(pis, alternatives, assess, bound);
+      if (result.residual <= bound) ({ pis, geo, residual } = result);
+    }
+    if (!geo.ok) { note(t('lx.al.unread', { name })); continue; }
+    if (!(residual <= bound)) { note(t('lx.al.precision', { name })); continue; }
+    if (residual > ALIGNMENT_FIT_FLOOR) note(t('lx.al.adjusted', { name }));
     const rec = { name, start, pis, profiles: [], surfProfiles: [] };
     // Slice 1: <StaEquation> → rec.eqs [{ internal, ahead, back, desc }]. Every other station in the file (elements, profiles)
     // is read as an internal station, as before; the equations only change the stations people read and type.
     const eqEls = kids(a, 'StaEquation');
     if (eqEls.length) {
-      const geo = buildAlignment({ pis, start }), f = (v) => (v === undefined || v === '' ? NaN : Number(v)), eqs = [], fs = (v) => formatStation(v, out.units || 'ft');
+      const f = (v) => (v === undefined || v === '' ? NaN : Number(v)), eqs = [], fs = (v) => formatStation(v, out.units || 'ft');
       for (const q of eqEls) {
         const ahead = f(q.attrs.staAhead), back = f(q.attrs.staBack);
         let internal = f(q.attrs.staInternal);
@@ -514,8 +548,7 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
       const sp = kids(cantEl, 'SpeedStation').map((x) => Number(x.attrs.speed)).filter((v) => v > 0);
       rec.cant = { gauge: gmm, pivot: String(cantEl.attrs.rotationPoint || '').toLowerCase() === 'center' ? 'centre' : 'low', speed: sp.length ? Math.max(...sp) : null, speedUnit: metric ? 'km/h' : 'mph' };
       const stations = kids(cantEl, 'CantStation').map((x) => ({ sta: Number(x.attrs.station), e: Number(x.attrs.appliedCant) * (metric ? 1 : 25.4) * (String(x.attrs.adverse) === 'true' ? -1 : 1) })).filter((x) => Number.isFinite(x.sta) && Number.isFinite(x.e));
-      const built = buildAlignment({ pis, start });
-      if (built.ok) for (const c of built.curves) {
+      for (const c of geo.curves) {
         let best = 0; for (const q of stations) if (q.sta >= c.ts - 1e-3 && q.sta <= c.st + 1e-3 && Math.abs(q.e) > Math.abs(best)) best = q.e;
         if (best && Math.abs(best) <= 300) pis[c.piIndex].cant = Math.round(best * 1000) / 1000;
       }
@@ -634,23 +667,217 @@ function arcGeom(a, b) {
   return { cx: (a.x + b.x) / 2 - k * dy, cy: (a.y + b.y) / 2 + k * dx, r, sweep, L: r * Math.abs(sweep) };
 }
 
+// In source units. This floor covers floating-point reconstruction without scaling with the coordinate origin.
+const ALIGNMENT_FIT_FLOOR = 1e-7;
+const ALIGNMENT_FIT_EPSILON = 1e-9;   // Equality at the nominal limit after floating-point subtraction.
+const COORD_GEOM_NUMBER = /^[+-]?(?:\d+(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i;
+const coordGeomMeasure = (v) => COORD_GEOM_NUMBER.test(v?.trim()) && Number.isFinite(Number(v)) ? Number(v) : undefined;
+function coordGeomStep(token) {
+  const m = token?.trim().match(COORD_GEOM_NUMBER);
+  return m ? 10 ** (Number(m[3] || 0) - (m[1] || m[2] || '').length) : Infinity;
+}
+
+// Distances and stations can be written independently of E/N, including when a writer trims trailing zeros.
+// Cap their last-place rounding at half a millionth; it cannot relax any horizontal coordinate check.
+function roundedCoordGeomMeasure(token) {
+  const value = coordGeomMeasure(token);
+  const step = coordGeomStep(token);
+  return value === undefined ? null : { value, rounding: Number.isFinite(step) ? Math.min(step, 1e-6) / 2 : 0 };
+}
+
+function badCoordGeomMeasure({ attrs }) {
+  const length = coordGeomMeasure(attrs.length);
+  return (attrs.staStart !== undefined && coordGeomMeasure(attrs.staStart) === undefined)
+    || (attrs.length !== undefined && !(length >= 0));
+}
+
+/** LandXML has no precision attribute here. Read the finest lexical step of the centreline's horizontal coordinates.
+ *  Whole units are not a usable step. Coarser fractions must appear at distinct points and distinct coordinate values
+ *  before they can relax the bound. Repeated copies of the same join do not corroborate a coarse step.
+ */
+function coordGeomBound(els) {
+  let step = Infinity;
+  const points = new Set(), values = new Set();
+  for (const e of els) for (const tag of ['Start', 'End']) {
+    const fields = textOf(kid(e, tag)).split(/[\s,]+/).slice(0, 2);
+    if (fields.length !== 2 || fields.some((field) => coordGeomMeasure(field) === undefined)) continue;
+    const pair = fields.map(Number);
+    for (const [i, field] of fields.entries()) {
+      const quantum = coordGeomStep(field);
+      if (!(quantum > 0 && quantum < 1 && quantum <= step)) continue;
+      if (quantum < step) { step = quantum; points.clear(); values.clear(); }
+      points.add(pair.join(' '));
+      values.add(pair[i]);
+    }
+  }
+  if (step > 0.01 && (points.size < 2 || values.size < 2)) return ALIGNMENT_FIT_FLOOR;
+  // A join combines rounded coordinates from adjacent elements and reconstruction propagates that rounding.
+  return Math.max(ALIGNMENT_FIT_FLOOR, 2.5 * step);
+}
+
+/** Compare rebuilt boundaries, curve centres and rotation, and lengths on measured (internal) stationing. */
+function coordGeomResidual(els, geo, pt, declaredLength, bound, observations) {
+  if (!geo.ok) return Infinity;
+  const kinds = { Line: 'line', Curve: 'arc', Spiral: 'spiral' };
+  const distance = (a, b) => {
+    if (!a || !b) return 0;
+    const dx = a.x - b.x, dy = a.y - b.y;
+    observations?.push(dx, dy);
+    return Math.hypot(dx, dy);
+  };
+  const tangentDistance = (p, at, heading) => {
+    const d = (p.x - at.x) * Math.sin(heading) - (p.y - at.y) * Math.cos(heading);
+    observations?.push(d);
+    return Math.abs(d);
+  };
+  const measured = (m, actual) => {
+    if (!m) return 0;
+    const d = m.value - actual;
+    observations?.push(d);
+    return Math.max(0, Math.abs(d) - m.rounding);
+  };
+  const smallTangent = (built, supplied) => built?.type === 'line' && supplied?.name !== 'Line' && built.len <= bound;
+  const builtElements = geo.elements;
+  // Quantized outer anchors can leave a microscopic tangent before or after a source end curve.
+  const first = builtElements.length > els.length && smallTangent(builtElements[0], els[0]) ? 1 : 0;
+  const last = builtElements.length - (builtElements.length - first > els.length && smallTangent(builtElements.at(-1), els.at(-1)) ? 1 : 0);
+  if (last - first !== els.length) return Infinity;
+  let residual = measured(roundedCoordGeomMeasure(declaredLength), geo.length);
+  let priorEnd = null, nextStation = { value: geo.start, rounding: 0 };
+  for (const [i, e] of els.entries()) {
+    const built = builtElements[i + first], start = pt(e, 'Start'), end = pt(e, 'End');
+    if (kinds[e.name] !== built.type) return Infinity;
+    if (built.type !== 'line') {
+      const rot = e.attrs.rot?.trim().toLowerCase();
+      if ((rot === 'cw' && built.ccw) || (rot === 'ccw' && !built.ccw)) return Infinity;
+    }
+    if (built.type === 'arc') {
+      residual = Math.max(residual, distance(pt(e, 'Center'), built.c));
+      const pi = pt(e, 'PI');
+      // Check the PI on both tangents. Intersecting near-parallel tangents can amplify source rounding.
+      if (pi) residual = Math.max(residual, tangentDistance(pi, built.p0, built.dirIn), tangentDistance(pi, built.p1, built.dirOut));
+    }
+    if (built.type === 'spiral') {
+      const radius = roundedCoordGeomMeasure(e.attrs[built.io === 'in' ? 'radiusEnd' : 'radiusStart']);
+      residual = Math.max(residual, measured(radius, built.r));
+    }
+    residual = Math.max(residual, distance(start, built.p0), distance(end, built.p1), distance(priorEnd, start));
+    const station = roundedCoordGeomMeasure(e.attrs.staStart) ?? nextStation;
+    const length = roundedCoordGeomMeasure(e.attrs.length);
+    residual = Math.max(residual, measured(station, built.sta), measured(length, built.len));
+    nextStation = station && length ? { value: station.value + length.value, rounding: station.rounding + length.rounding } : null;
+    // Where the next element carries a station, it is compared directly. Otherwise the sum gives a station interval.
+    if (els[i + 1]?.attrs.staStart === undefined) {
+      residual = Math.max(residual, measured(nextStation, built.sta + built.len));
+    }
+    priorEnd = end;
+  }
+  return residual;
+}
+
+// Linearize the existing residuals around the nearest analytic fit. Only the interior curve PIs move,
+// and only at the scale of coordinate rounding. The complete, original acceptance checks still decide.
+function refineCoordGeom(pis, alternatives, assess, bound) {
+  let best = assess(pis);
+  for (let kind = 0; kind < 3; kind++) {
+    const trial = pis.map((p, i) => alternatives.get(i)?.[kind] || p);
+    const fit = assess(trial);
+    if (fit.residual < best.residual) best = fit;
+  }
+  if (!(best.residual <= 24 * bound)) return best;
+  const step = 1e-4; // Sample the derivative above coordinate arithmetic noise.
+  const seed = best.pis;
+  const variables = [...alternatives.keys()].flatMap((i) => ['x', 'y'].map((axis) => [i, axis]));
+  for (const power of [0, 4, 8]) {
+    if (best.residual <= bound) break;
+    const { pis, observations } = best;
+    const derivatives = variables.map(([i, axis]) => {
+      const trial = pis.slice();
+      trial[i] = { ...pis[i], [axis]: pis[i][axis] + step };
+      return assess(trial).observations.map((v, j) => (v - observations[j]) / step);
+    });
+    if (derivatives.some((col) => col.length !== observations.length)) break;
+    const weights = observations.map((v) => Math.max(0.01, (Math.abs(v) / (best.residual + 0.0000005)) ** power));
+    const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i] * weights[i], 0);
+    const system = derivatives.map((col) => [...derivatives.map((other) => dot(col, other)), -dot(col, observations)]);
+    for (let i = 0; i < system.length; i++) {
+      let pivot = i;
+      for (let j = i + 1; j < system.length; j++) if (Math.abs(system[j][i]) > Math.abs(system[pivot][i])) pivot = j;
+      [system[i], system[pivot]] = [system[pivot], system[i]];
+      const row = system[i], scale = row[i];
+      if (!(Math.abs(scale) > 1e-12)) return best;
+      for (let k = i; k < row.length; k++) row[k] /= scale;
+      for (const [j, target] of system.entries()) if (j !== i) {
+        const factor = target[i];
+        for (let k = i; k < target.length; k++) target[k] -= factor * row[k];
+      }
+    }
+    for (const fraction of [1, .5, .25]) {
+      const trial = pis.map((p) => ({ ...p }));
+      variables.forEach(([i, axis], j) => { trial[i][axis] += fraction * system[j].at(-1); });
+      if (trial.some((p, i) => Math.hypot(p.x - seed[i].x, p.y - seed[i].y) > 32 * bound)) continue;
+      const fit = assess(trial);
+      if (fit.residual < best.residual) best = fit;
+    }
+  }
+  return best;
+}
+
+/** Derive alternative PIs for a supported arc flanked by straight lines. The outer source endpoints stay fixed. */
+function coordGeomFits(cv, rec, left, right, pt, meet) {
+  if (!cv || left?.name !== 'Line' || right?.name !== 'Line') return [];
+  const a = pt(left, 'Start'), b = pt(left, 'End'), c = pt(right, 'Start'), d = pt(right, 'End');
+  if (!a || !b || !c || !d || (a.x === b.x && a.y === b.y) || (c.x === d.x && c.y === d.y)) return [];
+  const angle = (p, q) => Math.atan2(q.y - p.y, q.x - p.x);
+  const direction = (h) => ({ x: Math.cos(h), y: Math.sin(h) });
+  const fit = (entry, exit) => meet(a, direction(entry), d, direction(exit));
+  const fits = [fit(angle(a, b), angle(c, d))];
+
+  const center = pt(cv, 'Center'), rot = cv.attrs.rot?.trim().toLowerCase();
+  if (!center || !(rec.r > 0) || (rot !== 'cw' && rot !== 'ccw')) return fits;
+  const sign = rot === 'cw' ? -1 : 1;
+  const r = rec.r, entry = spiralConstants(r, rec.ls1, rec.tr), exit = spiralConstants(r, rec.ls2, rec.tr);
+  const arcStart = pt(cv, 'Start'), arcEnd = pt(cv, 'End');
+  // The arc radii give the headings at its joins. Unwind the adjacent spiral turns for the outer tangents.
+  fits.push(arcStart && arcEnd ? fit(angle(center, arcStart) + sign * (Math.PI / 2 - entry.th),
+    angle(center, arcEnd) + sign * (Math.PI / 2 + exit.th)) : null);
+
+  const length = coordGeomMeasure(cv.attrs.length);
+  const turn = sign * (length / r + entry.th + exit.th);
+  if (!(length > 0 && Math.abs(turn) < Math.PI)) return fits;
+  // The arc centre is a radius plus spiral shift from each tangent. Weight the two heading estimates by
+  // their squared lever arms, keeping the total turn implied by the declared arc length and the spirals.
+  const tangent = (p, offset, back) => {
+    const dist = Math.hypot(center.x - p.x, center.y - p.y);
+    const along = Math.sqrt((dist - Math.abs(offset)) * (dist + Math.abs(offset)));
+    return { heading: angle(p, center) - Math.atan2(offset, back ? -along : along), weight: along ** 2 };
+  };
+  const inTangent = tangent(a, sign * (r + entry.p), false);
+  const outTangent = tangent(d, sign * (r + exit.p), true);
+  const correction = outTangent.heading - turn - inTangent.heading;
+  const wrap = Math.atan2(Math.sin(correction), Math.cos(correction));
+  const heading = inTangent.heading + wrap * outTangent.weight / (inTangent.weight + outTangent.weight);
+  fits.push(fit(heading, heading + turn));
+  return fits;
+}
+
 /**
  * 0.7 D7.35: the PIs of a CoordGeom's elements (Line, Curve, Spiral). A curve with a spiral either side (or one side) becomes one
  * PI with a radius and ls1 / ls2: tangent - spiral - curve - spiral - tangent, the PI being where the first and last tangents meet.
  * null for what is not that shape (a spiral between two curves, a spiral that does not start or end in a straight).
  */
-function readCoordGeom(els, pt) {
+function readCoordGeom(els, pt, alternatives) {
   const inf = (v) => String(v).trim().toUpperCase() === 'INF' || !Number.isFinite(Number(v)) || Number(v) === 0;
   const isIn = (e) => e.name === 'Spiral' && inf(e.attrs.radiusStart) && !inf(e.attrs.radiusEnd);
   const isOut = (e) => e.name === 'Spiral' && !inf(e.attrs.radiusStart) && inf(e.attrs.radiusEnd);
   const tangent = (p, c, rot) => { const vx = p.x - c.x, vy = p.y - c.y; return rot === 'cw' ? { x: vy, y: -vx } : { x: -vy, y: vx }; };
   const meet = (p1, d1, p2, d2) => {
     const den = d1.x * d2.y - d1.y * d2.x;
-    if (Math.abs(den) < 1e-12 * Math.hypot(d1.x, d1.y) * Math.hypot(d2.x, d2.y)) return null;
+    if (Math.abs(den) <= 1e-12 * Math.hypot(d1.x, d1.y) * Math.hypot(d2.x, d2.y)) return null;
     const a = ((p2.x - p1.x) * d2.y - (p2.y - p1.y) * d2.x) / den;
     return { x: p1.x + d1.x * a, y: p1.y + d1.y * a };
   };
-  const s0 = pt(els[0], 'Start');
+  const s0 = els.length && pt(els[0], 'Start');
   if (!s0) return null;
   const pis = [{ x: s0.x, y: s0.y, r: 0 }];
   let i = 0;
@@ -677,7 +904,7 @@ function readCoordGeom(els, pt) {
       if (!pi || !s || !en) return null;
       pis.push({ x: pi.x, y: pi.y, r });
     } else {
-      const c = cv ? pt(cv, 'Center') : null, rot = cv ? cv.attrs.rot : null;
+      const c = cv ? pt(cv, 'Center') : null, rot = cv?.attrs.rot?.trim().toLowerCase();
       let p1, d1, p2, d2;
       if (sIn) { const s = pt(sIn, 'Start'), pi = pt(sIn, 'PI'); if (!s || !pi) return null; p1 = s; d1 = { x: pi.x - s.x, y: pi.y - s.y }; }
       else { const s = pt(cv, 'Start'); if (!s || !c) return null; p1 = s; d1 = tangent(s, c, rot); }
@@ -695,6 +922,10 @@ function readCoordGeom(els, pt) {
       if (tr !== 'clothoid') rec.tr = tr;
       pis.push(rec);
     }
+    const rec = pis.at(-1);
+    const fits = coordGeomFits(cv, rec, els[i - 1], els[j], pt, meet)
+      .map((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { ...rec, ...p } : null);
+    if (fits.some(Boolean)) alternatives.set(pis.length - 1, fits);
     i = j;
   }
   const last = pt(els[els.length - 1], 'End');
