@@ -564,8 +564,9 @@ export async function install(host) {
     const c = await host.ask({ title: t('vec.lx.title'), text: t('vec.lx.says', { file: name, crs: r.crs.name + (r.crs.code ? ' (EPSG:' + r.crs.code + ')' : '') }) + (cs.desc ? ' ' + t('vec.lx.also', { desc: cs.desc.slice(0, 200) }) : '') + ' ' + t('vec.lx.use'), buttons: [['cancel', t('vec.lx.notnow'), 'btn-line'], ['use', t('vec.use.go'), 'btn-plot']] });
     if (c !== 'use' || P() !== project) return;
     const before = s.crs;
-    project.change(t('vec.lx.undo', { file: name }), (st) => { st.crs = r.crs; });
-    for (const f of reg.crsChange) f(before, r.crs);
+    const crs = cs.desc?.trim() ? { ...r.crs, desc: cs.desc.trim().slice(0, 500) } : r.crs;   // the file's note (e.g. its vertical datum), written back on export
+    project.change(t('vec.lx.undo', { file: name }), (st) => { st.crs = crs; });
+    for (const f of reg.crsChange) f(before, crs);
     host.say(t('vec.lx.now', { crs: r.crs.name }));
   };
 

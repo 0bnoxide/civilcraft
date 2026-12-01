@@ -16,7 +16,7 @@
  *                   (crvType="arc") with 3D Start/End ("N E Z"), the arc's Center 2D, + Feature code="CivilCraft" with
  *                   Property use / closed. An arc's ends may sit at different elevations (z along the arc, one grade).
  *     crs         state.crs (GIS) → <CoordinateSystem name epsgCode (when it has one) ogcWktCode (a .prj's WKT, no code)
- *                   desc (ground/local coordinates: the scale and base, so a reader knows they are not grid)>
+ *                   desc (crs.desc, the opened file's own; ground/local coordinates: the scale and base, so a reader knows they are not grid)>
  *   readLandXml(text, { fast = true, cut = null } = {}) → { units, linearUnit, foot, name, points, surfaces, alignments, networks, coordinateSystem, notes }
  *     foot        Slice 2: 'ft' (linearUnit foot) | 'ftUS' (USSurveyFoot) | null (metres, or a foot not named)
  *     coordinateSystem  null | { name, epsgCode (number | null), ogcWktCode (text | null), desc } (GIS: offered as the
@@ -121,7 +121,8 @@ export function writeLandXmlChunks({ name = 'CivilCraft project', units = 'ft', 
   if (crs && crs.name) {   // GIS: the project's coordinate system (docs/GIS-SPEC.md §2)
     const l = crs.local;
     // i18n-ignore: LandXML desc attribute (file content)
-    const desc = l ? `Coordinates are ${l.rotation ? 'local (assumed)' : 'ground'} coordinates, not grid: grid = (${num(l.to[0], 4)}, ${num(l.to[1], 4)}) + ${num(l.scale, 10)} × rotate ${num(l.rotation, 8)}° × (point − (${num(l.from[0], 4)}, ${num(l.from[1], 4)}))` : '';
+    const ground = l ? `Coordinates are ${l.rotation ? 'local (assumed)' : 'ground'} coordinates, not grid: grid = (${num(l.to[0], 4)}, ${num(l.to[1], 4)}) + ${num(l.scale, 10)} × rotate ${num(l.rotation, 8)}° × (point − (${num(l.from[0], 4)}, ${num(l.from[1], 4)}))` : '';
+    const desc = [crs.desc, ground].filter(Boolean).join(' ');   // crs.desc: the opened file's own note
     const wkt = crs.code == null && /^(PROJCS|GEOGCS)\[/i.test(crs.proj4 || '') ? crs.proj4 : '';
     L.push(`  <CoordinateSystem name="${esc(crs.name)}"` + (crs.code ? ` epsgCode="${esc(String(crs.code))}"` : '') + (wkt ? ` ogcWktCode="${esc(wkt)}"` : '') + (desc ? ` desc="${esc(desc)}"` : '') + '/>');
   }

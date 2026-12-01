@@ -14,11 +14,11 @@
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
- *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, refs }   one undo step (setTin when a TIN
+ *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, left, dup, refs }   one undo step (setTin when a TIN
  *     becomes the existing ground); `eg` = the index in r.surfaces to use as the existing ground, or -1 (none); the other surfaces
  *     are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are: named, saved and exported, not used for
- *     design; up to MAX_MORE_SURFACES in the project) unless `keep` is false; with `refs`, the other surfaces and the elements also
- *     become project.ifcRefs (shown in 3D as reference, kept while the project is open, not saved in the project file)
+ *     design; up to MAX_MORE_SURFACES in the project; one whose name the project already has is skipped) unless `keep` is false; with
+ *     `refs`, the other surfaces not kept and the elements become project.ifcRefs (shown in 3D as reference, kept while the project is open, not saved in the project file)
  *
  * Where the alignments come from, best first:
  *   IFC 4.3: IfcAlignment > IfcAlignmentHorizontal / IfcAlignmentVertical segments (the layout, "business logic"), the start station
@@ -186,10 +186,15 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   const geo = g.georef();
   // The map conversion matrix already applies the model-to-map scale. Its result is in the target map unit.
   const mapToProject = (geo?.mapUnit ?? fileUnit) / projectUnit;
-  let toProject, rot = 0, sc = 1, siteCrs = null;
+  let toProject, rot = 0, sc = 1, zs = 1, siteCrs = null;
   if (geo) {
-    rot = geo.rotation; sc = geo.scale || 1;
-    const M = geo.matrix;
+    rot = geo.rotation; sc = geo.scale || 1; zs = geo.zScale ?? sc;
+    // CivilCraft wrote a ground system's horizontal factor as IfcMapConversion.Scale (IFC4, and IFC 4.3 before
+    // IfcMapConversionScaled): its heights are true elevations, so Scale does not apply to them
+    const site = f.ofType('IFCSITE')[0], own = site !== undefined && P.get(site)?.CadCraft_Site?.Source === 'CivilCraft';
+    if (own && !f.ofType('IFCMAPCONVERSIONSCALED').length && zs === sc && Math.abs(sc - 1) > 1e-12) zs = 1;
+    const M = [...geo.matrix];
+    M[10] = zs;
     toProject = (x, y, z = 0) => [
       (M[0] * x + M[4] * y + M[8] * z + M[12]) * mapToProject,
       (M[1] * x + M[5] * y + M[9] * z + M[13]) * mapToProject,
@@ -203,6 +208,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   }
   const out = { schema: raw.startsWith('IFC4X1') ? 'IFC4X1' : f.schemaName, fileUnit, units: pu, foot: pf, georef: geo ? { crs: geo.crs?.name || '', geodeticDatum: geo.crs?.geodeticDatum || '', verticalDatum: geo.crs?.verticalDatum || '', projection: geo.crs?.projection || '', zone: geo.crs?.zone || '', eastings: geo.eastings, northings: geo.northings, height: geo.height, rotation: rot, scale: sc } : siteCrs ? { crs: String(siteCrs) } : null, alignments: [], surfaces: [], refs: [], counts: { alignments: 0, surfaces: 0, refs: 0, triangles: 0 }, notes };
   const LEN = sc * mapToProject;   // a map-scaled local length → project units
+  const GR = zs / sc;   // a grade on the map: heights and lengths may scale apart
   const used = new Set();   // products read as alignments or surfaces (not repeated as reference elements)
 
   // 0.7.1 71.24: the design speed and class CivilCraft wrote (CadCraft_Alignment)
@@ -236,7 +242,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
 
   // ---- IFC 4.3: layouts
   const segsOf = (layout) => (N.get(layout) || []).map((s) => g.ref(g.a(s, 'DesignParameters'))).filter((x) => x !== null);
-  const vSegsOf = (lay) => segsOf(lay).map((dp) => ({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * sc + (geo?.height || 0)) * mapToProject, g0: g.num(g.a(dp, 'StartGradient'), 0), g1: g.num(g.a(dp, 'EndGradient'), 0) }));
+  const vSegsOf = (lay) => segsOf(lay).map((dp) => ({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * zs + (geo?.height || 0)) * mapToProject, g0: g.num(g.a(dp, 'StartGradient'), 0) * GR, g1: g.num(g.a(dp, 'EndGradient'), 0) * GR }));
   // Slice 4: child alignments (IFC 4.3 "reusing horizontal layout": an IfcAlignment aggregated to another, nesting only a vertical
   // layout) are the parent's other design profiles
   const childrenOf = new Map(), hasLayout = (al, tp) => (N.get(al) || []).some((x) => g.t(x) === tp);
@@ -305,7 +311,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     // Slice 4: the other design profiles. A CivilCraft file's whole tables (its child layouts are clipped to the alignment, and a
     // profile wholly off it has none), else the child alignments, each under its vertical's name (else the child's)
     // CivilCraft's PVI tables in the layout's terms: stations along the map-scaled alignment, heights as vSegsOf reads them
-    const onMap = ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * sc + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
+    const onMap = ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * zs + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
     const cc = P.get(al)?.CadCraft_Alignment, own = morePset(cc, onMap), moreProfiles = own.length ? own : [];
     for (const c of childrenOf.get(al) || []) {
       const lay = (N.get(c) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL'), pv = layoutToPvis(vSegsOf(lay), start);
@@ -416,9 +422,12 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   const s = project.state, added = [];
   const sourceVertical = cleanTinVerticalSource(r.georef);
   const tinOf = ({ pts, faces }) => ({ pts, faces, ...(sourceVertical ? { sourceVertical } : {}) });
-  // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for
-  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length);
-  const kept = keep ? others.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
+  // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for; one whose
+  // name the project already has is skipped (the same file opened again), not added twice
+  const ground = eg >= 0 ? r.surfaces[eg]?.name.slice(0, 120) : s.surface.tin ? s.surface.name : null;   // the ground after the import
+  const have = new Set([...(ground != null ? [ground] : []), ...(s.moreSurfaces || []).map((x) => x.name)]);
+  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), fresh = keep ? others.filter((x) => !have.has(x.name.slice(0, 120))) : others;
+  const kept = keep ? fresh.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
   const change = (st) => {
     if (kept.length) {
       st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: tinOf(x) }))];
@@ -435,14 +444,14 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (!s.alignments.length && !project.points.length && st.name === t('project.untitled')) st.name = file.replace(/\.[^.]+$/, '').slice(0, 120);
   };
   const surf = eg >= 0 ? r.surfaces[eg] : null;
-  if (surf) project.setTin(label, { ...tinOf(surf), from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); change(st); });
+  if (surf) project.setTin(label, { ...tinOf(surf), from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); if (surf.desc) st.surface.desc = surf.desc.slice(0, 200); else delete st.surface.desc; change(st); });
   else if (r.alignments.length || kept.length) project.change(label, change);
   if (kept.length) project.keepSurfTins();   // TINs stay out of the history: a redo after an undo takes them from here
   // the rest is shown as reference (outside the undo snapshots: meshes can be large; kept while the project is open)
   const list = [];
   if (refs) {
     r.surfaces.forEach((x, i) => {
-      if (i === eg) return;   // a kept surface is drawn here too: the 3D view draws only the existing ground and graded surface
+      if (i === eg || kept.includes(x) || (keep && !fresh.includes(x))) return;   // the 3D view draws the project's own surfaces itself
       const pos = new Float64Array(x.pts.length * 3);
       x.pts.forEach((q, j) => { pos[j * 3] = q.x; pos[j * 3 + 1] = q.y; pos[j * 3 + 2] = q.z; });
       list.push({ id: 'ifc' + x.id, name: x.name, cls: 'surface', positions: pos, indices: Uint32Array.from(x.faces.flat()), file });
@@ -451,5 +460,5 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   }
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
-  return { alignments: added, eg: !!surf, kept: kept.length, left: others.length - kept.length, refs: list.length };
+  return { alignments: added, eg: !!surf, kept: kept.length, left: fresh.length - kept.length, dup: others.length - fresh.length, refs: list.length };
 }

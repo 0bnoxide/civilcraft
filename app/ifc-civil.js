@@ -254,7 +254,10 @@ export function writeCivilIfc(model, { schema = 'IFC4X3_ADD2', now = new Date(),
     geo = { name: crs.code ? 'EPSG:' + crs.code : crs.name || 'CRS', desc: crs.name || '', datum, E0, N0, H: o.z, xa: Math.cos(rot), xo: Math.sin(rot), scale: sc };
     if (!X2) {
       const crsId = w.ent('IfcProjectedCRS', { Name: S(geo.name), Description: S(geo.desc), GeodeticDatum: S(geo.datum), MapUnit: length });
-      w.ent('IfcMapConversion', { SourceCRS: geomCtx, TargetCRS: crsId, Eastings: R(E0), Northings: R(N0), OrthogonalHeight: R(o.z), XAxisAbscissa: R(geo.xa, 12), XAxisOrdinate: R(geo.xo, 12), Scale: R(sc, 12) });
+      // Scale scales heights too, so IFC 4.3 puts a ground system's (horizontal) factor in FactorX / FactorY; IFC4 has only Scale
+      const fx = X4 && sc !== 1;
+      w.ent(fx ? 'IfcMapConversionScaled' : 'IfcMapConversion', { SourceCRS: geomCtx, TargetCRS: crsId, Eastings: R(E0), Northings: R(N0), OrthogonalHeight: R(o.z), XAxisAbscissa: R(geo.xa, 12), XAxisOrdinate: R(geo.xo, 12), Scale: R(fx ? 1 : sc, 12),
+        ...(fx ? { FactorX: R(sc, 12), FactorY: R(sc, 12), FactorZ: R(1) } : {}) });
     } else {
       pset([site], 'ePSet_ProjectedCRS', [['Name', geo.name, 'label'], ['Description', geo.desc, 'label'], ['GeodeticDatum', geo.datum, 'label'], ['MapUnit', unit === 'm' ? 'METRE' : unit === 'ft' ? 'FOOT' : 'US SURVEY FOOT', 'label']], 'site');   // i18n-ignore: IFC file data
       pset([site], 'ePSet_MapConversion', [['Eastings', E0, 'len'], ['Northings', N0, 'len'], ['OrthogonalHeight', o.z, 'len'], ['XAxisAbscissa', geo.xa, 'real'], ['XAxisOrdinate', geo.xo, 'real'], ['Scale', sc, 'real']], 'site');

@@ -23,7 +23,7 @@
  *   p.toJSON() / Project.fromJSON(obj) → { project, notes }   the .civilcraft.json project file
  *
  * state = { name, units, foot? ('ft' international | 'ftUS' US survey: the foot a feet project's source named; Slice 2), surface: { name, groups: { [key]: 'off'|'points'|'breakline' }, breaklines: [{name, pts}],
- *           boundary, maxEdge, tin }, display: {…}, alignments: [{ id, name, start, pis:[{x,y,r}], pvis:[{sta,z,L}] }],
+ *           boundary, maxEdge, tin, desc? (a LandXML file's) }, display: {…}, alignments: [{ id, name, start, pis:[{x,y,r}], pvis:[{sta,z,L}] }],
  *           pads: [{ id, name, pts:[{x,y}], z, cut, fill }], network: null | pipes.js network,
  *           parcels: [{ id, name, pts:[{x,y,b?}] }] (0.4 V21, parcels.js)
  *           features: [{ id, name, pts:[{x,y,z}], closed, use: 'eg'|'design'|'off', daylight, cut, fill }] (0.4 V14, featureline.js:
@@ -797,12 +797,13 @@ export class Project {
     this.keepSurfTins();   // the promoted TIN, for an undo
     this.setTin(t('cv.undo.surf.use', { name: x.name }), x.tin, (s) => {
       const i = s.moreSurfaces.findIndex((y) => y.id === id), sf = s.surface;
-      const was = kept ? [{ id: this.nextId('ts'), name: sf.name, tin: oldTin,   // a new id: undo finds TINs by id
+      const was = kept ? [{ id: this.nextId('ts'), name: sf.name, ...(sf.desc ? { desc: sf.desc } : {}), tin: oldTin,   // a new id: undo finds TINs by id
         ...(sf.breaklines.length ? { breaklines: fromPts ? structuredClone(sf.breaklines) : sf.breaklines } : {}),
         ...(sf.boundary ? { boundary: fromPts ? structuredClone(sf.boundary) : sf.boundary } : {}) }] : [];
       s.moreSurfaces.splice(i, 1, ...was);
       if (!s.moreSurfaces.length) delete s.moreSurfaces;
       sf.name = x.name;
+      if (x.desc) sf.desc = x.desc; else delete sf.desc;
       if (!fromPts) { sf.breaklines = x.breaklines || []; sf.boundary = x.boundary || null; }
       for (const f of s.gradingFamilies || []) if (f.recipe.targetId === id) f.recipe = { ...f.recipe, targetId: 'eg' };
     });
@@ -1319,6 +1320,7 @@ export class Project {
     if (nRows >= 0 && pts.length !== Math.min(nRows, MAX_POINTS)) notes.push(t('project.bad.points', { n: Math.min(nRows, MAX_POINTS) - pts.length }));
     const sf = obj.surface || {};
     s.surface.name = str(sf.name, 120) || t('surface.eg');
+    if (typeof sf.desc === 'string' && sf.desc.trim()) s.surface.desc = str(sf.desc, 200).trim();   // a LandXML file's Surface desc
     s.surface.groups = {};
     if (sf.groups && typeof sf.groups === 'object') for (const [k, v] of Object.entries(sf.groups).slice(0, 10000)) if (['off', 'points', 'breakline'].includes(v)) s.surface.groups[str(k, 200)] = v;
     s.surface.breaklines = list(sf.breaklines, (b) => { const q = list(b?.pts, xyz, 1e6); return q.length >= 2 ? { name: str(b.name, 120), pts: q } : null; }, 1e5);
@@ -1530,6 +1532,7 @@ function readCrs(c, str, fin, notes) {
   const out = { code: Number.isInteger(c.code) && c.code > 0 && c.code < 1e6 ? c.code : null, name: str(c.name, 200) || t('project.def.crs'), proj4: c.proj4.replace(/[\u0000-\u001f\u007f]/g, ' '), unit: c.unit, local: null };
   if (typeof c.grid === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(c.grid)) out.grid = c.grid;   // 0.4 V11
   if (c.axes === 'ws') out.axes = 'ws';   // 0.8 ZA.1: a west/south system (crs.js axisNames)
+  if (typeof c.desc === 'string' && c.desc.trim()) out.desc = str(c.desc, 500).trim();   // a LandXML file's CoordinateSystem desc, written back
   const l = c.local;
   if (l != null) {
     const pt = (q) => Array.isArray(q) && q.length === 2 && q.every(fin);
