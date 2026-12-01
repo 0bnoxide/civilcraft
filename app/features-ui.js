@@ -23,6 +23,7 @@ import { fixed, unitOf } from './units.js';
 import { createTeamLines } from './team-lines.js';   // 0.8 WL.26
 import { slopeToSurface, slopePolygon, longOffset, planLength } from './feature-grade.js';   // 0.10.1 #1970
 import { parseSlope } from './sides.js';
+import { createGradingFamilyEditor } from './grading-family-ui.js';
 
 const okB = (b) => Number.isFinite(b) && b !== 0 && Math.abs(b) < 100;
 
@@ -31,6 +32,7 @@ export function createFeatures(ctx) {
   const P = () => ctx.project();
   const find = (id) => (P().state.features || []).find((f) => f.id === id) || null;
   const U = () => ctx.units();
+  const family = createGradingFamilyEditor(ctx);
 
   /** Replace a feature line by fn(f) → f' as one undo step. */
   function edit(id, label, fn) {
@@ -348,7 +350,7 @@ export function createFeatures(ctx) {
       ctx.select({ kind: 'feature', id: nid });
       ctx.say(t('fl.offset.done', { name }));
     } }, t('fl.offset.go')));
-    out.push(...slopeBlock(f), ...longBlock(f));   // 0.10.1 #1970
+    out.push(...family.block(f), ...slopeBlock(f), ...longBlock(f));   // 0.10.1 #1970
     out.push(...teamBlock(f));   // 0.8 WL.26
     out.push(el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc cv-danger', onclick: () => ctx.command('delete') }, el('i', { className: 'bi bi-trash3', 'aria-hidden': 'true' }), ' ', t('fl.props.delete'))));
     return out;
@@ -376,6 +378,7 @@ export function createFeatures(ctx) {
     return f ? { list: f.pts, label: t('fl.undo.move'), get: () => find(sel.id)?.pts, keys: P().keysOf('features', sel.id) } : null;
   }
   function overlay(c2d, toScreen, C, sel, font) {
+    family.overlay(c2d, toScreen, C, sel);
     const f = sel?.kind === 'feature' ? find(sel.id) : null;
     if (!f) return;
     const pts = flatten(f);   // 0.6 WL.24: arcs as pieces

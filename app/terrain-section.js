@@ -8,7 +8,7 @@
  * its first vertex. o = the OFFSET = d − origin (so a section across a centreline gets o = 0 where it crosses, negative to
  * the left of the crossing and positive to the right when the line is drawn left to right).
  *
- *   cutSection(surface, line, { origin = 0 }) → { length, origin, runs: [[{ d, o, x, y, z, k }]], breaks }
+ *   cutSection(surface, line, { origin = 0, mergeTolerance = null }) → { length, origin, runs: [[{ d, o, x, y, z, k }]], breaks }
  *       EXACT: a vertex wherever the line crosses a triangle edge (k 'edge'), at the line's own vertices (k 'vertex') and its
  *       ends (k 'end'); the TIN is flat in between, so nothing else is needed. Split into runs where the line leaves the
  *       surface (holes, outside the boundary). Points closer than 1e-9 of the line's length merge. `breaks` = edge crossings.
@@ -134,7 +134,7 @@ function edgeParams(surface, ax, ay, bx, by) {
   return out;
 }
 
-export function cutSection(surface, line, { origin = 0 } = {}) {
+export function cutSection(surface, line, { origin = 0, mergeTolerance = null } = {}) {
   const length = lineLength(line);
   const res = { length, origin, runs: [], breaks: 0 };
   if (!surface || !Array.isArray(line) || line.length < 2 || !(length > 0)) return res;
@@ -145,8 +145,9 @@ export function cutSection(surface, line, { origin = 0 } = {}) {
     const a = line[i - 1], b = line[i], l = Math.hypot(b.x - a.x, b.y - a.y);
     if (!(l > 0)) continue;
     cand.push({ d: acc, x: a.x, y: a.y, k: i === 1 ? 'end' : 'vertex' });
+    const endTol = mergeTolerance === null ? EPS : Math.min(EPS, mergeTolerance / l);
     for (const t of edgeParams(surface, a.x - ox, a.y - oy, b.x - ox, b.y - oy)) {
-      if (t <= EPS || t >= 1 - EPS) continue;
+      if (t <= endTol || t >= 1 - endTol) continue;
       cand.push({ d: acc + t * l, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, k: 'edge' });
     }
     acc += l;
@@ -154,7 +155,7 @@ export function cutSection(surface, line, { origin = 0 } = {}) {
   const last = line[line.length - 1];
   cand.push({ d: length, x: last.x, y: last.y, k: 'end' });
   cand.sort((u, v) => u.d - v.d);
-  const tol = Math.max(1e-9 * length, 1e-12);
+  const tol = mergeTolerance ?? Math.max(1e-9 * length, 1e-12);
   let run = null, prev = -Infinity;
   for (const c of cand) {
     if (c.d - prev < tol) {   // merge: keep the stronger kind (end > vertex > edge)

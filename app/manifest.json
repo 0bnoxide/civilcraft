@@ -16,6 +16,8 @@
     "sql.js": "/assets/vendor/sql.js/current/sql-wasm.esm.js",
     "@noble/curves/": "/assets/vendor/noble-curves/current/",
     "@noble/hashes/": "/assets/vendor/noble-hashes/current/",
+    "@noble/hashes/sha2.js": "/assets/vendor/noble-hashes/current/sha2.js",
+    "@noble/hashes/utils.js": "/assets/vendor/noble-hashes/current/utils.js",
     "@noble/ciphers/": "/assets/vendor/noble-ciphers/current/",
     "pdfjs-dist": "/assets/vendor/pdfjs/current/build/pdf.min.mjs"
   },
