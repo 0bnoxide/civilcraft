@@ -797,12 +797,13 @@ export class Project {
     this.keepSurfTins();   // the promoted TIN, for an undo
     this.setTin(t('cv.undo.surf.use', { name: x.name }), x.tin, (s) => {
       const i = s.moreSurfaces.findIndex((y) => y.id === id), sf = s.surface;
-      const was = kept ? [{ id: this.nextId('ts'), name: sf.name, tin: oldTin,   // a new id: undo finds TINs by id
+      const was = kept ? [{ id: this.nextId('ts'), name: sf.name, ...(sf.desc ? { desc: sf.desc } : {}), tin: oldTin,   // a new id: undo finds TINs by id
         ...(sf.breaklines.length ? { breaklines: fromPts ? structuredClone(sf.breaklines) : sf.breaklines } : {}),
         ...(sf.boundary ? { boundary: fromPts ? structuredClone(sf.boundary) : sf.boundary } : {}) }] : [];
       s.moreSurfaces.splice(i, 1, ...was);
       if (!s.moreSurfaces.length) delete s.moreSurfaces;
       sf.name = x.name;
+      if (x.desc) sf.desc = x.desc; else delete sf.desc;
       if (!fromPts) { sf.breaklines = x.breaklines || []; sf.boundary = x.boundary || null; }
       for (const f of s.gradingFamilies || []) if (f.recipe.targetId === id) f.recipe = { ...f.recipe, targetId: 'eg' };
     });

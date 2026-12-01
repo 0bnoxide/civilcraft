@@ -444,7 +444,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (!s.alignments.length && !project.points.length && st.name === t('project.untitled')) st.name = file.replace(/\.[^.]+$/, '').slice(0, 120);
   };
   const surf = eg >= 0 ? r.surfaces[eg] : null;
-  if (surf) project.setTin(label, { ...tinOf(surf), from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); change(st); });
+  if (surf) project.setTin(label, { ...tinOf(surf), from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); if (surf.desc) st.surface.desc = surf.desc.slice(0, 200); else delete st.surface.desc; change(st); });
   else if (r.alignments.length || kept.length) project.change(label, change);
   if (kept.length) project.keepSurfTins();   // TINs stay out of the history: a redo after an undo takes them from here
   // the rest is shown as reference (outside the undo snapshots: meshes can be large; kept while the project is open)

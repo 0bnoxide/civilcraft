@@ -68,6 +68,13 @@ try {
   ok(again.surfaces[0]?.name === 'Survey 2024' && again.surfaces[0]?.desc === 'Topo from the 2024 drone flight', 'exported: the surface keeps its name and description (not "Existing ground")', again.surfaces[0] && { name: again.surfaces[0].name, desc: again.surfaces[0].desc });
   ok(again.coordinateSystem?.desc === 'Elevations NAVD88 (Geoid18)' && again.coordinateSystem.epsgCode === 2256, 'and the CoordinateSystem its description', again.coordinateSystem);
 
+  section('a swapped ground takes its description along');
+  const sw = reopen(open(d));
+  sw.change('add', (s) => { s.moreSurfaces = [{ id: sw.nextId('ts'), name: 'Design', desc: 'Proposed grade', tin: { ...structuredClone(s.surface.tin) } }]; });
+  sw.useOtherSurface(sw.state.moreSurfaces[0].id);
+  const sd = LX.readLandXml(AG.landXmlOf(sw)).surfaces.map((x) => [x.name, x.desc]);
+  ok(JSON.stringify(sd) === JSON.stringify([['Design', 'Proposed grade'], ['Survey 2024', 'Topo from the 2024 drone flight']]), 'Design made the ground: each surface keeps its own description', sd);
+
   section('without descriptions: as before');
   const plain = reopen(open(LX.readLandXml(fixture('', ''))));
   ok(!('desc' in plain.state.surface) && !('desc' in plain.state.crs), 'nothing kept');
