@@ -43,6 +43,10 @@ async function tinComparisonProblem(project, tins) {
       return t('cv.tin.sourceunit', { unit: source.linearUnit });
     }
     if (source.convertedUnit && source.convertedUnit !== unit) return t('cv.tin.convertedunit');
+    const local = s.crs?.local;
+    if (source.mapped && local && (local.scale !== 1 || local.rotation !== 0 || local.from.some((n, i) => n !== local.to[i]))) {
+      return t('cv.tin.localcrs');
+    }
     const cs = source.coordinateSystem;
     if (!cs) continue;
     try {
