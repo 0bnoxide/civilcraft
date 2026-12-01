@@ -37,8 +37,11 @@ async function tinComparisonProblem(project, tins) {
   if (issue) return issue;
   const sources = new Set(tins.map((tin) => project.tinVolumeSources?.get(tin))
     .filter((source) => source?.generation === project.documentGeneration));
-  let reference = s.crs;
+  let reference = s.crs, verticalDatum = '';
   for (const source of sources) {
+    const datum = source.verticalDatum?.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (verticalDatum && datum && verticalDatum !== datum) return t('cv.tin.verticaldatum');
+    verticalDatum ||= datum;
     if (source.linearUnit && METRES_PER[source.linearUnit] !== (unit === 'm' ? 1 : FOOT_M[unit])) {
       return t('cv.tin.sourceunit', { unit: source.linearUnit });
     }
@@ -179,8 +182,11 @@ export function mountProps(ctx) {
         el('div', { className: 'cv-dlg-foot' },
           choices.length >= 2 ? calculate : null,
           close)));
-    const stop = project.on(() => { if (dlg.open && project.version !== version) invalidate(); });
-    dlg.addEventListener('close', () => { stop(); dlg.remove(); });
+    const modelChanged = () => {
+      if (dlg.open && !calculate.disabled && (project !== ctx.project || project.version !== version)) invalidate();
+    };
+    window.addEventListener('cc-addon-model-changed', modelChanged);
+    dlg.addEventListener('close', () => { window.removeEventListener('cc-addon-model-changed', modelChanged); dlg.remove(); });
     ui.props.closest('[data-civilcraft]').append(dlg);
     dlg.showModal();
   }

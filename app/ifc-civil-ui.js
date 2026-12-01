@@ -120,6 +120,7 @@ export function installIfc(ctx) {
       const epsg = crsName?.match(/^(?:EPSG:)?(\d{3,6})$/i);
       const basis = {
         generation: p.documentGeneration, mapped: !!r.georef, convertedUnit: r.units === 'm' ? 'm' : r.foot,
+        verticalDatum: r.georef?.verticalDatum,
         coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
       };
       const sources = (p.tinVolumeSources ||= new WeakMap());
