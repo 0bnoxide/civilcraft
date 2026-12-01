@@ -317,7 +317,7 @@ const writerCases = [
 for (const [name, options] of writerCases) {
   test(`six-decimal export keeps an existing ${name} readable`, async () => {
     const h = harness(), { output, built } = exportSingleCurve(h, options);
-    await verifyWriterReopen(h, await writerAtSixPlaces(output), built, 6);
+    await verifyWriterReopen(h, await roundedWriterOutput(output), built, 6);
   });
 }
 
@@ -328,7 +328,7 @@ for (const [unit, factor] of [['radians', Math.PI / 180], ['grads', 10 / 9], ['o
       origin: { x: 0, y: 0 }, first: 400, last: Math.hypot(300, 250),
     });
     const before = h.ctx.project;
-    const xml = (await (await writerAtSixPlaces(output)).text())
+    const xml = (await (await roundedWriterOutput(output)).text())
       .replace('angularUnit="decimal degrees"', 'angularUnit="' + (factor === null ? 'decimal degrees' : unit) + '"')
       .replace(/ delta="([^"]+)"/, (_, degrees) => factor === null ? '' : ' delta="' + (Number(degrees) * factor) + '"')
       .replaceAll(/ theta="([^"]+)"/g, (attr, degrees) => factor === null ? attr : ' theta="' + (Number(degrees) * factor) + '"');
@@ -406,7 +406,7 @@ test('scalar rounding cannot widen the XY guard', async () => {
 test('a short entry and two clothoids remain readable after the six-decimal writer', async () => {
   const h = harness();
   const { output, built } = exportSingleCurve(h, { r: 100, ls1: 10, ls2: 10, heading: 0.71, first: 30, last: 200 });
-  await verifyWriterReopen(h, await writerAtSixPlaces(output), built, 6);
+  await verifyWriterReopen(h, await roundedWriterOutput(output), built, 6);
 });
 
 test('two shallow R5000 arcs sharing a line remain readable after the six-decimal writer', async () => {
@@ -417,15 +417,15 @@ test('two shallow R5000 arcs sharing a line remain readable after the six-decima
   const c = { ...along(b, 1200, 0.40), r: 5000 };
   const d = along(c, 1000, 0.61);
   const { output, built } = exportAlignment(h, [a, b, c, d]);
-  await verifyWriterReopen(h, await writerAtSixPlaces(output), built, 6);
+  await verifyWriterReopen(h, await roundedWriterOutput(output), built, 6);
 });
 
-async function writerAtSixPlaces(file) {
+async function roundedWriterOutput(file, digits = 6) {
   const source = await file.text();
-  const six = (token) => Number.isFinite(Number(token)) ? Number(Number(token).toFixed(6)) : token;
+  const round = (token) => Number.isFinite(Number(token)) ? Number(Number(token).toFixed(digits)) : token;
   const xml = source.replace(/(<(?:Start|End|PI|Center)>)([^<]+)/g, (_, tag, xy) =>
-    tag + xy.split(' ').map(six).join(' '))
-    .replace(/\b(length|radius|radiusStart|radiusEnd)="([^"]+)"/g, (_, key, value) => key + '="' + six(value) + '"');
+    tag + xy.split(' ').map(round).join(' '))
+    .replace(/\b(length|radius|radiusStart|radiusEnd)="([^"]+)"/g, (_, key, value) => key + '="' + round(value) + '"');
   return new File([xml], file.name);
 }
 
@@ -462,17 +462,24 @@ test('a standalone writer arc allows only quantization-sized model end tangents'
   const h = harness(), length = 10 * Math.tan(0.65 / 2);
   const { output, built } = exportSingleCurve(h, { r: 10, turn: 0.65, first: length, last: length });
   assert.deepEqual(built.elements.map((e) => e.type), ['arc']);
-  const before = h.ctx.project;
-  const legacy = await writerAtSixPlaces(output);
-  await h.files.openFile(legacy);
-  assert(h.ctx.project !== before, 'the production arc opens despite numerical end tangents');
-  const back = h.alignment();
-  const significant = back.elements.filter((e) => e.type !== 'line' || e.len > 0.0000025);
-  assert.deepEqual(significant.map((e) => e.type), ['arc']);
-  assert(Math.abs(back.length - built.length) <= 0.000004);
-  const six = (p) => ({ x: Number(p.x.toFixed(6)), y: Number(p.y.toFixed(6)) });
-  assert.deepEqual(xy(back.elements[0].p0), six(built.elements[0].p0));
-  assert.deepEqual(xy(back.elements.at(-1).p1), six(built.elements.at(-1).p1));
+  const legacy = await roundedWriterOutput(output);
+  const eight = await roundedWriterOutput(output, 8);
+  const samples = [[output, 10, 0.000000101], [eight, 8, 0.000000101], [legacy, 6, 0.000002501]];
+  for (const [file, digits, tolerance] of samples) {
+    const before = h.ctx.project;
+    await h.files.openFile(file);
+    assert(h.ctx.project !== before, `the ${digits}-place arc opens despite numerical end tangents`);
+    const back = h.alignment();
+    const significant = back.elements.filter((e) => e.type !== 'line' || e.len > tolerance);
+    assert.deepEqual(significant.map((e) => e.type), ['arc']);
+    assert(Math.abs(back.length - built.length) <= 0.000004);
+    const start = roundPt(built.elements[0].p0, digits), end = roundPt(built.elements.at(-1).p1, digits);
+    const { pis } = h.ctx.project.state.alignments[0];
+    assert.deepEqual(xy(pis[0]), start);
+    assert.deepEqual(xy(pis.at(-1)), end);
+    assert(distance(back.elements[0].p0, start) <= 1e-9);
+    assert(distance(back.elements.at(-1).p1, end) <= 1e-9);
+  }
 
   const xml = await legacy.text();
   const changed = xml.replace(/(<Start>[^ ]+ )([^<]+)/, (_, prefix, x) => prefix + (Number(x) - 0.2).toFixed(6));
@@ -482,13 +489,45 @@ test('a standalone writer arc allows only quantization-sized model end tangents'
   assert(h.ctx.project === accepted, 'an unmatched substantial tangent refuses the alignment');
 });
 
+test('a clockwise writer arc reopens with a zero-length numerical end line', async () => {
+  const h = harness(), length = 100 * Math.tan(0.65 / 2);
+  const { output, built } = exportSingleCurve(h, { r: 100, heading: 0.71, turn: -0.65, first: length, last: length });
+  const xml = await output.text();
+  assert.match(xml, /<Line staStart="1000" length="0">/);
+  for (const [file, digits] of [[output, 10], [await roundedWriterOutput(output), 6]]) {
+    const before = h.ctx.project;
+    await h.files.openFile(file);
+    assert(h.ctx.project !== before, 'the arc with a rounded-to-zero end line opens');
+    const { pis } = h.ctx.project.state.alignments[0];
+    assert.deepEqual(xy(pis[0]), roundPt(built.elements[0].p0, digits));
+    assert.deepEqual(xy(pis.at(-1)), roundPt(built.elements.at(-1).p1, digits));
+    const back = h.alignment();
+    const significant = back.elements.filter((e) => e.type !== 'line' || e.len > 0.000002501);
+    assert.deepEqual(significant.map((e) => e.type), ['arc']);
+    assert(Math.abs(back.length - built.length) <= 0.000004);
+  }
+
+  const accepted = h.ctx.project;
+  const endLine = '<Line staStart="1000" length="0">';
+  const violations = [
+    ['station', xml.replace(endLine, '<Line staStart="1000.2" length="0">')],
+    ['length', xml.replace(endLine, '<Line staStart="1000" length="0.2">')],
+    ['start', xml.replace(/(<Line[^>]*><Start>[^ ]+ )([^<]+)/, (_, prefix, x) => prefix + (Number(x) - 0.2).toFixed(6))],
+  ];
+  for (const [field, changed] of violations) {
+    assert.notEqual(changed, xml);
+    await h.open(changed);
+    assert.equal(h.ctx.project, accepted, `a conflicting end-line ${field} refuses the alignment`);
+  }
+});
+
 for (const ls of [0, 10]) {
   test(`current writer preserves a shallow R500 alignment with ${ls} m spiral lengths`, async () => {
     const h = harness();
     const { output, built } = exportSingleCurve(h, { r: 500, ls1: ls, ls2: ls, heading: 0.71, turn: 0.05, first: 30, last: 30 });
-    await verifyWriterReopen(h, output, built, 8);
+    await verifyWriterReopen(h, output, built, 10);
     const accepted = h.ctx.project;
-    await h.files.openFile(await writerAtSixPlaces(output));
+    await h.files.openFile(await roundedWriterOutput(output));
     assert(h.ctx.project === accepted, 'the inconsistent old quantization remains outside the geometric guard');
     assert.match(h.status.at(-1), /Writer control.*skipped.*coordinate precision/i);
   });
@@ -498,18 +537,28 @@ for (const [name, options] of [
   ['fractional arc radius', { r: 700.123456789 }],
   ['fractional cubic radius and physical lengths', { r: 700.123456789, tr: 'cubic', ls1: 90, ls2: 28.123456789, turn: 0.46 }],
 ]) {
-  test(`eight-place coordinates reopen with a ${name}`, async () => {
+  test(`current writer coordinates reopen with a ${name}`, async () => {
     const h = harness();
     const { output, built } = exportSingleCurve(h, options);
-    await verifyWriterReopen(h, output, built, 8);
+    await verifyWriterReopen(h, output, built, 10);
   });
 }
+
+test('current writer preserves the shallow R5000 spiral pair found in review', async () => {
+  const h = harness();
+  const { output, built } = exportAlignment(h, [
+    { x: 500000.3345, y: 4876000.4321 },
+    { x: 500136.859391624, y: 4876117.779157867, r: 5000, ls1: 25, ls2: 25 },
+    { x: 500274.5971143227, y: 4876248.692177586 },
+  ]);
+  await verifyWriterReopen(h, output, built, 10);
+});
 
 test('a rounded independent length written without a decimal still reopens precise coordinates', async () => {
   const h = harness();
   const { output, built } = exportAlignment(h, [{ x: 0, y: 0 }, { x: 10.0000003, y: 0 }]);
   assert.match(await output.text(), /<Line [^>]*length="10"/);
-  await verifyWriterReopen(h, output, built, 8);
+  await verifyWriterReopen(h, output, built, 10);
   const [line] = h.alignment().elements;
   assert.equal(line.len, 10.0000003);
   assert(!h.ctx.lastReport?.some((n) => /adjusted/.test(n)));

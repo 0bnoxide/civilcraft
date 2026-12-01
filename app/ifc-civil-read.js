@@ -10,13 +10,15 @@
  *     alignments: [{ name, start, pis: [{x, y, r, ls1?, ls2?}], pvis: [{sta, z, L}], from, notes, design, gid (its GlobalId),
  *                    profName? (Slice 4: the design profile's name), moreProfiles?: [{ name, pvis }] (its other design profiles: IFC 4.3
  *                    child alignments, or CivilCraft's own CadCraft_Alignment.MoreProfiles) }],
- *     surfaces: [{ id, name, kind 'eg' | 'design' | 'terrain', pts: [{x, y, z}], faces: [[a, b, c]] }],
+ *     surfaces: [{ id, name, kind 'eg' | 'design' | 'terrain', pts: [{x, y, z}], faces: [[a, b, c]], desc? (its Description) }],
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
- *   applyIfcImport(project, r, { eg, refs, file, label }) → { alignments, eg, refs }   one undo step (setTin when a TIN becomes the
- *     existing ground); `eg` = the index in r.surfaces to use as the existing ground, or -1 (none); the other surfaces and the
- *     elements become project.ifcRefs (shown in 3D as reference, kept while the project is open, not saved in the project file)
+ *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, refs }   one undo step (setTin when a TIN
+ *     becomes the existing ground); `eg` = the index in r.surfaces to use as the existing ground, or -1 (none); the other surfaces
+ *     are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are: named, saved and exported, not used for
+ *     design; up to MAX_MORE_SURFACES in the project) unless `keep` is false; with `refs`, the other surfaces and the elements also
+ *     become project.ifcRefs (shown in 3D as reference, kept while the project is open, not saved in the project file)
  *
  * Where the alignments come from, best first:
  *   IFC 4.3: IfcAlignment > IfcAlignmentHorizontal / IfcAlignmentVertical segments (the layout, "business logic"), the start station
@@ -38,6 +40,7 @@ import { GeoCtx } from './ifc/geo-ctx.js';
 import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
+import { MAX_MORE_SURFACES } from './project.js';
 import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
 import { MAX_MORE_PROFILES } from './project.js';   // Slice 4
@@ -384,7 +387,8 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
       const vid = (i) => { const key = pos[i * 3].toFixed(6) + ',' + pos[i * 3 + 1].toFixed(6) + ',' + pos[i * 3 + 2].toFixed(6); let j = at.get(key); if (j === undefined) { j = pts.length; pts.push({ x: pos[i * 3], y: pos[i * 3 + 1], z: pos[i * 3 + 2] }); at.set(key, j); } return j; };
       for (let i = 0; i < idx.length; i += 3) { const a = vid(idx[i]), b = vid(idx[i + 1]), c = vid(idx[i + 2]); if (a !== b && b !== c && a !== c) faces.push([a, b, c]); }
       const kind = /exist/i.test(ot) || /exist|eg\b|ground/i.test(name) ? 'eg' : /design|graded|proposed/i.test(ot + ' ' + name) ? 'design' : 'terrain';
-      out.surfaces.push({ id: pid, name, kind, pts, faces });
+      const desc = String(g.str(g.a(pid, 'Description')) || '').trim();   // the description CivilCraft writes for an other surface
+      out.surfaces.push({ id: pid, name, kind, pts, faces, ...(desc ? { desc } : {}) });
       continue;
     }
     if (tris + idx.length / 3 > maxRefTriangles) { cut++; continue; }
@@ -399,8 +403,17 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
 
 // ---------------------------------------------------------------------------- into the project
 
-export function applyIfcImport(project, r, { eg = -1, refs = true, file = 'file.ifc', label = t('ifc.in.undo') } = {}) {
+export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, file = 'file.ifc', label = t('ifc.in.undo') } = {}) {
   const s = project.state, added = [];
+  // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for
+  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length);
+  const kept = keep ? others.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
+  const change = (st) => {
+    if (kept.length) {
+      st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: { pts: x.pts, faces: x.faces } }))];
+    }
+    addAlignments(st);
+  };
   const addAlignments = (st) => {
     for (const a of r.alignments) {
       const id = project.nextId('a');
@@ -411,13 +424,14 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, file = 'file.
     if (!s.alignments.length && !project.points.length && st.name === t('project.untitled')) st.name = file.replace(/\.[^.]+$/, '').slice(0, 120);
   };
   const surf = eg >= 0 ? r.surfaces[eg] : null;
-  if (surf) project.setTin(label, { pts: surf.pts, faces: surf.faces, from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); addAlignments(st); });
-  else if (r.alignments.length) project.change(label, addAlignments);
+  if (surf) project.setTin(label, { pts: surf.pts, faces: surf.faces, from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); change(st); });
+  else if (r.alignments.length || kept.length) project.change(label, change);
+  if (kept.length) project.keepSurfTins();   // TINs stay out of the history: a redo after an undo takes them from here
   // the rest is shown as reference (outside the undo snapshots: meshes can be large; kept while the project is open)
   const list = [];
   if (refs) {
     r.surfaces.forEach((x, i) => {
-      if (i === eg) return;
+      if (i === eg) return;   // a kept surface is drawn here too: the 3D view draws only the existing ground and graded surface
       const pos = new Float64Array(x.pts.length * 3);
       x.pts.forEach((q, j) => { pos[j * 3] = q.x; pos[j * 3 + 1] = q.y; pos[j * 3 + 2] = q.z; });
       list.push({ id: 'ifc' + x.id, name: x.name, cls: 'surface', positions: pos, indices: Uint32Array.from(x.faces.flat()), file });
@@ -426,5 +440,5 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, file = 'file.
   }
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
-  return { alignments: added, eg: !!surf, refs: list.length };
+  return { alignments: added, eg: !!surf, kept: kept.length, left: others.length - kept.length, refs: list.length };
 }

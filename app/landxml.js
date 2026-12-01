@@ -71,7 +71,7 @@ function csSpirals(e) {
 const AN = (x) => { x %= 2 * Math.PI; if (x <= -Math.PI) x += 2 * Math.PI; if (x > Math.PI) x -= 2 * Math.PI; return x; };
 const ne = (p, d) => num(p.y, d) + ' ' + num(p.x, d);
 // Keep the printed coordinates and curve model consistent for shallow, endpoint-constrained alignments.
-const ALIGNMENT_DECIMALS = 8;
+const ALIGNMENT_DECIMALS = 10;
 const alignmentNE = (p) => ne(p, ALIGNMENT_DECIMALS);
 const nez = (p, d) => ne(p, d) + ' ' + num(p.z, d);
 
@@ -489,20 +489,20 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
       const v = nums(textOf(kid(el, tag)));
       return Number.isFinite(v[0]) && Number.isFinite(v[1]) ? { x: v[1], y: v[0] } : null;
     };
-    const alternatives = new Map();
-    let pis = readCoordGeom(els, pt, alternatives);
+    const alternatives = new Map(), standalone = standaloneCurveIndex(els, pt);
+    let pis = readCoordGeom(els, pt, alternatives, standalone);
     if (!pis || pis.length < 2) { note(t('lx.al.unread', { name })); continue; }
     const start = coordGeomMeasure(a.attrs.staStart) ?? 0;
     const length = a.attrs.length;
     const bound = coordGeomBound(els) + ALIGNMENT_FIT_EPSILON;
-    let geo = buildAlignment({ pis, start }), residual = coordGeomResidual(els, geo, pt, length, bound);
+    let geo = buildAlignment({ pis, start }), residual = coordGeomResidual(els, geo, pt, length, bound, standalone);
     if (residual > ALIGNMENT_FIT_FLOOR && alternatives.size) {
       for (const kind of [0, 1, 2]) {
         if (kind && residual <= bound) break; // Try the extra arc-based fits only when the usual reconstruction does not fit.
         const trial = pis.map((p, i) => alternatives.get(i)?.[kind] || p);
         if (trial.every((p, i) => p === pis[i])) continue;
         const fitted = buildAlignment({ pis: trial, start });
-        const error = coordGeomResidual(els, fitted, pt, length, bound);
+        const error = coordGeomResidual(els, fitted, pt, length, bound, standalone);
         if (error <= bound && error < residual) { pis = trial; geo = fitted; residual = error; }
       }
     }
@@ -510,7 +510,7 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
       const assess = (trial) => {
         const fitted = buildAlignment({ pis: trial, start });
         const observations = [];
-        const error = coordGeomResidual(els, fitted, pt, length, bound, observations);
+        const error = coordGeomResidual(els, fitted, pt, length, bound, standalone, observations);
         return { pis: trial, geo: fitted, residual: error, observations };
       };
       const result = refineCoordGeom(pis, alternatives, assess, bound);
@@ -715,8 +715,23 @@ function coordGeomBound(els) {
   return Math.max(ALIGNMENT_FIT_FLOOR, 2.5 * step);
 }
 
+// The writer can round a numerical end tangent's length to zero. It is part of a standalone
+// arc only when it shares the arc's printed join and spans no more than the numerical floor.
+function standaloneCurveIndex(els, pt) {
+  const i = els[0]?.name === 'Curve' ? 0 : 1, cv = els[i];
+  if (cv?.name !== 'Curve' || els.length > i + 2) return -1;
+  const roundingLine = (line, outer, join, arcJoin) => {
+    if (line.name !== 'Line' || coordGeomMeasure(line.attrs.length) !== 0) return false;
+    const a = pt(line, outer), b = pt(line, join), c = pt(cv, arcJoin);
+    return a && b && c && b.x === c.x && b.y === c.y && Math.hypot(a.x - b.x, a.y - b.y) <= ALIGNMENT_FIT_FLOOR;
+  };
+  if (i === 1 && !roundingLine(els[0], 'Start', 'End', 'Start')) return -1;
+  if (els[i + 1] && !roundingLine(els[i + 1], 'End', 'Start', 'End')) return -1;
+  return i;
+}
+
 /** Compare rebuilt boundaries, curve centres and rotation, and lengths on measured (internal) stationing. */
-function coordGeomResidual(els, geo, pt, declaredLength, bound, observations) {
+function coordGeomResidual(els, geo, pt, declaredLength, bound, standalone, observations) {
   if (!geo.ok) return Infinity;
   const kinds = { Line: 'line', Curve: 'arc', Spiral: 'spiral' };
   const distance = (a, b) => {
@@ -738,13 +753,21 @@ function coordGeomResidual(els, geo, pt, declaredLength, bound, observations) {
   };
   const smallTangent = (built, supplied) => built?.type === 'line' && supplied?.name !== 'Line' && built.len <= bound;
   const builtElements = geo.elements;
+  const checked = standalone >= 0 ? [els[standalone]] : els;
   // Quantized outer anchors can leave a microscopic tangent before or after a source end curve.
-  const first = builtElements.length > els.length && smallTangent(builtElements[0], els[0]) ? 1 : 0;
-  const last = builtElements.length - (builtElements.length - first > els.length && smallTangent(builtElements.at(-1), els.at(-1)) ? 1 : 0);
-  if (last - first !== els.length) return Infinity;
+  const first = builtElements.length > checked.length && smallTangent(builtElements[0], checked[0]) ? 1 : 0;
+  const last = builtElements.length - (builtElements.length - first > checked.length && smallTangent(builtElements.at(-1), checked.at(-1)) ? 1 : 0);
+  if (last - first !== checked.length) return Infinity;
   let residual = measured(roundedCoordGeomMeasure(declaredLength), geo.length);
+  // A lone arc's microscopic source lines can disappear in the model, but still constrain the endpoints and stationing.
+  if (standalone === 1) residual = Math.max(residual, distance(pt(els[0], 'Start'), builtElements[0].p0),
+    measured(roundedCoordGeomMeasure(els[0].attrs.staStart), geo.start));
+  if (standalone >= 0 && standalone + 1 < els.length) {
+    const end = els.at(-1);
+    residual = Math.max(residual, distance(pt(end, 'End'), builtElements.at(-1).p1), measured(roundedCoordGeomMeasure(end.attrs.staStart), geo.end));
+  }
   let priorEnd = null, nextStation = { value: geo.start, rounding: 0 };
-  for (const [i, e] of els.entries()) {
+  for (const [i, e] of checked.entries()) {
     const built = builtElements[i + first], start = pt(e, 'Start'), end = pt(e, 'End');
     if (kinds[e.name] !== built.type) return Infinity;
     if (built.type !== 'line') {
@@ -767,7 +790,7 @@ function coordGeomResidual(els, geo, pt, declaredLength, bound, observations) {
     residual = Math.max(residual, measured(station, built.sta), measured(length, built.len));
     nextStation = station && length ? { value: station.value + length.value, rounding: station.rounding + length.rounding } : null;
     // Where the next element carries a station, it is compared directly. Otherwise the sum gives a station interval.
-    if (els[i + 1]?.attrs.staStart === undefined) {
+    if (checked[i + 1]?.attrs.staStart === undefined) {
       residual = Math.max(residual, measured(nextStation, built.sta + built.len));
     }
     priorEnd = end;
@@ -866,7 +889,7 @@ function coordGeomFits(cv, rec, left, right, pt, meet) {
  * PI with a radius and ls1 / ls2: tangent - spiral - curve - spiral - tangent, the PI being where the first and last tangents meet.
  * null for what is not that shape (a spiral between two curves, a spiral that does not start or end in a straight).
  */
-function readCoordGeom(els, pt, alternatives) {
+function readCoordGeom(els, pt, alternatives, standalone) {
   const inf = (v) => String(v).trim().toUpperCase() === 'INF' || !Number.isFinite(Number(v)) || Number(v) === 0;
   const isIn = (e) => e.name === 'Spiral' && inf(e.attrs.radiusStart) && !inf(e.attrs.radiusEnd);
   const isOut = (e) => e.name === 'Spiral' && !inf(e.attrs.radiusStart) && inf(e.attrs.radiusEnd);
@@ -877,8 +900,9 @@ function readCoordGeom(els, pt, alternatives) {
     const a = ((p2.x - p1.x) * d2.y - (p2.y - p1.y) * d2.x) / den;
     return { x: p1.x + d1.x * a, y: p1.y + d1.y * a };
   };
-  const s0 = els.length && pt(els[0], 'Start');
-  if (!s0) return null;
+  if (!els.length) return null;
+  const s0 = pt(els[0], 'Start'), last = pt(els.at(-1), 'End');
+  if (!s0 || !last) return null;
   const pis = [{ x: s0.x, y: s0.y, r: 0 }];
   let i = 0;
   while (i < els.length) {
@@ -903,6 +927,16 @@ function readCoordGeom(els, pt, alternatives) {
       if (!pi && c) pi = tangentsMeet(s, en, c);
       if (!pi || !s || !en) return null;
       pis.push({ x: pi.x, y: pi.y, r });
+      if (standalone === i && c && Number(cv.attrs.radius) > 0 && Number.isFinite(r)) {
+        // A rounded PI can make the tangent longer than its leg. Fit the minor arc through the fixed ends.
+        const rot = cv.attrs.rot?.trim().toLowerCase();
+        const dx = last.x - s0.x, dy = last.y - s0.y, chord = Math.hypot(dx, dy);
+        if ((rot === 'ccw' || rot === 'cw') && chord > 0 && chord / 2 < r) {
+          const normal = (rot === 'ccw' ? 1 : -1) * Math.sqrt((r - chord / 2) * (r + chord / 2)) / chord;
+          const fit = tangentsMeet(s0, last, { x: s0.x + (dx / 2 - normal * dy), y: s0.y + (dy / 2 + normal * dx) });
+          if (fit && Number.isFinite(fit.x) && Number.isFinite(fit.y)) alternatives.set(pis.length - 1, [{ ...fit, r }]);
+        }
+      }
     } else {
       const c = cv ? pt(cv, 'Center') : null, rot = cv?.attrs.rot?.trim().toLowerCase();
       let p1, d1, p2, d2;
@@ -928,8 +962,6 @@ function readCoordGeom(els, pt, alternatives) {
     if (fits.some(Boolean)) alternatives.set(pis.length - 1, fits);
     i = j;
   }
-  const last = pt(els[els.length - 1], 'End');
-  if (!last) return null;
   pis.push({ x: last.x, y: last.y, r: 0 });
   return pis;
 }
