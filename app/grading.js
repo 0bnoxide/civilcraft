@@ -32,7 +32,7 @@
  */
 
 import { t } from "./i18n.js";
-import { ccw, pointInPoly, polyArea } from './tin.js';
+import { ccw, clipConvex, pointInPoly, polyArea } from './tin.js';
 import { wallRuns, sideWarnings } from './sides.js';   // 0.7.1 71.22: walls and slope settings per side
 
 export function daylightPad(surface, pad, { spacing, fanStep = Math.PI / 18, maxDist } = {}) {
@@ -277,6 +277,93 @@ export function gridVolume(base, top, { cell, region = null, bounds = null, maxC
     }
   }
   return { cut: cutV, fill: fillV, net: fillV - cutV, cells, cell: c, area: cells * A };
+}
+
+/** Integrate the height difference over the intersection of two TINs, in project units. */
+export function compareTinVolumes(base, comparison) {
+  if (!base?.nT || !comparison?.nT) return { status: 'empty' };
+  const a = base.stats(), b = comparison.stats();
+  if (![a.area2d, b.area2d, a.area3d, b.area3d].every(Number.isFinite)) return { status: 'invalid' };
+  if (!(a.area2d > 0 && b.area2d > 0)) return { status: 'empty' };
+
+  let cut = 0, fill = 0, coveredArea = 0;
+  if (boxesOverlap(a.bounds, b.bounds)) {
+    const grid = comparison.grid();
+    const dx = base.ox - comparison.ox, dy = base.oy - comparison.oy;
+    for (let i = 0; i < base.nT; i++) {
+      const first = tinFace(base, i, dx, dy), box = faceBounds(first);
+      const candidates = facesInBox(grid, box);
+      for (const j of candidates) {
+        const second = tinFace(comparison, j);
+        if (!boxesOverlap(box, faceBounds(second))) continue;
+        const poly = clipConvex(first, second, 0);
+        if (poly.length < 3) continue;
+        const p = first[0], q = second[0];
+        const g = base.slopeOf(i), h = comparison.slopeOf(j);
+        const dz = poly.map((v) => (q.z - p.z) + (h.gx * (v.x - q.x) - g.gx * (v.x - p.x)) + (h.gy * (v.y - q.y) - g.gy * (v.y - p.y)));
+        const o = poly[0];
+        for (let k = 1; k + 1 < poly.length; k++) {
+          const u = poly[k], v = poly[k + 1];
+          const area = Math.abs((u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x)) / 2;
+          if (area === 0) continue;
+          coveredArea += area;
+          const heights = [dz[0], dz[k], dz[k + 1]];
+          const signed = area * (heights[0] + heights[1] + heights[2]) / 3;
+          const nPositive = heights.filter((z) => z > 0).length;
+          if (!nPositive) cut -= signed;
+          else if (heights.every((z) => z >= 0)) fill += signed;
+          else {
+            // The zero line cuts a triangle off the vertex whose sign differs from the other two.
+            const solitary = heights.findIndex(nPositive === 1 ? (z) => z > 0 : (z) => z < 0);
+            const z = heights[solitary], d = Math.abs(z);
+            const u = Math.abs(heights[(solitary + 1) % 3]), v = Math.abs(heights[(solitary + 2) % 3]);
+            const f = d / (d + u);
+            const corner = area / 3 * f * (d / (d + v)) * d;
+            // Integrate the two remaining triangles directly to preserve small amounts of the other sign.
+            const rest = area / 3 * ((u / (d + u)) * (u + v) + f * (v / (d + v)) * v);
+            fill += z > 0 ? corner : rest;
+            cut += z < 0 ? corner : rest;
+          }
+        }
+      }
+    }
+  }
+
+  const smallerArea = Math.min(a.area2d, b.area2d);
+  if (![cut, fill, coveredArea].every(Number.isFinite) || coveredArea > smallerArea * (1 + 1e-9)) return { status: 'invalid' };
+  coveredArea = Math.min(coveredArea, smallerArea);
+  const excludedArea = (a.area2d - coveredArea) + (b.area2d - coveredArea);
+  const totalArea = coveredArea + excludedArea;
+  if (!Number.isFinite(totalArea)) return { status: 'invalid' };
+  const coverage = { coveredArea, excludedArea, totalArea };
+  return coveredArea > 0 ? { status: 'ok', cut, fill, net: fill - cut, ...coverage } : { status: 'no-overlap', ...coverage };
+}
+
+function tinFace(surface, t, dx = 0, dy = 0) {
+  const { X, Y, Z, tris } = surface;
+  const vertex = (i) => ({ x: X[i] + dx, y: Y[i] + dy, z: Z[i] });
+  return [vertex(tris[3 * t]), vertex(tris[3 * t + 1]), vertex(tris[3 * t + 2])];
+}
+
+function faceBounds([a, b, c]) {
+  return { minX: Math.min(a.x, b.x, c.x), minY: Math.min(a.y, b.y, c.y), maxX: Math.max(a.x, b.x, c.x), maxY: Math.max(a.y, b.y, c.y) };
+}
+
+function boxesOverlap(a, b) {
+  return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
+}
+
+function facesInBox(grid, box) {
+  const { b, nx, ny, cw, ch, start, items } = grid, faces = new Set();
+  if (!boxesOverlap(b, box)) return faces;
+  const index = (d, size, count) => Math.max(0, Math.min(count - 1, Math.floor(d / size)));
+  const x0 = index(box.minX - b.minX, cw, nx), x1 = index(box.maxX - b.minX, cw, nx);
+  const y0 = index(box.minY - b.minY, ch, ny), y1 = index(box.maxY - b.minY, ch, ny);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const k = y * nx + x;
+    for (let s = start[k]; s < start[k + 1]; s++) faces.add(items[s]);
+  }
+  return faces;
 }
 
 function niceCell(v) {

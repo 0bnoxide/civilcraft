@@ -6,7 +6,7 @@
  */
 import { t } from './i18n.js';
 import { el, num, fillDl } from './ui-util.js';
-import { fixed, volumeText, grouped, parseStation, formatStation, dms, bearing, pct, areaText } from './units.js';
+import { fixed, volumeText, grouped, parseStation, formatStation, dms, bearing, pct, areaText, footMismatch, footWarning } from './units.js';
 import { earthworkFile, QTY_EXT } from './qtyout.js';
 import { cleanDesign, SPEED_UNITS } from './project.js';
 import { curveWhy, verticalWhy } from './solve-why.js';
@@ -18,7 +18,9 @@ import { targetProps } from './targets-ui.js';
 import { superProps } from './super-ui.js';
 import { bearingBetween, setTangent, copyOf, translate, rotate } from './snap.js';
 import { slopeInput, sidesBlock } from './sides-ui.js';
-import { polyArea, pointInPoly } from './tin.js';
+import { polyArea, pointInPoly, surfaceFromFaces } from './tin.js';
+import { crsProblem } from './crs.js';
+import { compareTinVolumes } from './grading.js';
 import { cleanSides } from './sides.js';
 import { autoInverts } from './pipes.js';
 import { editPoint } from './point-edit.js';
@@ -43,6 +45,7 @@ export function mountProps(ctx) {
       out.push(el('h3', { className: 'cv-h3' }, t('cv.props.moresurf')), el('p', { className: 'cv-note' }, t('cv.props.moresurf.note')));
       out.push(el('ul', { className: 'cv-plainlist', 'data-more-surfaces': '' }, ...s.moreSurfaces.map((x) => el('li', {}, x.name, ' · ', t('cv.props.moresurf.row', { n: x.tin?.faces?.length || 0, count: num(x.tin?.faces?.length || 0) }), ' ',
         el('button', { type: 'button', className: 'cv-x', 'data-remove-surface': x.id, 'aria-label': t('cv.props.moresurf.remove.of', { name: x.name }), onclick: () => ctx.project.removeOtherSurface(x.id) }, el('i', { className: 'bi bi-x', 'aria-hidden': 'true' }))))));
+      out.push(el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-compare-tins': '', onclick: compareSurfaces }, t('cv.tin.title'))));
     }
     if (s.pads.length || s.alignments.some((a) => a.corridor?.on || (a.corridors || []).some((c) => c.on)) || (s.terrainTemplates || []).length) out.push(volumeBlock());
     out.push(...tpUi.terrainBlock());   // 0.9 WB.6: terrain templates
@@ -55,6 +58,66 @@ export function mountProps(ctx) {
     if (s.network) out.push(...networkBlock());
     if (!s.alignments.length && !s.pads.length && !s.network) out.push(el('p', { className: 'cv-note' }, t('cv.props.empty')));
     ui.props.replaceChildren(...out);
+  }
+
+  function compareSurfaces() {
+    const project = ctx.project, { surface, moreSurfaces = [] } = project.state;
+    const choices = [
+      ...(surface.tin ? [{ id: 'eg', name: surface.name || t('surface.eg') }] : []),
+      ...moreSurfaces.filter((x) => x.tin),
+    ];
+    const outcome = el('div', { role: 'status', 'data-tin-result': '' });
+    const message = (text) => outcome.replaceChildren(el('p', { className: 'cv-report is-error' }, text));
+    const select = (label, field, selected) => el('select', {
+      className: 'cv-select', 'aria-label': t(label), [field]: '', onchange: () => outcome.replaceChildren(),
+    }, ...choices.map(({ id, name }, i) => el('option', { value: id, selected: i === selected },
+      choices.some((other) => other.id !== id && other.name === name) ? t('cv.tin.duplicate', { name, number: i + 1 }) : name)));
+    const base = select('cv.tin.base', 'data-tin-base', 0);
+    const comparison = select('cv.tin.comparison', 'data-tin-comparison', 1);
+    const run = () => {
+      if (project !== ctx.project) return message(t('cv.tin.changed'));
+      if (base.value === comparison.value) return message(t('cv.tin.distinct'));
+      const s = project.state, footIssue = footMismatch(s);
+      const issue = crsProblem(s.crs, s.units) || (footIssue && footWarning(footIssue));
+      if (issue) return message(t('cv.tin.incompatible', { reason: issue }));
+      const read = (id) => {
+        if (id === 'eg') return s.surface.tin ? project.eg().surface : null;
+        const tin = s.moreSurfaces?.find((x) => x.id === id)?.tin;
+        return tin ? surfaceFromFaces(tin).surface : null;
+      };
+      let r;
+      try { r = compareTinVolumes(read(base.value), read(comparison.value)); }
+      catch (err) { if (err instanceof RangeError) return message(t('cv.tin.invalid')); throw err; }
+      if (r.status === 'empty' || r.status === 'invalid') return message(t('cv.tin.' + r.status));
+
+      const area = (n) => areaText(n, s.units, 3), volume = (n) => volumeText(n, s.units, 3);
+      const values = el('dl', { className: 'cv-vol' });
+      fillDl(values, [
+        ...(r.status === 'ok' ? [[t('cv.ew.cut'), volume(r.cut)], [t('cv.ew.fill'), volume(r.fill)], [t('cv.tin.net'), volume(r.net)]] : []),
+        [t('cv.tin.covered'), area(r.coveredArea)],
+        [t('cv.tin.excluded'), area(r.excludedArea)],
+        [t('cv.tin.combined'), area(r.totalArea)],
+      ]);
+      outcome.replaceChildren(
+        r.status === 'no-overlap' ? el('p', { className: 'cv-report is-error' }, t('cv.tin.nooverlap')) : null,
+        values, el('p', { className: 'cv-note' }, t('cv.tin.method')));
+    };
+    const field = (label, input) => el('label', {}, t(label), ' ', input);
+    const close = el('button', { type: 'button', className: 'btn-line', onclick: () => dlg.close() }, t('ui.close'));
+    const dlg = el('dialog', { className: 'cv-dialog', 'aria-labelledby': 'cv-tin-compare-title', 'data-tin-dialog': '' },
+      el('div', { className: 'cv-dlg' },
+        el('div', { className: 'cv-dlg-head' }, el('h2', { className: 'cv-h', id: 'cv-tin-compare-title' }, t('cv.tin.title'))),
+        el('div', { className: 'cv-dlg-body' },
+          choices.length < 2 ? el('p', { className: 'cv-note' }, t('cv.tin.tooFew')) :
+            [el('p', { className: 'cv-note' }, t('cv.tin.basis')),
+              el('div', { className: 'cv-actions' }, field('cv.tin.base', base), field('cv.tin.comparison', comparison)),
+              outcome]),
+        el('div', { className: 'cv-dlg-foot' },
+          choices.length >= 2 ? el('button', { type: 'button', className: 'btn-line', 'data-tin-run': '', onclick: run }, t('cv.tin.run')) : null,
+          close)));
+    dlg.addEventListener('close', () => dlg.remove());
+    ui.props.closest('[data-civilcraft]').append(dlg);
+    dlg.showModal();
   }
 
   function volumeBlock() {
