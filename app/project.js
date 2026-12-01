@@ -749,7 +749,7 @@ export class Project {
     if (this.studioLiveBound) return { problem: 'live' };
     const recipe = cleanGradingRecipe(input), old = this.gradingFamily(parentId);
     const parents = this.state.features.filter((f) => f.id === parentId);
-    const problem = gradingParentProblem(parents.length === 1 && !this.isGradingOutput(parentId) ? parents[0] : null);
+    const problem = gradingParentProblem(parents.length === 1 && !this.isGradingOutput(parentId) ? parents[0] : null, input);
     if (problem || !recipe) return { problem: problem || 'numbers' };
     if (!old && this.state.gradingFamilies?.length >= MAX_FEATURES) return { problem: 'limit' };
     const changed = this.change(t('fl.family.save.undo'), (state) => replaceGradingFamily(state, { v: 1, id: parentId, recipe, run: old?.run || null }));

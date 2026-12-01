@@ -2,7 +2,7 @@
 import { t } from './i18n.js';
 import { MAX_GRADING_STEPS } from './grading-family.js';
 import { FEATURE_DEFAULTS } from './featureline.js';
-import { formatStation, unitOf } from './units.js';
+import { fixed, formatStation, unitOf } from './units.js';
 
 export function createGradingFamilyEditor({ el, project, units, row, redraw, say }) {
   let editor = null;
@@ -10,6 +10,7 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     type: 'button', className: 'btn-line btn-sm-cc', [attr]: '', onclick: fn, disabled,
   }, label);
   const number = (id, value) => el('input', { type: 'number', step: 'any', id, className: 'cv-input', value });
+  const optionalNumber = (input) => (input.value !== '' || input.validity.badInput) ? input.valueAsNumber : undefined;
   const select = (id, options, value) => {
     const control = el('select', { id, className: 'cv-select' }, options.map(([v, label]) => el('option', { value: v }, label)));
     control.value = String(value);
@@ -36,6 +37,7 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     const target = select('cv-fl-family-target', targets, recipe.targetId);
     const side = select('cv-fl-family-side', [[1, t('fl.family.side.right')], [-1, t('fl.family.side.left')]], recipe.side);
     const cut = number('cv-fl-family-cut', recipe.cut), fill = number('cv-fl-family-fill', recipe.fill);
+    const from = number('cv-fl-family-from', recipe.from), to = number('cv-fl-family-to', recipe.to);
     const fields = recipe.steps.map(offsetFields);
     const steps = el('div', { 'data-fl-family-steps': '' });
     const report = el('p', { className: 'cv-note', 'data-fl-family-status': '', role: 'status' },
@@ -43,7 +45,8 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     const idleStatus = report.textContent;
     const invalidate = () => { e.preview = null; apply.disabled = true; report.textContent = idleStatus; redraw(); };
     const getRecipe = () => ({ name: name.value, targetId: target.value, side: Number(side.value), cut: cut.valueAsNumber,
-      fill: fill.valueAsNumber, steps: fields.map((f) => ({ width: f.width.valueAsNumber, mode: f.mode.value, value: f.value.valueAsNumber })) });
+      fill: fill.valueAsNumber, from: optionalNumber(from), to: optionalNumber(to),
+      steps: fields.map((f) => ({ width: f.width.valueAsNumber, mode: f.mode.value, value: f.value.valueAsNumber })) });
     const add = btn('data-fl-family-add', t('fl.family.add'), () => {
       fields.push(offsetFields({ width: defaults.offset, mode: 'slope', value: 0 }));
       drawSteps();
@@ -61,7 +64,8 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
       const failed = result.ties.filter((tie) => !tie.point);
       const examples = failed.slice(0, 5).map((tie) => formatStation(tie.station, units())).join(', ');
       report.textContent = failed.length ? t('fl.family.tie.status', { n: failed.length, stations: examples })
-        : message(result) || t('fl.family.ready', { n: result.ties.length, faces: result.tin.faces.length });
+        : message(result) || t('fl.family.ready', { from: fixed(result.ties[0].station, 3), to: fixed(result.ties.at(-1).station, 3), unit,
+          n: result.ties.length, faces: result.tin.faces.length });
       apply.disabled = !!result.problem;
       redraw();
     });
@@ -108,7 +112,8 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     drawSteps();
     const form = el('div', { 'data-fl-family': '', oninput: invalidate },
       el('div', { className: 'cv-props' }, ...row(t('fl.family.name'), name, name.id), ...row(t('fl.family.target'), target, target.id),
-        ...row(t('fl.side'), side, side.id), ...row(t('fl.family.cut'), cut, cut.id), ...row(t('fl.family.fill'), fill, fill.id)),
+        ...row(t('fl.side'), side, side.id), ...row(t('fl.family.from', { unit }), from, from.id), ...row(t('fl.family.to', { unit }), to, to.id),
+        ...row(t('fl.family.cut'), cut, cut.id), ...row(t('fl.family.fill'), fill, fill.id)),
       el('p', { className: 'cv-note' }, t('fl.family.note')), steps,
       el('div', { className: 'cv-actions' }, add, save, preview, apply), report);
     e.nodes = [el('h3', { className: 'cv-h3' }, t('fl.family.head')), form];
