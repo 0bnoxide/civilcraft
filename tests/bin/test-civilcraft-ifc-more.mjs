@@ -142,10 +142,15 @@ try {
   datumProject.state.units = 'm';
   RD.applyIfcImport(datumProject, importDatum('Datum base', 100, 'NAVD88'), { eg: 0, refs: false, file: 'datum-base.ifc' });
   RD.applyIfcImport(datumProject, importDatum('Datum proposal', 101, 'NGVD29'), { refs: false, file: 'datum-proposal.ifc' });
+  // The final character uses two UTF-16 code units but still counts as one IFC character.
+  const datumPrefix = 'D'.repeat(254);
+  const fullDatum = datumPrefix + '\u{20000}';
+  const fullDatumIfc = importDatum('Full-length IFC datum', 101, datumPrefix + '\\X4\\00020000\\X0\\');
+  RD.applyIfcImport(datumProject, fullDatumIfc, { refs: false, file: 'full-datum.ifc' });
   const namedDatums = ({ state }) => [state.surface, ...state.moreSurfaces]
     .map(({ name, tin }) => [name, tin.sourceVertical?.verticalDatum]);
-  const expectedDatums = JSON.stringify([['Datum base', 'NAVD88'], ['Datum proposal', 'NGVD29']]);
-  ok(JSON.stringify(namedDatums(datumProject)) === expectedDatums, 'the two imports keep their own source declarations');
+  const expectedDatums = JSON.stringify([['Datum base', 'NAVD88'], ['Datum proposal', 'NGVD29'], ['Full-length IFC datum', fullDatum]]);
+  ok(JSON.stringify(namedDatums(datumProject)) === expectedDatums, 'separate imports keep their own source declarations');
   const { writePair, readNative } = await mod('ifc-native.js');
   const datumPair = await writePair(datumProject, { now: NOW, stem: 'datum-test' });
   const partner = (await readNative(new TextEncoder().encode(datumPair.ifcText))).native;

@@ -106,7 +106,7 @@ import { cleanDescKeys, cleanLineCodes, grouper, figures, parseDesc } from './de
 import { PointTable } from './point-table.js';   // 0.11 (perf-finish-11 civil, the cap lifted): the survey points as typed arrays   // 0.4 V16: description keys, line codes
 import { t } from './i18n.js';
 import { embeddedGridLoads } from './crs-grid-state.js';
-import { cleanLandXmlSource, cleanVerticalNames } from './landxml.js';
+import { cleanLandXmlSource, cleanTinVerticalSource } from './landxml.js';
 import { cleanGradingRecipe, gradingParentProblem, MAX_GRADING_TIN_POINTS, MAX_GRADING_TIN_FACES } from './grading-family.js';
 import { applyGradingFamily, cleanGradingFamilies, isGradingOutput, previewGradingFamily, replaceGradingFamily } from './grading-family-store.js';
 import { ChunkHistory, objectJournal, recoverState, recoverExtras, join, KEYS, serializeKeys } from './history/index.js';
@@ -1309,7 +1309,7 @@ export class Project {
     if (sf.tin && Array.isArray(sf.tin.pts) && Array.isArray(sf.tin.faces)) {
       const tp = sf.tin.pts.slice(0, 5e6).map(xyz);
       const tf = sf.tin.faces.slice(0, 1e7).filter((f) => Array.isArray(f) && f.length === 3 && f.every((i) => Number.isInteger(i) && i >= 0 && i < tp.length));
-      const sourceVertical = cleanVerticalNames(sf.tin.sourceVertical);
+      const sourceVertical = cleanTinVerticalSource(sf.tin.sourceVertical);
       s.surface.tin = { pts: tp, faces: tf, ...(sourceVertical ? { sourceVertical } : {}) };
       if (sf.tin.from === 'grid' || sf.tin.from === 'ifc') s.surface.tin.from = sf.tin.from;   // 'ifc': 0.7.1 71.24 (ifc-civil-read.js)   // GIS: a grid TIN made from an elevation grid (gis-terrain-ui.js)
     }
@@ -1319,7 +1319,7 @@ export class Project {
       const tp = x.tin.pts.slice(0, 5e6).map(xyz);
       const tf = x.tin.faces.slice(0, 1e7).filter((f) => Array.isArray(f) && f.length === 3 && f.every((i) => Number.isInteger(i) && i >= 0 && i < tp.length));
       if (!tf.length) return null;
-      const sourceVertical = cleanVerticalNames(x.tin.sourceVertical);
+      const sourceVertical = cleanTinVerticalSource(x.tin.sourceVertical);
       const bl = list(x.breaklines, (b) => { const q = list(b?.pts, xyz, 1e6); return q.length >= 2 ? { name: str(b.name, 120), pts: q } : null; }, 1e5), bd = list(x.boundary, xy, 1e6);
       return { id: /^ts\d+$/.test(String(x.id)) ? String(x.id) : null, name: (typeof x.name === 'string' ? str(x.name, 120).trim() : '') || t('lx.def.surface'), ...(typeof x.desc === 'string' && x.desc.trim() ? { desc: str(x.desc, 200).trim() } : {}), ...(x.gradingFamily === true && tp.length <= MAX_GRADING_TIN_POINTS && tf.length <= MAX_GRADING_TIN_FACES ? { gradingFamily: true } : {}), tin: { pts: tp, faces: tf, ...(sourceVertical ? { sourceVertical } : {}) }, ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
     }, MAX_MORE_SURFACES);

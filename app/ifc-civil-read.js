@@ -41,7 +41,7 @@ import { GeoCtx } from './ifc/geo-ctx.js';
 import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
-import { cleanVerticalNames } from './landxml.js';
+import { cleanTinVerticalSource } from './landxml.js';
 import { MAX_MORE_SURFACES } from './project.js';
 import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
@@ -414,7 +414,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
 
 export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, file = 'file.ifc', label = t('ifc.in.undo') } = {}) {
   const s = project.state, added = [];
-  const sourceVertical = cleanVerticalNames(r.georef);
+  const sourceVertical = cleanTinVerticalSource(r.georef);
   const tinOf = ({ pts, faces }) => ({ pts, faces, ...(sourceVertical ? { sourceVertical } : {}) });
   // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for
   const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length);

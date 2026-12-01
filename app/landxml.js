@@ -303,17 +303,23 @@ export function writeLandXmlChunks({ name = 'CivilCraft project', units = 'ft', 
 const nums = (s) => { const t = String(s || '').trim(); return t ? t.split(/[\s,]+/).map(Number) : []; };
 
 const VERTICAL_NAME_LIMIT = 200;
+const IFC_IDENTIFIER_LIMIT = 255;
 const UNSAFE_SOURCE_TEXT = /[\u0000-\u001f\u007f\ud800-\udfff\ufffe\uffff\p{Bidi_Control}]/u;
 
 function sourceText(value, maxLength) {
   return typeof value === 'string' && value.length <= maxLength && !UNSAFE_SOURCE_TEXT.test(value) ? value.trim() : '';
 }
 
-export function cleanVerticalNames(source) {
-  const verticalDatum = sourceText(source?.verticalDatum, VERTICAL_NAME_LIMIT);
+function verticalNames(source, verticalDatum) {
   const verticalCoordinateSystemName = sourceText(source?.verticalCoordinateSystemName, VERTICAL_NAME_LIMIT);
   if (!verticalDatum && !verticalCoordinateSystemName) return null;
   return { ...(verticalDatum ? { verticalDatum } : {}), ...(verticalCoordinateSystemName ? { verticalCoordinateSystemName } : {}) };
+}
+
+/** A stored TIN can carry an IFC IfcIdentifier of up to 255 Unicode characters. */
+export function cleanTinVerticalSource(source) {
+  const datum = sourceText(source?.verticalDatum, IFC_IDENTIFIER_LIMIT * 2);
+  return verticalNames(source, [...datum].length <= IFC_IDENTIFIER_LIMIT ? datum : '');
 }
 
 /** Source history for a project. The file name and declarations are untrusted text. */
@@ -321,7 +327,7 @@ export function cleanLandXmlSource(source) {
   if (typeof source?.file !== 'string') return null;
   const file = sourceText(source.file.split(/[\\/]/).pop(), 255);
   if (!file || file === '.' || file === '..') return null;
-  const names = cleanVerticalNames(source);
+  const names = verticalNames(source, sourceText(source.verticalDatum, VERTICAL_NAME_LIMIT));
   return names ? { file, ...names } : null;
 }
 
