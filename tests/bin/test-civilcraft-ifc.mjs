@@ -275,8 +275,25 @@ try {
     s.alignments[0].pvis = pv;
     s.alignments[0].moreProfiles = [{ name: 'Alt', pvis: pv.map((p) => ({ ...p, z: p.z - 1 })) }];
     const b3 = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(IM.civilIfcModel(q), { now: NOW, seed: 'feet' }).text), { units: 'ft' }).alignments[0] || {};
-    const scaled = (want, got) => got?.length === want.length && want.every((p, i) => Math.abs(got[i].sta - p.sta * 1.00012) < 1e-6 && Math.abs(got[i].z - p.z * 1.00012) < 1e-6 && Math.abs(got[i].L - p.L * 1.00012) < 1e-6);
-    ok(scaled(pv, b3.pvis) && scaled(s.alignments[0].moreProfiles[0].pvis, b3.moreProfiles?.[0]?.pvis), 'IFC 4.3 back (local system): the whole design profiles, scaled like the alignment', { pv: b3.pvis, more: b3.moreProfiles });
+    const scaled = (want, got) => got?.length === want.length && want.every((p, i) => Math.abs(got[i].sta - p.sta * 1.00012) < 1e-6 && Math.abs(got[i].z - p.z) < 1e-6 && Math.abs(got[i].L - p.L * 1.00012) < 1e-6);
+    ok(scaled(pv, b3.pvis) && scaled(s.alignments[0].moreProfiles[0].pvis, b3.moreProfiles?.[0]?.pvis), 'IFC 4.3 back (local system): the whole design profiles, stations scaled like the alignment, elevations not', { pv: b3.pvis, more: b3.moreProfiles });
+    // the ground factor is horizontal: IFC 4.3 writes it as FactorX / FactorY (Scale scales heights too), heights come back as they were
+    const t43 = IW.writeCivilIfc(IM.civilIfcModel(q), { now: NOW, seed: 'feet' }).text;
+    ok(/IFCMAPCONVERSIONSCALED\([^;]*,1\.,1\.00012,1\.00012,1\.\);/.test(t43) && !/IFCMAPCONVERSION\(/.test(t43), 'IFC 4.3 (local system): IfcMapConversionScaled, Scale 1, FactorX / FactorY the ground factor, FactorZ 1', /IFCMAPCONVERSION[^;]*;/.exec(t43)?.[0]);
+    const zOf = (r) => Math.max(...(r.surfaces[0]?.pts || []).map((p) => p.z));   // the ground's highest point, 700 + 5 + 2
+    const s43 = RD.readCivilIfc(new TextEncoder().encode(t43), { units: 'ft' });
+    ok(s43.surfaces.length && Math.abs(zOf(s43) - 707) < 1e-6, 'IFC 4.3 back (local system): the ground keeps its elevations (707 stays 707)', zOf(s43));
+    // CivilCraft's IFC4, and its IFC 4.3 files from before (Scale = the ground factor): heights read as written, not scaled
+    const t4 = IW.writeCivilIfc(IM.civilIfcModel(q), { schema: 'IFC4', now: NOW, seed: 'feet' }).text;
+    ok(/IFCMAPCONVERSION\([^;]*,1\.00012\);/.test(t4), 'IFC4 (local system): plain IfcMapConversion, Scale the ground factor');
+    const old43 = t43.replace(/IFCMAPCONVERSIONSCALED\(([^;]*),1\.,1\.00012,1\.00012,1\.\);/, 'IFCMAPCONVERSION($1,1.00012);');
+    for (const [what, text] of [['IFC4', t4], ['an older IFC 4.3', old43]]) {
+      const b = RD.readCivilIfc(new TextEncoder().encode(text), { units: 'ft' });
+      ok(Math.abs(zOf(b) - 707) < 1e-6 && Math.abs(b.alignments[0]?.pvis[1]?.z - 705) < 1e-6, `${what} CivilCraft file (Scale = the ground factor): elevations read unscaled`, { z: zOf(b), pv: b.alignments[0]?.pvis });
+    }
+    // another program's file (no CadCraft_Site): Scale scales heights, as IFC says
+    const foreign = RD.readCivilIfc(new TextEncoder().encode(old43.replace(/'Source',\$,IFCLABEL\('CivilCraft'\)/, "'Source',$,IFCLABEL('Other')")), { units: 'ft' });
+    ok(Math.abs(zOf(foreign) - 707) > 0.01, "a file that isn't CivilCraft's: its Scale applies to heights too", zOf(foreign));
   }
 
   section('IFC 4x1 alignments (IfcAlignmentCurve), read by position');

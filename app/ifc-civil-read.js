@@ -185,10 +185,15 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   const geo = g.georef();
   // The map conversion matrix already applies the model-to-map scale. Its result is in the target map unit.
   const mapToProject = (geo?.mapUnit ?? fileUnit) / projectUnit;
-  let toProject, rot = 0, sc = 1, siteCrs = null;
+  let toProject, rot = 0, sc = 1, zs = 1, siteCrs = null;
   if (geo) {
-    rot = geo.rotation; sc = geo.scale || 1;
-    const M = geo.matrix;
+    rot = geo.rotation; sc = geo.scale || 1; zs = geo.zScale ?? sc;
+    // CivilCraft wrote a ground system's horizontal factor as IfcMapConversion.Scale (IFC4, and IFC 4.3 before
+    // IfcMapConversionScaled): its heights are true elevations, so Scale does not apply to them
+    const site = f.ofType('IFCSITE')[0], own = site !== undefined && P.get(site)?.CadCraft_Site?.Source === 'CivilCraft';
+    if (own && !f.ofType('IFCMAPCONVERSIONSCALED').length && zs === sc && Math.abs(sc - 1) > 1e-12) zs = 1;
+    const M = [...geo.matrix];
+    M[10] = zs;
     toProject = (x, y, z = 0) => [
       (M[0] * x + M[4] * y + M[8] * z + M[12]) * mapToProject,
       (M[1] * x + M[5] * y + M[9] * z + M[13]) * mapToProject,
@@ -202,6 +207,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   }
   const out = { schema: raw.startsWith('IFC4X1') ? 'IFC4X1' : f.schemaName, fileUnit, units: pu, foot: pf, georef: geo ? { crs: geo.crs?.name || '', geodeticDatum: geo.crs?.geodeticDatum || '', verticalDatum: geo.crs?.verticalDatum || '', projection: geo.crs?.projection || '', zone: geo.crs?.zone || '', eastings: geo.eastings, northings: geo.northings, height: geo.height, rotation: rot, scale: sc } : siteCrs ? { crs: String(siteCrs) } : null, alignments: [], surfaces: [], refs: [], counts: { alignments: 0, surfaces: 0, refs: 0, triangles: 0 }, notes };
   const LEN = sc * mapToProject;   // a map-scaled local length → project units
+  const GR = zs / sc;   // a grade on the map: heights and lengths may scale apart
   const used = new Set();   // products read as alignments or surfaces (not repeated as reference elements)
 
   // 0.7.1 71.24: the design speed and class CivilCraft wrote (CadCraft_Alignment)
@@ -235,7 +241,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
 
   // ---- IFC 4.3: layouts
   const segsOf = (layout) => (N.get(layout) || []).map((s) => g.ref(g.a(s, 'DesignParameters'))).filter((x) => x !== null);
-  const vSegsOf = (lay) => segsOf(lay).map((dp) => ({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * sc + (geo?.height || 0)) * mapToProject, g0: g.num(g.a(dp, 'StartGradient'), 0), g1: g.num(g.a(dp, 'EndGradient'), 0) }));
+  const vSegsOf = (lay) => segsOf(lay).map((dp) => ({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * zs + (geo?.height || 0)) * mapToProject, g0: g.num(g.a(dp, 'StartGradient'), 0) * GR, g1: g.num(g.a(dp, 'EndGradient'), 0) * GR }));
   // Slice 4: child alignments (IFC 4.3 "reusing horizontal layout": an IfcAlignment aggregated to another, nesting only a vertical
   // layout) are the parent's other design profiles
   const childrenOf = new Map(), hasLayout = (al, tp) => (N.get(al) || []).some((x) => g.t(x) === tp);
@@ -304,7 +310,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     // Slice 4: the other design profiles. A CivilCraft file's whole tables (its child layouts are clipped to the alignment, and a
     // profile wholly off it has none), else the child alignments, each under its vertical's name (else the child's)
     // CivilCraft's PVI tables in the layout's terms: stations along the map-scaled alignment, heights as vSegsOf reads them
-    const onMap = ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * sc + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
+    const onMap = ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * zs + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
     const cc = P.get(al)?.CadCraft_Alignment, own = morePset(cc, onMap), moreProfiles = own.length ? own : [];
     for (const c of childrenOf.get(al) || []) {
       const lay = (N.get(c) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL'), pv = layoutToPvis(vSegsOf(lay), start);
