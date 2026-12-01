@@ -17,8 +17,8 @@
  *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, refs }   one undo step (setTin when a TIN
  *     becomes the existing ground); `eg` = the index in r.surfaces to use as the existing ground, or -1 (none); the other surfaces
  *     are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are: named, saved and exported, not used for
- *     design; up to MAX_MORE_SURFACES in the project) unless `keep` is false; the surfaces not kept and the elements become
- *     project.ifcRefs when `refs` (shown in 3D as reference, kept while the project is open, not saved in the project file)
+ *     design; up to MAX_MORE_SURFACES in the project) unless `keep` is false; with `refs`, the other surfaces and the elements also
+ *     become project.ifcRefs (shown in 3D as reference, kept while the project is open, not saved in the project file)
  *
  * Where the alignments come from, best first:
  *   IFC 4.3: IfcAlignment > IfcAlignmentHorizontal / IfcAlignmentVertical segments (the layout, "business logic"), the start station
@@ -431,7 +431,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   const list = [];
   if (refs) {
     r.surfaces.forEach((x, i) => {
-      if (i === eg || kept.includes(x)) return;
+      if (i === eg) return;   // a kept surface is drawn here too: the 3D view draws only the existing ground and graded surface
       const pos = new Float64Array(x.pts.length * 3);
       x.pts.forEach((q, j) => { pos[j * 3] = q.x; pos[j * 3 + 1] = q.y; pos[j * 3 + 2] = q.z; });
       list.push({ id: 'ifc' + x.id, name: x.name, cls: 'surface', positions: pos, indices: Uint32Array.from(x.faces.flat()), file });

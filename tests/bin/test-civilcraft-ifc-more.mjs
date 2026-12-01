@@ -95,7 +95,7 @@ try {
     ok(res.eg && res.kept === 2 && !res.left && q.undoStack.length === 1, `${schema}: the ground and both other surfaces in ONE undo step`, { res, undo: q.undoStack.length });
     ok(q.state.surface.name === 'EG survey' && q.eg().surface?.nT === 8, `${schema}: EG survey is the existing ground`);
     ok(JSON.stringify(names(q)) === JSON.stringify(['FG Top', 'Datum 2019']) && q.state.moreSurfaces[0].desc === 'finished grade', `${schema}: FG Top and Datum 2019 kept with their names and FG Top's description`, q.state.moreSurfaces?.map((x) => [x.name, x.desc]));
-    ok(!(q.ifcRefs || []).some((x) => x.cls === 'surface'), `${schema}: no surface left as a reference element`, (q.ifcRefs || []).map((x) => x.name));
+    ok((q.ifcRefs || []).filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'FG Top,Datum 2019', `${schema}: and still drawn in 3D as reference`, (q.ifcRefs || []).map((x) => x.name));
     // saved and reopened, then exported again: the same three surfaces, triangles and elevations
     const re = PJ.Project.fromJSON(JSON.parse(JSON.stringify(q.toJSON()))).project;
     ok(JSON.stringify(names(re)) === JSON.stringify(['FG Top', 'Datum 2019']) && re.otherSurfaces().every((x) => x.surface?.nT === 8), `${schema}: saved and reopened, both kept with their TINs`, names(re));
@@ -117,7 +117,7 @@ try {
     const full = site(Array.from({ length: PJ.MAX_MORE_SURFACES - 1 }, (_, i) => ({ name: 'S' + i, z0: 50 + i })));
     const rf = RD.applyIfcImport(full, back, { eg: 0, refs: true, file: 'more.ifc' });
     ok(rf.kept === 1 && rf.left === 1 && full.state.moreSurfaces.length === PJ.MAX_MORE_SURFACES && names(full).at(-1) === 'FG Top', 'room for one: FG Top kept, Datum 2019 not', rf);
-    ok(full.ifcRefs.filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'Datum 2019', 'and Datum 2019 shown as reference', full.ifcRefs.map((x) => x.name));
+    ok(full.ifcRefs.filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'FG Top,Datum 2019', 'both still shown as reference', full.ifcRefs.map((x) => x.name));
     // keep: false (the IFC of a project-file pair, shown as reference only): as before, no surface kept
     const pair = site(), rp = RD.applyIfcImport(pair, back, { eg: -1, refs: true, keep: false, file: 'more.ifc' });
     ok(!rp.kept && !pair.state.moreSurfaces && pair.ifcRefs.filter((x) => x.cls === 'surface').length === 3 && !pair.undoStack.length, 'keep: false: all three shown as reference, the project unchanged', rp);
