@@ -248,15 +248,16 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   }
   const isChild = new Set([...childrenOf.values()].flat());
   // Slice 4: the other design profiles CivilCraft wrote in CadCraft_Alignment.MoreProfiles (whole PVI tables, in project units of the file)
-  const morePset = (c) => {
+  const byK = ([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k });   // a PVI table row (file units) → project units
+  const morePset = (c, row = byK) => {
     try {
       const mp = JSON.parse(typeof c?.MoreProfiles === 'string' ? c.MoreProfiles : '[]');
       return (Array.isArray(mp) ? mp : []).map((x) => ({ name: (typeof x?.name === 'string' ? x.name.trim().slice(0, 120) : '') || t('lx.def.profile'),
-        pvis: (Array.isArray(x?.pvis) ? x.pvis : []).filter((q) => Array.isArray(q) && fin(+q[0]) && fin(+q[1])).map(([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (fin(+L) ? +L : 0) * k })) }))
+        pvis: (Array.isArray(x?.pvis) ? x.pvis : []).filter((q) => Array.isArray(q) && fin(+q[0]) && fin(+q[1])).map(([sta, z, L]) => row([+sta, +z, fin(+L) ? +L : 0])) }))
         .filter((x) => x.pvis.length >= 2).slice(0, MAX_MORE_PROFILES);
     } catch { return []; }
   };
-  const pviTable = (c) => (typeof c?.PVIs === 'string' ? c.PVIs : '').split(';').filter(Boolean).map((s) => s.split(',').map(Number)).map(([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k }));
+  const pviTable = (c, row = byK) => (typeof c?.PVIs === 'string' ? c.PVIs : '').split(';').filter(Boolean).map((s) => row(s.split(',').map(Number)));
   if (f.schemaName === 'IFC4X3') for (const al of f.ofType('IFCALIGNMENT')) {
     const name = g.str(g.a(al, 'Name')) || t('ifc.in.al.name', { n: out.alignments.length + 1 });
     const kids = N.get(al) || [];
@@ -301,7 +302,9 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     }
     // Slice 4: the other design profiles. A CivilCraft file's whole tables (its child layouts are clipped to the alignment, and a
     // profile wholly off it has none), else the child alignments, each under its vertical's name (else the child's)
-    const cc = P.get(al)?.CadCraft_Alignment, own = morePset(cc), moreProfiles = own.length ? own : [];
+    // CivilCraft's PVI tables in the layout's terms: stations along the map-scaled alignment, heights as vSegsOf reads them
+    const onMap = ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * sc + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
+    const cc = P.get(al)?.CadCraft_Alignment, own = morePset(cc, onMap), moreProfiles = own.length ? own : [];
     for (const c of childrenOf.get(al) || []) {
       const lay = (N.get(c) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL'), pv = layoutToPvis(vSegsOf(lay), start);
       const pn = (g.str(g.a(lay, 'Name')) || g.str(g.a(c, 'Name')) || t('lx.def.profile')).slice(0, 120);
@@ -309,7 +312,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
       used.add(c);
     }
     // a CivilCraft file's whole design profile too: its vertical layout is clipped to the alignment
-    const pvis = pviTable(cc), whole = pvis.length >= 2 && pvis.every((q) => fin(q.sta) && fin(q.z) && fin(q.L));
+    const pvis = pviTable(cc, onMap), whole = pvis.length >= 2 && pvis.every((q) => fin(q.sta) && fin(q.z) && fin(q.L));
     profName = (profName || (whole && typeof cc.ProfileName === 'string' ? cc.ProfileName.trim() : '')).slice(0, 120);
     fromSegs(name, h, v, start, 'layout', al, cant, eqs, { ...(whole ? { pvis } : {}), ...((v.length || whole) && profName ? { profName } : {}), ...(moreProfiles.length ? { moreProfiles } : {}) });
   }
