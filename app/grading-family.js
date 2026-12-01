@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-import { planLength, samples } from './feature-grade.js';
+import { planLength, planStationTolerance, samples } from './feature-grade.js';
 import { cutSection } from './terrain-section.js';
 import { cleanText } from './project-rows.js';
 
@@ -16,9 +16,8 @@ const positive = (x) => Number.isFinite(x) && x > 0;
 const familyTargetId = (id) => id === 'eg' || /^ts\d+$/.test(id);
 
 function validRange({ from, to }, length = Infinity) {
-  const endTolerance = Math.max(XY_EPS, length * 4 * Number.EPSILON);
   return (from == null || (Number.isFinite(from) && from >= 0))
-    && (to == null || (Number.isFinite(to) && to <= length + endTolerance))
+    && (to == null || (Number.isFinite(to) && to <= length + planStationTolerance(length)))
     && Math.min(to ?? length, length) - (from ?? 0) > XY_EPS;
 }
 
@@ -41,7 +40,7 @@ export function gradingParentProblem(parent, input) {
   const hasRange = input?.from != null || input?.to != null;
   if (!hasRange && parent.pts.length > MAX_STATIONS) return 'stations';
   if (parent.pts.some((p, i, pts) => i && Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) <= XY_EPS)) return 'fold';
-  if (hasRange && !validRange(input, planLength(parent))) return 'range';
+  if (hasRange && !validRange(input, planLength(parent, { precise: true }))) return 'range';
   return null;
 }
 
@@ -54,10 +53,11 @@ export function buildGradingFamily(parent, recipe, ground) {
   const result = { problem: gradingParentProblem(parent, recipe), offsets: [], ties: [], tin: null };
   if (result.problem) return result;
   const { from, to } = recipe;
-  const vertices = samples(parent, { from, to }).map(({ d, x, y, z, nx, ny, m, sharp }) =>
+  const hasRange = from != null || to != null;
+  const vertices = samples(parent, { from, to, precise: hasRange }).map(({ d, x, y, z, nx, ny, m, sharp }) =>
     ({ d, x, y, z, dx: recipe.side * nx * m, dy: recipe.side * ny * m, sharp }));
-  if (vertices.length < 2 || (from == null && to == null && vertices.length !== parent.pts.length)
-    || vertices.some((v) => v.sharp)) return { ...result, problem: 'fold' };
+  if (vertices.length < 2) return { ...result, problem: hasRange ? 'range' : 'fold' };
+  if ((!hasRange && vertices.length !== parent.pts.length) || vertices.some((v) => v.sharp)) return { ...result, problem: 'fold' };
 
   const stations = [vertices[0]];
   // shortcut: fixed spacing at 1/40 of the modeled span. Add spacing controls when families need denser ties.

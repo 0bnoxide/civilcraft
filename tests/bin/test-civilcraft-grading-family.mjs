@@ -407,4 +407,32 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
     'end rounding cannot turn a near-empty range into a valid span');
 }
 
+
+{
+  // These 9,000 segments each measure hypot(9.9, 2) = 10.1 drawing units.
+  const pts = Array.from({ length: 9001 }, (_, i) => xyz(i * 9.9, i % 2 ? 2 : 0, 104));
+  const long = open(file({
+    features: [{ ...file().features[0], pts }],
+    surface: { name: 'Ground at the east end', tin: ground([89040, 89125], [-25, 25]) },
+  }));
+  const east = { ...recipe, from: 90895, steps: [{ width: 1, mode: 'delta', value: 0 }] };
+  const last = long.previewGradingFamily('f1', { ...east, to: 90900 });
+  assert.equal(last.problem, null, 'typing the exact end accepts accumulated decimal roundoff');
+  assert.deepEqual(last, long.previewGradingFamily('f1', east));
+  assert.equal(long.saveGradingFamily('f1', { ...east, to: 90900 }).problem, null);
+  assert.equal(long.previewGradingFamily('f1', { ...east, to: 90900.000001 }).problem, 'range');
+
+  for (const side of [-1, 1]) {
+    const beforeBend = long.previewGradingFamily('f1', { ...east, side, from: 90885, to: 90889.9 });
+    assert.equal(beforeBend.problem, null, 'a typed bend station ends the range on its incoming leg');
+    const cap = beforeBend.offsets[0].at(-1);
+    near(cap.x, 89090.1 + side * 2 / 10.1);
+    near(cap.y, 2 - side * 9.9 / 10.1);
+  }
+  const afterBend = long.previewGradingFamily('f1', { ...east, from: 90889.9, to: 90895 });
+  assert.equal(afterBend.problem, null, 'a typed bend station starts the range on its outgoing leg');
+  near(afterBend.offsets[0][0].x, 89090.1 - 2 / 10.1);
+  near(afterBend.offsets[0][0].y, 2 - 9.9 / 10.1);
+}
+
 console.log('Saved grading families: deterministic preview, signed offsets, exact ties, NoData, apply, ownership, undo and reopen passed.');

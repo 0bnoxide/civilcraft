@@ -38,21 +38,47 @@ import { castSlope, selfCrosses } from './grading.js';
 
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 
-/** The line's plan length (arcs along their pieces). */
-export function planLength(f) {
-  const P = flatten(f);
-  let L = 0;
-  for (let k = 1; k < P.length; k++) L += Math.hypot(P[k].x - P[k - 1].x, P[k].y - P[k - 1].y);
-  return L;
+export const planStationTolerance = (distance) => Math.max(1e-8, distance * 4 * Number.EPSILON);
+
+function cumulativePlanDistances(P, precise) {
+  const D = [0];
+  let rounding = 0;
+  for (let k = 1; k < P.length; k++) {
+    const step = Math.hypot(P[k].x - P[k - 1].x, P[k].y - P[k - 1].y) - rounding;
+    const next = D[k - 1] + step;
+    // Keep rounded-off distance for the next leg when locating typed station bounds.
+    if (precise) rounding = (next - D[k - 1]) - step;
+    D.push(next);
+  }
+  return D;
 }
 
-export function samples(f, { from = 0, to = Infinity, spacing = 0 } = {}) {
+/** The line's plan length (arcs along their pieces). */
+export function planLength(f, { precise = false } = {}) {
+  return cumulativePlanDistances(flatten(f), precise).at(-1);
+}
+
+function snapPlanStation(distance, stations) {
+  let nearest = distance, error = planStationTolerance(distance);
+  for (const station of stations) {
+    const difference = Math.abs(station - distance);
+    if (difference >= error) continue;
+    nearest = station;
+    error = difference;
+  }
+  return nearest;
+}
+
+export function samples(f, { from = 0, to = Infinity, spacing = 0, precise = false } = {}) {
   const P0 = flatten(f), P = [];
   for (const p of P0) if (!P.length || Math.hypot(p.x - P[P.length - 1].x, p.y - P[P.length - 1].y) > 1e-12) P.push(p);
   if (P.length < 2) return [];
-  const D = [0];
-  for (let k = 1; k < P.length; k++) D.push(D[k - 1] + Math.hypot(P[k].x - P[k - 1].x, P[k].y - P[k - 1].y));
-  const L = D[D.length - 1], a = Math.max(0, fin(from) ? from : 0), b = Math.min(L, fin(to) ? to : L);
+  const D = cumulativePlanDistances(P, precise), L = D.at(-1);
+  let a = Math.max(0, fin(from) ? from : 0), b = Math.min(L, fin(to) ? to : L);
+  if (precise) {
+    a = snapPlanStation(a, D);
+    b = snapPlanStation(b, D);
+  }
   if (!(b - a > 1e-9)) return [];
   const segN = (k) => { const dx = P[k + 1].x - P[k].x, dy = P[k + 1].y - P[k].y, l = Math.hypot(dx, dy); return { x: dy / l, y: -dx / l }; };   // right of travel
   const onSeg = (k, d) => { const u = (d - D[k]) / (D[k + 1] - D[k]), n = segN(k); return { d, x: P[k].x + (P[k + 1].x - P[k].x) * u, y: P[k].y + (P[k + 1].y - P[k].y) * u, z: P[k].z + (P[k + 1].z - P[k].z) * u, nx: n.x, ny: n.y, m: 1 }; };
