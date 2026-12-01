@@ -118,8 +118,9 @@ export function installIfc(ctx) {
     if (res.kept || res.eg) {
       const crsName = r.georef?.crs?.trim();
       const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
+      // mapped: a map conversion placed the file; IFC2x3's name-only georef is placed by CadCraft_Site
       const basis = {
-        generation: p.documentGeneration, mapped: !!r.georef, convertedUnit: r.units === 'm' ? 'm' : r.foot,
+        generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined, convertedUnit: r.units === 'm' ? 'm' : r.foot,
         geodeticDatum: r.georef?.geodeticDatum, verticalDatum: r.georef?.verticalDatum,
         projection: r.georef?.projection, zone: r.georef?.zone,
         coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,

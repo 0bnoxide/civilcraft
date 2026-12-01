@@ -207,6 +207,7 @@ try {
     src.pvis.forEach((q, i) => { dV = Math.max(dV, Math.abs(q.sta - b.pvis[i].sta), Math.abs(q.z - b.pvis[i].z), Math.abs(q.L - b.pvis[i].L)); });
     ok(b.pvis.length === src.pvis.length && dV < 1e-5, schema + ': the same PVIs (station, elevation, curve length)', { dV, pvis: b.pvis });
     ok(b.design?.speed === 80 && b.design.unit === 'km/h' && b.design.cls === 'Collector', schema + ': the design speed and class come back', b.design);
+    ok(/25832/.test(r.georef?.crs || ''), schema + ': the coordinate system comes back (IFC2x3: ePSet_ProjectedCRS)', r.georef);
     const eg = r.surfaces.find((s) => s.kind === 'eg');
     ok(eg && eg.faces.length === 512 && eg.pts.length === 289, schema + ': the existing ground comes back as a TIN of 289 points and 512 triangles', eg && [eg.pts.length, eg.faces.length]);
     ok(r.refs.length >= 15 && r.refs.every((x) => x.positions.length && x.indices.length), schema + ': the other elements as reference meshes', r.refs.length);
