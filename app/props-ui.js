@@ -35,13 +35,17 @@ async function tinComparisonProblem(project, tins) {
   };
   const issue = problem(s.crs);
   if (issue) return issue;
-  const sources = new Set(tins.map((tin) => project.tinVolumeSources?.get(tin))
-    .filter((source) => source?.generation === project.documentGeneration));
-  let reference = s.crs, verticalDatum = '';
+  const bases = tins.map((tin) => project.tinVolumeSources?.get(tin));
+  const sources = new Set(bases.filter((source) => source?.generation === project.documentGeneration));
+  const sameSource = bases[0] === bases[1];
+  const basisName = (value) => value?.trim().toLowerCase().replace(/\s+/g, ' ') || '';
+  let reference = s.crs, verticalDatum = '', horizontalDatum = '', unresolved = '';
   for (const source of sources) {
-    const datum = source.verticalDatum?.trim().toLowerCase().replace(/\s+/g, ' ');
+    const datum = basisName(source.verticalDatum), geodetic = basisName(source.geodeticDatum);
     if (verticalDatum && datum && verticalDatum !== datum) return t('cv.tin.verticaldatum');
+    if (horizontalDatum && geodetic && horizontalDatum !== geodetic) return t('cv.tin.geodeticdatum');
     verticalDatum ||= datum;
+    horizontalDatum ||= geodetic;
     if (source.linearUnit && METRES_PER[source.linearUnit] !== (unit === 'm' ? 1 : FOOT_M[unit])) {
       return t('cv.tin.sourceunit', { unit: source.linearUnit });
     }
@@ -57,8 +61,14 @@ async function tinComparisonProblem(project, tins) {
       const { crs, why } = crsFromLandXml(cs);
       if (!crs) {
         if (cs.epsgCode || cs.ogcWktCode) return why;
+        const label = basisName(cs.name);
+        if ((unresolved && unresolved !== label) || (reference && !sameSource && basisName(reference.name) !== label)) {
+          return t('cv.tin.sourcecrs');
+        }
+        unresolved ||= label;
         continue;
       }
+      if (unresolved && basisName(crs.name) !== unresolved) return t('cv.tin.sourcecrs');
       const mismatch = source.convertedUnit ? crsProblem(crs, crs.unit === 'm' ? 'm' : 'ft') : problem(crs);
       if (mismatch) return mismatch;
       if (reference && (reference.code && crs.code ? reference.code !== crs.code : reference.proj4 !== crs.proj4)) {

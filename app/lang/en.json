@@ -4231,6 +4231,7 @@
   "cv.tin.calculating": "Calculating common coverage…",
   "cv.tin.sourceunit": "The LandXML source declares {unit} as its linear unit. Its coordinates must be in the project's units.",
   "cv.tin.mixedcrs": "The selected TINs and project must use the same horizontal coordinate system.",
+  "cv.tin.geodeticdatum": "The selected TINs declare different horizontal datums.",
   "cv.tin.verticaldatum": "The selected TINs declare different elevation datums.",
   "cv.tin.localcrs": "The IFC surface uses projected grid coordinates and the project uses local ground coordinates.",
   "cv.tin.convertedunit": "An imported TIN's coordinates use different linear units from this project.",

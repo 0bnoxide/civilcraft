@@ -117,10 +117,10 @@ export function installIfc(ctx) {
     const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: $(inDlg, '[data-ifc-in-refs]').checked, file });
     if (res.kept || res.eg) {
       const crsName = r.georef?.crs?.trim();
-      const epsg = crsName?.match(/^(?:EPSG:)?(\d{3,6})$/i);
+      const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
       const basis = {
         generation: p.documentGeneration, mapped: !!r.georef, convertedUnit: r.units === 'm' ? 'm' : r.foot,
-        verticalDatum: r.georef?.verticalDatum,
+        geodeticDatum: r.georef?.geodeticDatum, verticalDatum: r.georef?.verticalDatum,
         coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
       };
       const sources = (p.tinVolumeSources ||= new WeakMap());
