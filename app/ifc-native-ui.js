@@ -188,7 +188,7 @@ export function createNative(ctx) {
     if (action === 'ifcTake' && lastIfc) {
       const { readCivilIfc, applyIfcImport } = await import('./ifc-civil-read.js');
       const p = P(), r = readCivilIfc(lastIfc.bytes, { units: p.state.units, foot: footOf(p.state.units, p.state.crs, p.state.foot) });
-      const res = applyIfcImport(p, { ...r, alignments: [] }, { eg: -1, refs: true, file: lastIfc.name });
+      const res = applyIfcImport(p, { ...r, alignments: [] }, { eg: -1, refs: true, keep: false, file: lastIfc.name });   // the pair's JSON already has its surfaces: the IFC's only as reference
       ctx.say(t('ifc.native.taken', { ifc: lastIfc.name, n: res.refs }));
       return true;
     }

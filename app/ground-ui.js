@@ -151,12 +151,16 @@ export function createGround(ctx) {
           el('p', { className: 'cv-note' }, wr('limits', { slope: PREFLIGHT_LIMITS.slopeDegrees, area: PREFLIGHT_LIMITS.minPlanArea, u })), out),
         el('div', { className: 'cv-dlg-foot' }, el('button', { type: 'submit', className: 'btn-plot btn-sm-cc' }, wr('run')), close)));
 
+    function closeIfChanged() {
+      if (!dlg.open || (P() === project && project.version === version && project.documentGeneration === generation)) return false;
+      dlg.close();
+      ctx.say(wr('changed'));
+      return true;
+    }
+
     function run() {
+      if (closeIfChanged()) return;
       out.hidden = false;
-      if (P() !== project || project.version !== version || project.documentGeneration !== generation) {
-        out.replaceChildren(line('changed'));
-        return;
-      }
       const crsCheck = compareSurfaceEpsg(source.value, crs?.code);
       const rows = [line('crs.' + crsCheck.status, crsCheck)];
       const minElevation = min.value === '' ? null : min.valueAsNumber;
@@ -173,7 +177,7 @@ export function createGround(ctx) {
           const { count, examples } = audit[key];
           if (!count) continue;
           const findings = examples.map(({ index, x, y, value }) => el('li', {},
-            wr(key + '.at', { index, x: fmt(x), y: fmt(y), value: Number(value.toPrecision(8)), u })));
+            wr(key + '.at', { index, x: fmt(x), y: fmt(y), value, u })));
           if (count > examples.length) findings.push(el('li', {}, t('sx.su911.more', { n: count - examples.length })));
           rows.push(line(key + '.count', { n: count }), el('ul', {}, ...findings));
         }
@@ -184,7 +188,11 @@ export function createGround(ctx) {
     }
 
     dlg.addEventListener('input', () => { out.hidden = true; out.replaceChildren(); });
-    dlg.addEventListener('close', () => dlg.remove());
+    window.addEventListener('cc-addon-model-changed', closeIfChanged);
+    dlg.addEventListener('close', () => {
+      window.removeEventListener('cc-addon-model-changed', closeIfChanged);
+      dlg.remove();
+    });
     ctx.root.append(dlg);
     dlg.showModal();
     run();
