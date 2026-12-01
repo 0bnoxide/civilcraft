@@ -374,4 +374,37 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
     'ground beyond the selected extent does not affect its ties');
 }
 
+
+{
+  const parent = file().features[0];
+  const dense = open(file({
+    features: [{ ...parent, pts: Array.from({ length: 601 }, (_, i) => xyz(i, 0, 104)) }],
+    surface: { name: 'Long EG', tin: ground([-5, 605]) },
+  }));
+  assert.equal(dense.previewGradingFamily('f1', recipe).problem, 'stations', 'the full-line station limit still applies');
+  assert.equal(dense.previewGradingFamily('f1', { ...recipe, from: 1, to: 599 }).problem, 'stations',
+    'the modeled range still enforces the station limit');
+  const short = dense.previewGradingFamily('f1', { ...recipe, from: 250, to: 260 });
+  assert.equal(short.problem, null, 'only stations inside the selected range count toward the limit');
+  assert.equal(short.ties.length, 41);
+  assert.deepEqual([short.ties[0].station, short.ties.at(-1).station], [250, 260]);
+}
+
+{
+  const decimal = open(file({
+    features: [{ ...file().features[0], pts: [xyz(0, 0, 100.02), xyz(0.3, 0, 100.02), xyz(0.3, 0.6, 100.02)] }],
+  }));
+  const narrow = { ...recipe, steps: [{ width: 0.02, mode: 'delta', value: 0 }] };
+  const openEnd = decimal.previewGradingFamily('f1', narrow);
+  assert.equal(openEnd.problem, null);
+  const explicitEnd = { ...narrow, to: 0.9 };
+  const rounded = decimal.previewGradingFamily('f1', explicitEnd);
+  assert.equal(rounded.problem, null, 'the exact drawn end can be typed despite summation roundoff');
+  assert.deepEqual(rounded, openEnd);
+  assert.equal(decimal.saveGradingFamily('f1', explicitEnd).problem, null);
+  assert.equal(decimal.previewGradingFamily('f1', { ...narrow, to: 0.900001 }).problem, 'range', 'reject a material overshoot');
+  assert.equal(decimal.previewGradingFamily('f1', { ...narrow, from: 0.9 - 8e-9, to: 0.9 + 8e-9 }).problem, 'range',
+    'end rounding cannot turn a near-empty range into a valid span');
+}
+
 console.log('Saved grading families: deterministic preview, signed offsets, exact ties, NoData, apply, ownership, undo and reopen passed.');

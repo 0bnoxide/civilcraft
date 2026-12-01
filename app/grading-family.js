@@ -16,9 +16,10 @@ const positive = (x) => Number.isFinite(x) && x > 0;
 const familyTargetId = (id) => id === 'eg' || /^ts\d+$/.test(id);
 
 function validRange({ from, to }, length = Infinity) {
+  const endTolerance = Math.max(XY_EPS, length * 4 * Number.EPSILON);
   return (from == null || (Number.isFinite(from) && from >= 0))
-    && (to == null || (Number.isFinite(to) && to <= length))
-    && (to ?? length) - (from ?? 0) > XY_EPS;
+    && (to == null || (Number.isFinite(to) && to <= length + endTolerance))
+    && Math.min(to ?? length, length) - (from ?? 0) > XY_EPS;
 }
 
 export function cleanGradingRecipe(input) {
@@ -37,9 +38,10 @@ export function cleanGradingRecipe(input) {
 
 export function gradingParentProblem(parent, input) {
   if (!Array.isArray(parent?.pts) || parent.closed || parent.pts.length < 2 || parent.pts.some((p) => !xyz(p) || p.b)) return 'parent';
-  if (parent.pts.length > MAX_STATIONS) return 'stations';
+  const hasRange = input?.from != null || input?.to != null;
+  if (!hasRange && parent.pts.length > MAX_STATIONS) return 'stations';
   if (parent.pts.some((p, i, pts) => i && Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) <= XY_EPS)) return 'fold';
-  if ((input?.from != null || input?.to != null) && !validRange(input, planLength(parent))) return 'range';
+  if (hasRange && !validRange(input, planLength(parent))) return 'range';
   return null;
 }
 
