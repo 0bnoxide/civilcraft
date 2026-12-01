@@ -246,6 +246,17 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(check.problem, 'ties', 'daylight may not follow a false gradient between two overlapping ground sheets');
   assert.equal(p.applyGradingFamily(check).problem, 'ties');
 
+  const ex = 750000, ny = 4200000;
+  const projected = open(file({
+    surface: { name: 'Flat projected EG', tin: ground([ex - 10, ex + 35], [ny - 30, ny + 15]) },
+    features: [{ ...file().features[0], pts: [xyz(ex, ny, 104), xyz(ex + 20, ny, 104)] }],
+  }));
+  const vertical = projected.previewGradingFamily('f1', { ...recipe, fill: 1e-12, steps: [{ width: 4, mode: 'delta', value: 0 }] });
+  assert.equal(vertical.problem, 'ties', 'a non-flat tie cannot collapse to the same XY at a different height');
+  assert.equal(projected.applyGradingFamily(vertical).problem, 'ties');
+  assert.equal(projected.gradingFamily('f1'), null);
+  assert.equal(projected.state.moreSurfaces.length, 1);
+
   const x = 10.1;
   const adjoining = { pts: [xyz(-15, -30), xyz(x, -30), xyz(x, 30), xyz(-15, 30), xyz(x, -10), xyz(45, -30), xyz(45, -10), xyz(45, 30)],
     faces: [[0, 1, 2], [0, 2, 3], [1, 5, 6], [1, 6, 4], [4, 6, 7], [4, 7, 2]] };

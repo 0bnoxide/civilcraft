@@ -117,7 +117,7 @@ function tieAt(ground, origin, station, { cut, fill }) {
     if (Math.abs(f1) <= Z_EPS || Math.sign(f0) !== Math.sign(f1)) {
       const u = Math.abs(f1) <= Z_EPS ? 1 : f0 / (f0 - f1);
       const point = { x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), z: lerp(a.z, b.z, u) };
-      if (!xyz(point)) return { ...miss, kind: 'slope' };
+      if (!xyz(point) || Math.hypot(point.x - x, point.y - y) <= Math.max(tol, planTolerance(point))) return { ...miss, kind: 'slope' };
       const height = ground.elevationAt(point.x, point.y, tol);
       if (!sameElevation(height, point.z, verticalTolerance)) return miss;
       point.z = height;
@@ -130,7 +130,7 @@ function tieAt(ground, origin, station, { cut, fill }) {
 function stripTin(lines, side) {
   const pts = [], faces = [];
   const grid = lines.map((line, band) => line.map((p, i) => {
-    if (band === lines.length - 1 && sameXY(p, lines[band - 1][i])) return -1;
+    if (band === lines.length - 1 && p === lines[band - 1][i]) return -1;
     pts.push(p);
     return pts.length - 1;
   }));
