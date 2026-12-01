@@ -131,7 +131,7 @@ export function installIfc(ctx) {
     if (r.fresh) { p.undoStack = []; p.saved = p.version; }
     ctx.refresh(); ctx.fitAll();
     ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs })
-      + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '')   // the other surfaces, kept as the project's own
+      + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
     // the file's coordinate system is offered for the project, as LandXML open does
     if (crsName) ctx.crsOffer?.({ name: crsName, epsgCode: epsg ? Number(epsg[1]) : null, ogcWktCode: null, desc: '' }, file, p);

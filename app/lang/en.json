@@ -690,6 +690,7 @@
     "cv.lx.surfaces.notin": "Note after opening a LandXML file whose other surfaces have no triangles (no TIN definition); {n} = how many.",
     "ifc.in.kept": "Said after an IFC import, after ifc.in.done; {n} = how many of the file's other surfaces were kept as the project's other surfaces.",
     "ifc.in.kept.full": "Said after an IFC import when the project had no room for more surfaces; {n} = how many were not kept, {max} = the most a project keeps.",
+    "ifc.in.kept.dup": "Said after an IFC import; {n} = how many of the file's surfaces were skipped because the project already has a surface with that name (the same file opened again).",
     "cv.undo.prof.use": "Undo step name: another of the alignment's design profiles is made the one it is designed with; {name} = that profile.",
     "cv.prof.more.h": "Heading over an alignment's other design profiles (kept from a file, exported, not used for design).",
     "cv.prof.more.note": "Note under that heading.",
@@ -6766,6 +6767,10 @@
   "ifc.in.kept.full": {
     "one": "1 more surface was not kept: a project keeps at most {max} other surfaces.",
     "other": "{n} more surfaces were not kept: a project keeps at most {max} other surfaces."
+  },
+  "ifc.in.kept.dup": {
+    "one": "1 surface was skipped: the project already has a surface with its name.",
+    "other": "{n} surfaces were skipped: the project already has surfaces with their names."
   },
   "ifc.in.crs": "The file is placed in {crs}: set the same coordinate system under GIS › Coordinates if the project has none.",
   "ifc.in.foot": "The file is in {file}; its lengths were converted to the project's {project} (2 parts per million).",

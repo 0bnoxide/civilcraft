@@ -14,11 +14,11 @@
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
- *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, refs }   one undo step (setTin when a TIN
+ *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, left, dup, refs }   one undo step (setTin when a TIN
  *     becomes the existing ground); `eg` = the index in r.surfaces to use as the existing ground, or -1 (none); the other surfaces
  *     are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are: named, saved and exported, not used for
- *     design; up to MAX_MORE_SURFACES in the project) unless `keep` is false; with `refs`, the other surfaces and the elements also
- *     become project.ifcRefs (shown in 3D as reference, kept while the project is open, not saved in the project file)
+ *     design; up to MAX_MORE_SURFACES in the project; one whose name the project already has is skipped) unless `keep` is false; with
+ *     `refs`, the other surfaces not kept and the elements become project.ifcRefs (shown in 3D as reference, kept while the project is open, not saved in the project file)
  *
  * Where the alignments come from, best first:
  *   IFC 4.3: IfcAlignment > IfcAlignmentHorizontal / IfcAlignmentVertical segments (the layout, "business logic"), the start station
@@ -419,9 +419,11 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
 
 export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, file = 'file.ifc', label = t('ifc.in.undo') } = {}) {
   const s = project.state, added = [];
-  // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for
-  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length);
-  const kept = keep ? others.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
+  // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for; one whose
+  // name the project already has is skipped (the same file opened again), not added twice
+  const have = new Set([...(s.surface.tin ? [s.surface.name] : []), ...(s.moreSurfaces || []).map((x) => x.name)]);
+  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), fresh = keep ? others.filter((x) => !have.has(x.name.slice(0, 120))) : others;
+  const kept = keep ? fresh.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
   const change = (st) => {
     if (kept.length) {
       st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: { pts: x.pts, faces: x.faces } }))];
@@ -445,7 +447,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   const list = [];
   if (refs) {
     r.surfaces.forEach((x, i) => {
-      if (i === eg) return;   // a kept surface is drawn here too: the 3D view draws only the existing ground and graded surface
+      if (i === eg || kept.includes(x) || (keep && !fresh.includes(x))) return;   // the 3D view draws the project's own surfaces itself
       const pos = new Float64Array(x.pts.length * 3);
       x.pts.forEach((q, j) => { pos[j * 3] = q.x; pos[j * 3 + 1] = q.y; pos[j * 3 + 2] = q.z; });
       list.push({ id: 'ifc' + x.id, name: x.name, cls: 'surface', positions: pos, indices: Uint32Array.from(x.faces.flat()), file });
@@ -454,5 +456,5 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   }
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
-  return { alignments: added, eg: !!surf, kept: kept.length, left: others.length - kept.length, refs: list.length };
+  return { alignments: added, eg: !!surf, kept: kept.length, left: fresh.length - kept.length, dup: others.length - fresh.length, refs: list.length };
 }

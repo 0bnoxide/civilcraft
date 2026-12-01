@@ -28,7 +28,7 @@ registerHooks({
 const mod = (f) => import(pathToFileURL(path.join(APP, f)).href);
 const I18N = await mod('i18n.js');
 I18N.init({ strings: JSON.parse(fs.readFileSync(path.join(APP, 'lang/en.json'), 'utf8')) });
-const PJ = await mod('project.js'), IM = await mod('ifc-civil-model.js'), IW = await mod('ifc-civil.js'), RD = await mod('ifc-civil-read.js');
+const PJ = await mod('project.js'), IM = await mod('ifc-civil-model.js'), IW = await mod('ifc-civil.js'), RD = await mod('ifc-civil-read.js'), S3 = await mod('site3d.js');
 
 let pass = 0, fail = 0;
 const ok = (c, m, x) => { if (c) { pass++; if (VERBOSE) console.log('  ok   ' + m); } else { fail++; console.log('  FAIL ' + m + (x !== undefined ? ' — ' + JSON.stringify(x).slice(0, 400) : '')); } };
@@ -87,6 +87,7 @@ try {
 
   section('the import keeps every other surface as the project\'s own, named, saved and exported again');
   const names = (q) => q.otherSurfaces().map((x) => x.name);
+  const drawn = (q) => S3.buildSite3D(S3.siteInput(q)).meshes.filter((m) => m.key.startsWith('surface-')).map((m) => m.name).join();   // the project's other surfaces in 3D
   for (const schema of SCHEMAS) {
     const back = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(model, { schema, now: NOW }).text), { units: 'm' });
     ok(back.surfaces[1]?.desc === 'finished grade' && !back.surfaces[2]?.desc, `${schema}: FG Top's description read back`, back.surfaces.map((x) => x.desc));
@@ -95,10 +96,14 @@ try {
     ok(res.eg && res.kept === 2 && !res.left && q.undoStack.length === 1, `${schema}: the ground and both other surfaces in ONE undo step`, { res, undo: q.undoStack.length });
     ok(q.state.surface.name === 'EG survey' && q.eg().surface?.nT === 8, `${schema}: EG survey is the existing ground`);
     ok(JSON.stringify(names(q)) === JSON.stringify(['FG Top', 'Datum 2019']) && q.state.moreSurfaces[0].desc === 'finished grade', `${schema}: FG Top and Datum 2019 kept with their names and FG Top's description`, q.state.moreSurfaces?.map((x) => [x.name, x.desc]));
-    ok((q.ifcRefs || []).filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'FG Top,Datum 2019', `${schema}: and still drawn in 3D as reference`, (q.ifcRefs || []).map((x) => x.name));
+    ok(!(q.ifcRefs || []).some((x) => x.cls === 'surface') && drawn(q) === 'FG Top,Datum 2019', `${schema}: drawn in 3D from the project, not as reference too`, { refs: (q.ifcRefs || []).map((x) => x.name), drawn: drawn(q) });
     // saved and reopened, then exported again: the same three surfaces, triangles and elevations
     const re = PJ.Project.fromJSON(JSON.parse(JSON.stringify(q.toJSON()))).project;
     ok(JSON.stringify(names(re)) === JSON.stringify(['FG Top', 'Datum 2019']) && re.otherSurfaces().every((x) => x.surface?.nT === 8), `${schema}: saved and reopened, both kept with their TINs`, names(re));
+    ok(!re.ifcRefs && drawn(re) === 'FG Top,Datum 2019', `${schema}: and still drawn in 3D after the reopen`, drawn(re));
+    // the same file opened again: nothing added twice
+    const res2 = RD.applyIfcImport(re, back, { eg: -1, refs: true, file: 'more.ifc' });
+    ok(!res2.kept && res2.dup === 3 && JSON.stringify(names(re)) === JSON.stringify(['FG Top', 'Datum 2019']) && !re.undoStack.length && drawn(re) === 'FG Top,Datum 2019', `${schema}: opened again, the three surfaces are skipped by name, not added twice`, { res2, n: names(re) });
     const again = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(IM.civilIfcModel(re), { schema, now: NOW }).text), { units: 'm' });
     ok(JSON.stringify(again.surfaces.map((x) => x.name)) === JSON.stringify(['EG survey', 'FG Top', 'Datum 2019']) && again.surfaces.every((x) => x.faces.length === 8), `${schema}: exported again, the same three surfaces`, again.surfaces.map((x) => [x.name, x.faces.length]));
     ok(Math.abs(zAt(again.surfaces[1], X0 + 200, Y0 + 200) - 114) < 1e-6 && Math.abs(zAt(again.surfaces[2], X0 + 100, Y0) - 91) < 1e-6 && again.surfaces[1].desc === 'finished grade', `${schema}: with their elevations and description`);
@@ -112,12 +117,12 @@ try {
     const back = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(model, { now: NOW }).text), { units: 'm' });
     // into a project that has its own ground (none chosen in the file): all three are kept, the ground stays
     const own = site(), res = RD.applyIfcImport(own, back, { eg: -1, refs: true, file: 'more.ifc' });
-    ok(res.kept === 3 && !res.eg && JSON.stringify(names(own)) === JSON.stringify(['EG survey', 'FG Top', 'Datum 2019']) && own.eg().surface?.nT === 8, 'no ground chosen: all three kept, the project\'s own ground stays', { res, n: names(own) });
+    ok(res.kept === 2 && res.dup === 1 && !res.eg && JSON.stringify(names(own)) === JSON.stringify(['FG Top', 'Datum 2019']) && own.eg().surface?.nT === 8, 'no ground chosen: the other two kept, EG survey (the project\'s own ground\'s name) skipped, the ground stays', { res, n: names(own) });
     // a project with room for one more: one kept, the rest shown as reference and counted
     const full = site(Array.from({ length: PJ.MAX_MORE_SURFACES - 1 }, (_, i) => ({ name: 'S' + i, z0: 50 + i })));
     const rf = RD.applyIfcImport(full, back, { eg: 0, refs: true, file: 'more.ifc' });
     ok(rf.kept === 1 && rf.left === 1 && full.state.moreSurfaces.length === PJ.MAX_MORE_SURFACES && names(full).at(-1) === 'FG Top', 'room for one: FG Top kept, Datum 2019 not', rf);
-    ok(full.ifcRefs.filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'FG Top,Datum 2019', 'both still shown as reference', full.ifcRefs.map((x) => x.name));
+    ok(full.ifcRefs.filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'Datum 2019', 'Datum 2019 shown as reference (FG Top is drawn from the project)', full.ifcRefs.map((x) => x.name));
     // keep: false (the IFC of a project-file pair, shown as reference only): as before, no surface kept
     const pair = site(), rp = RD.applyIfcImport(pair, back, { eg: -1, refs: true, keep: false, file: 'more.ifc' });
     ok(!rp.kept && !pair.state.moreSurfaces && pair.ifcRefs.filter((x) => x.cls === 'surface').length === 3 && !pair.undoStack.length, 'keep: false: all three shown as reference, the project unchanged', rp);
