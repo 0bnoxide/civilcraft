@@ -194,6 +194,15 @@ try {
       if (schema === 'IFC4X3_ADD2') ok(r.counts.profiles === 1, 'IFC 4.3: only the one that reaches the road gets a child layout (clipped to it)', r.counts);
     }
   }
+  // the design profile itself, past both ends of the alignment or wholly off it, comes back whole and named from every schema
+  for (const [how, pvis] of [['past the ends', [{ sta: -50, z: 100, L: 0 }, { sta: 100, z: 102, L: 40 }, { sta: 350, z: 101, L: 0 }]], ['wholly off', [{ sta: 500, z: 90, L: 0 }, { sta: 600, z: 91, L: 0 }]]]) {
+    const q = road(false);
+    q.state.alignments[0].pvis = pvis;
+    for (const schema of SCHEMAS) {
+      const r = IW.writeCivilIfc(IM.civilIfcModel(q), { schema, now: NOW }), b = RD.readCivilIfc(new TextEncoder().encode(r.text), { units: 'm' }).alignments[0] || {};
+      ok(b.profName === 'Main FG' && near(b.pvis || [], pvis), `${schema}: a design profile ${how} comes back whole`, { n: b.profName, pv: b.pvis });
+    }
+  }
   const plain = road(false, null), mp = IM.civilIfcModel(plain).alignments[0], rp = IW.writeCivilIfc(IM.civilIfcModel(plain), { now: NOW });
   ok(mp.profName === 'Road 1 design' && !mp.more.length && rp.counts.profiles === 0, 'no other profiles: none written; the design profile is named "Road 1 design"', { n: mp.profName, c: rp.counts.profiles });
   ok(RD.readCivilIfc(new TextEncoder().encode(rp.text), { units: 'm' }).alignments[0]?.moreProfiles === undefined, 'and none read back');

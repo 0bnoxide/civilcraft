@@ -22,7 +22,8 @@
  *
  * Where the alignments come from, best first:
  *   IFC 4.3: IfcAlignment > IfcAlignmentHorizontal / IfcAlignmentVertical segments (the layout, "business logic"), the start station
- *     from the IfcReferent with Pset_Stationing at distance 0 (else 0). IFC 4x1: IfcAlignmentCurve with IfcAlignment2DHorizontal
+ *     from the IfcReferent with Pset_Stationing at distance 0 (else 0); a CivilCraft file's design profile from its pset's PVI table,
+ *     as its layout is clipped to the alignment. IFC 4x1: IfcAlignmentCurve with IfcAlignment2DHorizontal
  *     (line, circular arc, clothoid transition segments) and IfcAlignment2DVertical. CivilCraft's own IFC4 / IFC2x3 files: the PI and
  *     PVI tables of pset CadCraft_Alignment. A layout CivilCraft's PI model cannot hold (compound curves, spirals between two arcs,
  *     an alignment that starts or ends in a curve, spirals other than the clothoid) is not made into an alignment; it is said in the
@@ -255,6 +256,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
         .filter((x) => x.pvis.length >= 2).slice(0, MAX_MORE_PROFILES);
     } catch { return []; }
   };
+  const pviTable = (c) => (typeof c?.PVIs === 'string' ? c.PVIs : '').split(';').filter(Boolean).map((s) => s.split(',').map(Number)).map(([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k }));
   if (f.schemaName === 'IFC4X3') for (const al of f.ofType('IFCALIGNMENT')) {
     const name = g.str(g.a(al, 'Name')) || t('ifc.in.al.name', { n: out.alignments.length + 1 });
     const kids = N.get(al) || [];
@@ -299,14 +301,17 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     }
     // Slice 4: the other design profiles. A CivilCraft file's whole tables (its child layouts are clipped to the alignment, and a
     // profile wholly off it has none), else the child alignments, each under its vertical's name (else the child's)
-    const own = morePset(P.get(al)?.CadCraft_Alignment), moreProfiles = own.length ? own : [];
+    const cc = P.get(al)?.CadCraft_Alignment, own = morePset(cc), moreProfiles = own.length ? own : [];
     for (const c of childrenOf.get(al) || []) {
       const lay = (N.get(c) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL'), pv = layoutToPvis(vSegsOf(lay), start);
       const pn = (g.str(g.a(lay, 'Name')) || g.str(g.a(c, 'Name')) || t('lx.def.profile')).slice(0, 120);
       if (!own.length && pv.pvis.length >= 2 && moreProfiles.length < MAX_MORE_PROFILES) moreProfiles.push({ name: pn, pvis: pv.pvis });
       used.add(c);
     }
-    fromSegs(name, h, v, start, 'layout', al, cant, eqs, { ...(v.length && profName ? { profName: profName.slice(0, 120) } : {}), ...(moreProfiles.length ? { moreProfiles } : {}) });
+    // a CivilCraft file's whole design profile too: its vertical layout is clipped to the alignment
+    const pvis = pviTable(cc), whole = pvis.length >= 2 && pvis.every((q) => fin(q.sta) && fin(q.z) && fin(q.L));
+    profName = (profName || (whole && typeof cc.ProfileName === 'string' ? cc.ProfileName.trim() : '')).slice(0, 120);
+    fromSegs(name, h, v, start, 'layout', al, cant, eqs, { ...(whole ? { pvis } : {}), ...((v.length || whole) && profName ? { profName } : {}), ...(moreProfiles.length ? { moreProfiles } : {}) });
   }
 
   // ---- IFC 4x1: IfcAlignmentCurve (read by position: cc-ifc has no 4x1 table)
@@ -340,9 +345,8 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   for (const [id, sets] of P) {
     const c = sets.CadCraft_Alignment;
     if (!c || typeof c.PIs !== 'string' || used.has(id) || f.schemaName === 'IFC4X3') continue;
-    const num = (s) => s.split(',').map(Number);
     const pis = c.PIs.split(';').filter(Boolean).map((row) => row.split(',')).map(([x, y, r, a, b, tr, ca]) => ({ x: +x * k, y: +y * k, r: (+r || 0) * k, ...(+a ? { ls1: +a * k } : {}), ...(+b ? { ls2: +b * k } : {}), ...(tr && tr !== 'clothoid' ? { tr } : {}), ...(+ca ? { cant: +ca } : {}) }));   // tr, cant: 71.26 / B
-    const pvis = (c.PVIs || '').split(';').filter(Boolean).map(num).map(([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k }));
+    const pvis = pviTable(c);
     if (pis.length < 2 || pis.some((p) => !fin(p.x) || !fin(p.y))) continue;
     let rail = null;
     try { rail = c.RailSettings ? cleanRail(JSON.parse(c.RailSettings), pu) : null; } catch { rail = null; }
