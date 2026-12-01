@@ -308,6 +308,7 @@ export function createLive(getProject) {
     bind(c) {
       client = c;
       const p = P();
+      p.studioLiveBound = true;
       p.undoStack = []; p.redoStack = [];
       claimIds();
       c.on('welcome', () => claimIds());
@@ -334,7 +335,7 @@ export function createLive(getProject) {
       orig.undo = p.undo; orig.redo = p.redo;
       p.undo = () => { const l = topLabel(client.undoStack); return client.undo() ? l : null; };
       p.redo = () => { const l = topLabel(client.redoStack); return client.redo() ? l : null; };
-      live.restore = () => { for (const k of Object.keys(orig)) delete p[k]; };
+      live.restore = () => { for (const k of Object.keys(orig)) delete p[k]; delete p.studioLiveBound; };
       return live;
     },
     unbind() { live.restore?.(); releaseIds(); const p = P(); p.undoStack = []; p.redoStack = []; client = null; },

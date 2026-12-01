@@ -16,6 +16,7 @@ registerHooks({ resolve(spec, ctx, next) {
 } });
 const { Project } = await import(pathToFileURL(path.join(app, 'project.js')));
 const { init } = await import(pathToFileURL(path.join(app, 'i18n.js')));
+const { createLive } = await import(pathToFileURL(path.join(app, 'live.js')));
 init({ strings: JSON.parse(fs.readFileSync(path.join(app, 'lang/en.json'), 'utf8')) });
 
 const xyz = (x, y, z = 100) => ({ x, y, z });
@@ -234,6 +235,41 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(flat.applyGradingFamily(preview).problem, null);
   assert.equal(flat.state.features.length, 3, 'flat daylight shares the outer offset');
   assert.equal(flat.gradingFamily('f1').run.daylight, null);
+}
+
+{
+  const lower = ground([-10, 35], [-30, 15]);
+  const upper = ground([-10, 35], [-30, 15], () => 102);
+  const sheets = { pts: [...lower.pts, ...upper.pts], faces: [[4, 7, 6], [0, 1, 3], [4, 5, 7], [0, 3, 2]] };
+  const p = open(file({ surface: { name: 'Ambiguous EG', tin: sheets } }));
+  const check = p.previewGradingFamily('f1', { ...recipe, steps: [{ width: 4, mode: 'delta', value: 0 }] });
+  assert.equal(check.problem, 'ties', 'daylight may not follow a false gradient between two overlapping ground sheets');
+  assert.equal(p.applyGradingFamily(check).problem, 'ties');
+
+  const x = 10.1;
+  const adjoining = { pts: [xyz(-15, -30), xyz(x, -30), xyz(x, 30), xyz(-15, 30), xyz(x, -10), xyz(45, -30), xyz(45, -10), xyz(45, 30)],
+    faces: [[0, 1, 2], [0, 2, 3], [1, 5, 6], [1, 6, 4], [4, 6, 7], [4, 7, 2]] };
+  const continuous = open(file({ moreSurfaces: [{ id: 'ts00000000000000001', name: 'Ground at a split edge', tin: adjoining }] }));
+  const edge = continuous.previewGradingFamily('f1', { ...recipe, targetId: 'ts00000000000000001' });
+  assert.equal(edge.problem, null, 'a coincident split edge does not make NoData and native TIN IDs remain selectable');
+  assert.equal(continuous.applyGradingFamily(edge).problem, null);
+  assert.equal(open(saved(continuous)).gradingFamily('f1').recipe.targetId, 'ts00000000000000001');
+}
+
+{
+  const p = open(), prepared = p.previewGradingFamily('f1', recipe);
+  let submitted = 0;
+  const live = createLive(() => p);
+  live.bind({ c: 7, on() {}, undoStack: [], redoStack: [], localChange() { submitted++; } });
+  assert.equal(p.saveGradingFamily('f1', recipe).problem, 'live');
+  assert.equal(p.previewGradingFamily('f1', recipe).problem, 'live');
+  assert.equal(p.applyGradingFamily(prepared).problem, 'live');
+  assert.equal(p.gradingFamily('f1'), null);
+  assert.equal(p.state.features.length, 2);
+  assert.equal(p.state.moreSurfaces.length, 1);
+  assert.equal(submitted, 0, 'Studio Live cannot submit partial family edits');
+  live.unbind();
+  assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', recipe)).problem, null);
 }
 
 console.log('Saved grading families: deterministic preview, signed offsets, exact ties, NoData, apply, ownership, undo and reopen passed.');

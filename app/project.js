@@ -746,6 +746,7 @@ export class Project {
   gradingFamily(parentId) { return (this.state.gradingFamilies || []).find((family) => family.id === parentId) || null; }
   isGradingOutput(id) { return isGradingOutput(this.state, id); }
   saveGradingFamily(parentId, input) {
+    if (this.studioLiveBound) return { problem: 'live' };
     const recipe = cleanGradingRecipe(input), old = this.gradingFamily(parentId);
     const parents = this.state.features.filter((f) => f.id === parentId);
     const problem = gradingParentProblem(parents.length === 1 && !this.isGradingOutput(parentId) ? parents[0] : null);

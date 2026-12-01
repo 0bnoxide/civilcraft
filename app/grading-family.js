@@ -13,7 +13,7 @@ const planTolerance = ({ x, y }) => Math.max(XY_EPS, Math.max(Math.abs(x), Math.
 const xyz = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
   && Math.abs(p.x) < 1e9 && Math.abs(p.y) < 1e9 && Math.abs(p.z) < 1e6;
 const positive = (x) => Number.isFinite(x) && x > 0;
-const familyTargetId = (id) => id === 'eg' || /^ts\d{1,16}$/.test(id);
+const familyTargetId = (id) => id === 'eg' || /^ts\d+$/.test(id);
 
 export function cleanGradingRecipe(input) {
   if (!input || typeof input.name !== 'string') return null;
@@ -38,6 +38,7 @@ export function gradingParentProblem(parent) {
 const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 const sameXY = (a, b) => a.x === b.x && a.y === b.y;
 const lerp = (a, b, t) => a + (b - a) * t;
+const sameElevation = (a, b, tolerance = Z_EPS) => Number.isFinite(a) && Math.abs(a - b) <= tolerance;
 
 export function buildGradingFamily(parent, recipe, ground) {
   const result = { problem: gradingParentProblem(parent), offsets: [], ties: [], tin: null };
@@ -106,14 +107,21 @@ function tieAt(ground, origin, station, { cut, fill }) {
   if (!run || run[0].d !== 0) return miss;
   for (let i = 1; i < run.length; i++) {
     const a = run[i - 1], b = run[i];
-    // Both ends of a NoData interval can lie on covered edges. Never solve across it.
-    if (!Number.isFinite(ground.elevationAt(lerp(a.x, b.x, 0.5), lerp(a.y, b.y, 0.5), tol))) return miss;
+    // Two interior readings verify the affine interval. Edge heights alone can hide NoData or mix overlapping sheets.
+    const precision = Math.max(tol, planTolerance({ x: a.x - ground.ox, y: a.y - ground.oy }));
+    const verticalTolerance = Z_EPS + precision * Math.abs((b.z - a.z) / (b.d - a.d));
+    const gradeAgrees = (u) => sameElevation(ground.elevationAt(lerp(a.x, b.x, u), lerp(a.y, b.y, u), tol), lerp(a.z, b.z, u), verticalTolerance);
+    if (!gradeAgrees(0.25) || !gradeAgrees(0.75)) return miss;
     const f0 = z + grade * a.d - a.z, f1 = z + grade * b.d - b.z;
     if (!Number.isFinite(f0) || !Number.isFinite(f1)) return { ...miss, kind: 'slope' };
     if (Math.abs(f1) <= Z_EPS || Math.sign(f0) !== Math.sign(f1)) {
       const u = Math.abs(f1) <= Z_EPS ? 1 : f0 / (f0 - f1);
       const point = { x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), z: lerp(a.z, b.z, u) };
-      return xyz(point) ? { station: d, origin, point, kind } : { ...miss, kind: 'slope' };
+      if (!xyz(point)) return { ...miss, kind: 'slope' };
+      const height = ground.elevationAt(point.x, point.y, tol);
+      if (!sameElevation(height, point.z, verticalTolerance)) return miss;
+      point.z = height;
+      return { station: d, origin, point, kind };
     }
   }
   return miss;
@@ -188,28 +196,53 @@ function coveredByGround(ground, face) {
       const tri = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map((v) => ({ x: X[v], y: Y[v], z: Z[v] }));
       for (let e = 0; e < 3; e++) {
         const p = tri[e], q = tri[(e + 1) % 3];
-        if (!edgeEntersFace(p, q, local, margin)) continue;
+        const range = edgeInsideFace(p, q, local, margin);
+        if (!range) continue;
         const forward = p.x < q.x || (p.x === q.x && p.y < q.y);
         const a = forward ? p : q, b = forward ? q : p;
         const key = [a.x, a.y, a.z, b.x, b.y, b.z].join(',');
-        edges.set(key, (edges.get(key) || 0) | (forward ? 1 : 2));
+        const direction = forward ? 1 : 2, existing = edges.get(key);
+        if (existing) existing.directions |= direction;
+        else edges.set(key, { p, q, range, directions: direction });
       }
     }
   }
-  // A NoData boundary inside the face has an edge without an opposite neighbor.
-  // Counting directed presence, rather than area or edge multiplicity, exposes even small holes beside repeated faces.
-  for (const directions of edges.values()) if (directions !== 3) return false;
-  return true;
+  // A NoData boundary has an edge without a neighbor on its other side, even beside repeated triangles.
+  const unmatched = [...edges.values()].filter((edge) => edge.directions !== 3);
+  return unmatched.every((edge) => hasOppositeCoverage(edge, unmatched, tol));
 }
 
-function edgeEntersFace(p, q, face, margin) {
+function edgeInsideFace(p, q, face, margin) {
   let lo = 0, hi = 1;
   for (let i = 0; i < 3; i++) {
     const a = face[i], b = face[(i + 1) % 3];
     const dp = cross(a, b, p) - margin[i], dq = cross(a, b, q) - margin[i];
-    if (dp <= 0 && dq <= 0) return false;
+    if (dp <= 0 && dq <= 0) return null;
     if (dp <= 0) lo = Math.max(lo, dp / (dp - dq));
     if (dq <= 0) hi = Math.min(hi, dp / (dp - dq));
   }
-  return lo < hi;
+  return lo < hi ? [lo, hi] : null;
+}
+
+function hasOppositeCoverage({ p, q, range }, edges, tol) {
+  const length = Math.hypot(q.x - p.x, q.y - p.y);
+  const ux = (q.x - p.x) / length, uy = (q.y - p.y) / length;
+  const along = (v) => (v.x - p.x) * ux + (v.y - p.y) * uy;
+  const onLine = (v) => Math.abs((v.y - p.y) * ux - (v.x - p.x) * uy) <= tol;
+  const start = range[0] * length, end = range[1] * length;
+  const shared = [];
+  for (const { p: a, q: b } of edges) {
+    const hi = along(a), lo = along(b);
+    if (lo >= hi || hi <= start || lo >= end || !onLine(a) || !onLine(b)) continue;
+    if (sameElevation(a.z, lerp(p.z, q.z, hi / length)) && sameElevation(b.z, lerp(p.z, q.z, lo / length))) shared.push([lo, hi]);
+  }
+  // Continuous meshes may split one side of a shared edge at intermediate vertices.
+  shared.sort((a, b) => a[0] - b[0]);
+  let covered = start;
+  for (const [lo, hi] of shared) {
+    if (lo > covered + tol) return false;
+    covered = Math.max(covered, hi);
+    if (covered >= end - tol) return true;
+  }
+  return false;
 }

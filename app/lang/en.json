@@ -10111,6 +10111,7 @@
   "fl.family.err.owned": "A previous grading output has been edited or is owned by another object. The family cannot replace it.",
   "fl.family.err.name": "A surface already has that name. Enter a unique proposed TIN name.",
   "fl.family.err.limit": "There is no room to save these outputs in the project.",
+  "fl.family.err.live": "Leave Studio Live to edit grading families.",
   "fl.family.err.stale": "The project changed. Preview the grading family again before applying.",
   "fl.side": "Side",
   "fl.side.right": "Right of the line (as drawn, vertex 1 to 2)",

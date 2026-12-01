@@ -20,7 +20,7 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
 
   function block(parent) {
     const p = project(), saved = p.gradingFamily(parent.id);
-    if (p.isGradingOutput(parent.id) || (!saved && (parent.closed || parent.pts.some((q) => q.b)))) return [];
+    if (p.studioLiveBound || p.isGradingOutput(parent.id) || (!saved && (parent.closed || parent.pts.some((q) => q.b)))) return [];
     if (current(p, editor) && editor.id === parent.id) return editor.nodes;
     const e = editor = { project: p, id: parent.id, version: p.version, generation: p.documentGeneration, preview: null };
     const defaults = FEATURE_DEFAULTS(units()), unit = unitOf(units()).short;
@@ -117,7 +117,8 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
 
   function overlay(canvas, screen, colors, selection) {
     const e = editor;
-    if (!current(project(), e) || selection?.kind !== 'feature' || selection.id !== e.id || !e.preview) return;
+    const p = project();
+    if (p.studioLiveBound || !current(p, e) || selection?.kind !== 'feature' || selection.id !== e.id || !e.preview) return;
     const { offsets, ties, tin } = e.preview;
     const trace = (pts) => {
       let pen = false;

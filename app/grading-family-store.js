@@ -60,6 +60,7 @@ const proposalPreviews = new WeakMap();
 const failedPreview = (problem) => ({ problem, offsets: [], ties: [], tin: null });
 
 export function previewGradingFamily(project, id, input, maxSurfaces, maxFeatures) {
+  if (project.studioLiveBound) return failedPreview('live');
   const state = project.state;
   const recipe = cleanGradingRecipe(input);
   const parents = state.features.filter((f) => f.id === id);
@@ -116,6 +117,7 @@ function checkOutputs(state, parentId, recipe, run, daylight, maxSurfaces, maxFe
 }
 
 export function applyGradingFamily(project, preview) {
+  if (project.studioLiveBound) return { problem: 'live' };
   const token = proposalPreviews.get(preview);
   if (!token || token.project !== project || token.version !== project.version
     || token.generation !== project.documentGeneration) return { problem: 'stale' };
