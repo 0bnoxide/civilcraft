@@ -41,6 +41,7 @@
  *   state.moreSurfaces?: [{ id ts<n>, name, desc?, tin: {pts, faces}, breaklines?, boundary? }] — Slice 3: the other surfaces (TINs) a file
  *   brought besides the existing ground: kept, saved and exported, not used for design; p.otherSurfaces(), p.removeOtherSurface(id).
  *   Their TINs stay out of the history (HISTORY_SPEC view/revive) like surface.tin.
+ *   Either kind of stored TIN can have sourceVertical with its imported vertical datum or coordinate system name.
  *   state.crs: null | the project's coordinate system (crs.js; docs/GIS-SPEC.md §1) — an undoable change like any other;
  *   it never moves a coordinate. Older files have none (null); older CivilCraft builds ignore the key.
  *   0.9 SU.1110 + WB.6 (templates.js): state.templates = [template] (the project's own copies, ids tp<n>); a corridor may carry
@@ -105,7 +106,7 @@ import { cleanDescKeys, cleanLineCodes, grouper, figures, parseDesc } from './de
 import { PointTable } from './point-table.js';   // 0.11 (perf-finish-11 civil, the cap lifted): the survey points as typed arrays   // 0.4 V16: description keys, line codes
 import { t } from './i18n.js';
 import { embeddedGridLoads } from './crs-grid-state.js';
-import { cleanLandXmlSource } from './landxml.js';
+import { cleanLandXmlSource, cleanTinVerticalSource } from './landxml.js';
 import { cleanGradingRecipe, gradingParentProblem, MAX_GRADING_TIN_POINTS, MAX_GRADING_TIN_FACES } from './grading-family.js';
 import { applyGradingFamily, cleanGradingFamilies, isGradingOutput, previewGradingFamily, replaceGradingFamily } from './grading-family-store.js';
 import { ChunkHistory, objectJournal, recoverState, recoverExtras, join, KEYS, serializeKeys } from './history/index.js';
@@ -779,6 +780,35 @@ export class Project {
       if (!s.moreSurfaces.length) delete s.moreSurfaces;
     });
   }
+  /** Make other surface `id` the existing ground, in one undo step; the existing ground takes its place in the list (when it was
+   *  built from the points, a copy of its TIN: the points and their settings stay, so "Rebuild from points" still works). What was
+   *  designed on the old ground keeps its values. → { name, was (null: no old ground to keep), families (grading families run on
+   *  the old ground), lines (its own breaklines or boundary left out) } | { problem: 'live' | 'rebuilding' | 'none' }. */
+  useOtherSurface(id) {
+    if (this.studioLiveBound) return { problem: 'live' };   // live.js rebuilds every window's ground from the points
+    const x = (this.state.moreSurfaces || []).find((y) => y.id === id);
+    if (!x?.tin || x.gradingFamily) return { problem: 'none' };
+    const g = this.eg();
+    if (g.rebuilding) return { problem: 'rebuilding' };
+    const s0 = this.state.surface, fromPts = !s0.tin, wasName = s0.name;
+    const oldTin = s0.tin || (g.surface ? g.surface.toFaces() : null), kept = !!oldTin?.faces.length;
+    const families = (this.state.gradingFamilies || []).filter((f) => f.run?.recipe.targetId === 'eg').length;
+    const lines = fromPts && !!(x.breaklines?.length || x.boundary);
+    this.keepSurfTins();   // the promoted TIN, for an undo
+    this.setTin(t('cv.undo.surf.use', { name: x.name }), x.tin, (s) => {
+      const i = s.moreSurfaces.findIndex((y) => y.id === id), sf = s.surface;
+      const was = kept ? [{ id: this.nextId('ts'), name: sf.name, tin: oldTin,   // a new id: undo finds TINs by id
+        ...(sf.breaklines.length ? { breaklines: fromPts ? structuredClone(sf.breaklines) : sf.breaklines } : {}),
+        ...(sf.boundary ? { boundary: fromPts ? structuredClone(sf.boundary) : sf.boundary } : {}) }] : [];
+      s.moreSurfaces.splice(i, 1, ...was);
+      if (!s.moreSurfaces.length) delete s.moreSurfaces;
+      sf.name = x.name;
+      if (!fromPts) { sf.breaklines = x.breaklines || []; sf.boundary = x.boundary || null; }
+      for (const f of s.gradingFamilies || []) if (f.recipe.targetId === id) f.recipe = { ...f.recipe, targetId: 'eg' };
+    });
+    this.keepSurfTins();   // the demoted TIN, for a redo after an undo
+    return { name: x.name, was: kept ? wasName : null, families, lines };
+  }
   designProfileName(a) { return a.profName || t('cv.lx.design', { name: a.name }); }   // Slice 3: the source's name for it, else "<alignment> design"
   /** Slice 3: the alignment's other design profiles, built (kept for export; not graded). */
   otherProfiles(a) { return (a.moreProfiles || []).map((x, i) => ({ name: x.name, profile: this.memo('fg' + i + ':' + a.id, JSON.stringify(x.pvis), () => buildProfile(x.pvis || [])) })); }
@@ -1309,7 +1339,8 @@ export class Project {
     if (sf.tin && Array.isArray(sf.tin.pts) && Array.isArray(sf.tin.faces)) {
       const tp = sf.tin.pts.slice(0, 5e6).map(xyz);
       const tf = sf.tin.faces.slice(0, 1e7).filter((f) => Array.isArray(f) && f.length === 3 && f.every((i) => Number.isInteger(i) && i >= 0 && i < tp.length));
-      s.surface.tin = { pts: tp, faces: tf };
+      const sourceVertical = cleanTinVerticalSource(sf.tin.sourceVertical);
+      s.surface.tin = { pts: tp, faces: tf, ...(sourceVertical ? { sourceVertical } : {}) };
       if (sf.tin.from === 'grid' || sf.tin.from === 'ifc') s.surface.tin.from = sf.tin.from;   // 'ifc': 0.7.1 71.24 (ifc-civil-read.js)   // GIS: a grid TIN made from an elevation grid (gis-terrain-ui.js)
     }
     // Slice 3: the other surfaces (older files: none); each needs a TIN with a face
@@ -1318,8 +1349,9 @@ export class Project {
       const tp = x.tin.pts.slice(0, 5e6).map(xyz);
       const tf = x.tin.faces.slice(0, 1e7).filter((f) => Array.isArray(f) && f.length === 3 && f.every((i) => Number.isInteger(i) && i >= 0 && i < tp.length));
       if (!tf.length) return null;
+      const sourceVertical = cleanTinVerticalSource(x.tin.sourceVertical);
       const bl = list(x.breaklines, (b) => { const q = list(b?.pts, xyz, 1e6); return q.length >= 2 ? { name: str(b.name, 120), pts: q } : null; }, 1e5), bd = list(x.boundary, xy, 1e6);
-      return { id: /^ts\d+$/.test(String(x.id)) ? String(x.id) : null, name: (typeof x.name === 'string' ? str(x.name, 120).trim() : '') || t('lx.def.surface'), ...(typeof x.desc === 'string' && x.desc.trim() ? { desc: str(x.desc, 200).trim() } : {}), ...(x.gradingFamily === true && tp.length <= MAX_GRADING_TIN_POINTS && tf.length <= MAX_GRADING_TIN_FACES ? { gradingFamily: true } : {}), tin: { pts: tp, faces: tf }, ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
+      return { id: /^ts\d+$/.test(String(x.id)) ? String(x.id) : null, name: (typeof x.name === 'string' ? str(x.name, 120).trim() : '') || t('lx.def.surface'), ...(typeof x.desc === 'string' && x.desc.trim() ? { desc: str(x.desc, 200).trim() } : {}), ...(x.gradingFamily === true && tp.length <= MAX_GRADING_TIN_POINTS && tf.length <= MAX_GRADING_TIN_FACES ? { gradingFamily: true } : {}), tin: { pts: tp, faces: tf, ...(sourceVertical ? { sourceVertical } : {}) }, ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
     }, MAX_MORE_SURFACES);
     { const seen = new Set(); for (const x of ms) { if (x.id && seen.has(x.id)) x.id = null; if (x.id) seen.add(x.id); } }   // ids given once the sequence is past every kept id (below)
     if (ms.length) s.moreSurfaces = ms;

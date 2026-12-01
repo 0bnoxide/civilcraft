@@ -131,6 +131,54 @@ try {
     ok(!rp.kept && !pair.state.moreSurfaces && pair.ifcRefs.filter((x) => x.cls === 'surface').length === 3 && !pair.undoStack.length, 'keep: false: all three shown as reference, the project unchanged', rp);
   }
 
+  section('vertical datum declarations stay with separately imported TINs in each native save form');
+  const importDatum = (name, z, datum) => {
+    const source = site();
+    source.state.surface.name = name;
+    source.state.crs = { code: 26912, name: 'Synthetic metric grid', unit: 'm' };
+    source.state.surface.tin = {
+      pts: [[500000, 4430000], [500010, 4430000], [500000, 4430010], [500010, 4430010]].map(([x, y]) => ({ x, y, z })),
+      faces: [[0, 1, 2], [1, 3, 2]],
+    };
+    const { text } = IW.writeCivilIfc(IM.civilIfcModel(source), { schema: 'IFC4X3_ADD2', now: NOW });
+    const declared = text.replace(/(IFCPROJECTEDCRS\((?:'[^']*'|\$),(?:'[^']*'|\$),(?:'[^']*'|\$),)\$/i,
+      (_, prefix) => prefix + "'" + datum + "'");
+    if (declared === text) throw new Error('The synthetic IFC is missing its projected CRS');
+    return RD.readCivilIfc(new TextEncoder().encode(declared), { units: 'm' });
+  };
+  const datumProject = new PJ.Project();
+  datumProject.state.units = 'm';
+  RD.applyIfcImport(datumProject, importDatum('Datum base', 100, 'NAVD88'), { eg: 0, refs: false, file: 'datum-base.ifc' });
+  RD.applyIfcImport(datumProject, importDatum('Datum proposal', 101, 'NGVD29'), { refs: false, file: 'datum-proposal.ifc' });
+  // The final character uses two UTF-16 code units but still counts as one IFC character.
+  const datumPrefix = 'D'.repeat(254);
+  const fullDatum = datumPrefix + '\u{20000}';
+  const fullDatumIfc = importDatum('Full-length IFC datum', 101, datumPrefix + '\\X4\\00020000\\X0\\');
+  RD.applyIfcImport(datumProject, fullDatumIfc, { refs: false, file: 'full-datum.ifc' });
+  const markedDatumIfc = importDatum('IFC datum with direction mark', 101, 'NGVD29\\X2\\200E\\X0\\');
+  RD.applyIfcImport(datumProject, markedDatumIfc, { refs: false, file: 'marked-datum.ifc' });
+  const namedDatums = ({ state }) => [state.surface, ...state.moreSurfaces]
+    .map(({ name, tin }) => [name, tin.sourceVertical?.verticalDatum]);
+  const expectedDatums = JSON.stringify([
+    ['Datum base', 'NAVD88'], ['Datum proposal', 'NGVD29'],
+    ['Full-length IFC datum', fullDatum], ['IFC datum with direction mark', 'NGVD29\u200E'],
+  ]);
+  ok(JSON.stringify(namedDatums(datumProject)) === expectedDatums, 'separate imports keep their own source declarations');
+  const { writePair, readNative } = await mod('ifc-native.js');
+  const datumPair = await writePair(datumProject, { now: NOW, stem: 'datum-test' });
+  const partner = (await readNative(new TextEncoder().encode(datumPair.ifcText))).native;
+  for (const [name, json] of [['native JSON', datumPair.jsonText], ['embedded IFC JSON', partner.jsonText]]) {
+    const back = PJ.Project.fromJSON(JSON.parse(json)).project;
+    ok(JSON.stringify(namedDatums(back)) === expectedDatums, name + ' preserves the datum on each named TIN', namedDatums(back));
+  }
+  const legacy = JSON.parse(datumPair.jsonText);
+  delete legacy.surface.tin.sourceVertical;
+  legacy.moreSurfaces[0].tin.sourceVertical = { verticalDatum: 29 };
+  legacy.landXmlSource = { file: 'legacy.xml', verticalDatum: 'NAVD88' };
+  const unknown = PJ.Project.fromJSON(legacy).project;
+  ok(!('sourceVertical' in unknown.state.surface.tin) && !('sourceVertical' in unknown.state.moreSurfaces[0].tin),
+    'missing and invalid per-TIN declarations remain unknown despite a document-level declaration');
+
   section('a project with no other surfaces writes what it did before');
   const p0 = site(), m0 = IM.civilIfcModel(p0);
   ok(m0.surfaces.length === 1 && m0.surfaces[0].key === 'eg', 'only the existing ground');
