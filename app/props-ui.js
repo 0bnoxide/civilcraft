@@ -107,6 +107,7 @@ export function mountProps(ctx) {
       out.push(el('h3', { className: 'cv-h3' }, t('cv.props.moresurf')), el('p', { className: 'cv-note' },
         t(s.moreSurfaces.some((x) => x.gradingFamily) ? 'fl.family.surfaces.note' : 'cv.props.moresurf.note')));
       out.push(el('ul', { className: 'cv-plainlist', 'data-more-surfaces': '' }, ...s.moreSurfaces.map((x) => el('li', {}, x.name, ' · ', t('cv.props.moresurf.row', { n: x.tin?.faces?.length || 0, count: num(x.tin?.faces?.length || 0) }), ' ',
+        ...(x.gradingFamily ? [] : [el('button', { type: 'button', className: 'cv-linkbtn', 'data-use-surface': x.id, 'aria-label': t('cv.props.moresurf.use.of', { name: x.name }), onclick: () => useSurface(x.id) }, t('cv.props.moresurf.use')), ' ']),
         el('button', { type: 'button', className: 'cv-x', 'data-remove-surface': x.id, 'aria-label': t('cv.props.moresurf.remove.of', { name: x.name }), onclick: () => ctx.project.removeOtherSurface(x.id) }, el('i', { className: 'bi bi-x', 'aria-hidden': 'true' }))))));
       out.push(el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-compare-tins': '', onclick: compareSurfaces }, t('cv.tin.title'))));
     }
@@ -121,6 +122,13 @@ export function mountProps(ctx) {
     if (s.network) out.push(...networkBlock());
     if (!s.alignments.length && !s.pads.length && !s.network) out.push(el('p', { className: 'cv-note' }, t('cv.props.empty')));
     ui.props.replaceChildren(...out);
+  }
+
+  function useSurface(id) {
+    const r = ctx.project.useOtherSurface(id);
+    if (r.problem) { if (r.problem !== 'none') say(t('cv.surf.use.' + r.problem)); return; }
+    say([t(r.was ? 'cv.surf.use.done' : 'cv.surf.use.done.new', { name: r.name, was: r.was }), r.families ? t('cv.surf.use.families', { n: r.families, count: num(r.families) }) : '',
+      r.lines ? t('cv.surf.use.lines', { name: r.name }) : ''].filter(Boolean).join(' '));
   }
 
   function compareSurfaces() {

@@ -685,6 +685,15 @@
     "cv.props.moresurf.note": "Note under that heading.",
     "cv.props.moresurf.row": "After a surface's name in that list; {count} = its number of triangles (plural by {n}).",
     "cv.props.moresurf.remove.of": "Accessible name of the button that removes one of those surfaces; {name} = the surface.",
+    "cv.props.moresurf.use": "Button on a row of that list: make this surface the existing ground (the current existing ground takes its place in the list).",
+    "cv.props.moresurf.use.of": "Accessible name of that button; {name} = the surface.",
+    "cv.undo.surf.use": "Undo step name: one of the other surfaces is made the existing ground; {name} = that surface.",
+    "cv.surf.use.done": "Status after that swap; {name} = the new existing ground, {was} = the old one, now in the list.",
+    "cv.surf.use.done.new": "Status after that swap when there was no existing ground before; {name} = the new existing ground.",
+    "cv.surf.use.families": "Added to that status; {count} = grading families that were run on the old ground (plural by {n}).",
+    "cv.surf.use.lines": "Added to that status when the existing ground was built from the survey points and the new surface had breaklines or a boundary of its own; {name} = the new existing ground.",
+    "cv.surf.use.live": "Status when the swap is refused in Studio Live (every window there builds the ground from the points).",
+    "cv.surf.use.rebuilding": "Status when the swap is refused because the surface of a big project is still being rebuilt in the background.",
     "cv.lx.surfaces.kept": "Note after opening a LandXML file with several surfaces; {name} = the one opened as the existing ground, {n} = how many more were kept.",
     "cv.lx.surfaces.dropped": "Note after opening a LandXML file with more surfaces than are kept; {n} = how many were not opened.",
     "cv.lx.surfaces.notin": "Note after opening a LandXML file whose other surfaces have no triangles (no TIN definition); {n} = how many.",
@@ -4289,6 +4298,18 @@
     "other": "{count} triangles"
   },
   "cv.props.moresurf.remove.of": "Remove surface \"{name}\"",
+  "cv.props.moresurf.use": "Use as existing ground",
+  "cv.props.moresurf.use.of": "Use \"{name}\" as the existing ground",
+  "cv.undo.surf.use": "Use \"{name}\" as existing ground",
+  "cv.surf.use.done": "\"{name}\" is now the existing ground and \"{was}\" is kept under Other surfaces. Contours, profiles, sections and volumes follow the new ground. Elevations already set from the old ground (draped feature lines, design profiles, pads) are unchanged.",
+  "cv.surf.use.done.new": "\"{name}\" is now the existing ground. Contours, profiles, sections and volumes follow it.",
+  "cv.surf.use.families": {
+    "one": "1 grading family was run on the old ground: run it again to grade to the new one.",
+    "other": "{count} grading families were run on the old ground: run them again to grade to the new one."
+  },
+  "cv.surf.use.lines": "The breaklines and boundary of \"{name}\" were not brought over: the ground keeps its own drawn ones, so Rebuild from points still works.",
+  "cv.surf.use.live": "Leave Studio Live to change the existing ground.",
+  "cv.surf.use.rebuilding": "The surface is still being rebuilt in the background. Try again when it is done.",
   "cv.lx.surfaces.kept": {
     "one": "Opened \"{name}\" as the existing ground; 1 more surface was kept and will be exported.",
     "other": "Opened \"{name}\" as the existing ground; {n} more surfaces were kept and will be exported."
