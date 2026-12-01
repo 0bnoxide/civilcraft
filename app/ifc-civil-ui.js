@@ -121,6 +121,7 @@ export function installIfc(ctx) {
       const basis = {
         generation: p.documentGeneration, mapped: !!r.georef, convertedUnit: r.units === 'm' ? 'm' : r.foot,
         geodeticDatum: r.georef?.geodeticDatum, verticalDatum: r.georef?.verticalDatum,
+        projection: r.georef?.projection, zone: r.georef?.zone,
         coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
       };
       const sources = (p.tinVolumeSources ||= new WeakMap());

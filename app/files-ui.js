@@ -141,7 +141,8 @@ export function mountFiles(ctx) {
         notes.push(t('cv.lx.surfaces.kept', { name: s0.name, n: kept.length }));
       }
       if (s0.faces.length || kept.length) {
-        const basis = { generation: p.documentGeneration, linearUnit: d.linearUnit, coordinateSystem: d.coordinateSystem, verticalDatum: source?.verticalDatum };
+        const basis = { generation: p.documentGeneration, linearUnit: d.linearUnit, coordinateSystem: d.coordinateSystem,
+          verticalDatum: source?.verticalDatum, verticalCoordinateSystemName: source?.verticalCoordinateSystemName };
         p.tinVolumeSources = new WeakMap();
         for (const { tin } of [p.state.surface, ...(p.state.moreSurfaces || [])]) if (tin) p.tinVolumeSources.set(tin, basis);
       }
