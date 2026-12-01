@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 // Slice 3 (D3): every named TIN in a LandXML file survives a round trip. The first surface is the existing ground; the
 // others are kept (state.moreSurfaces), saved in the project file, written back as Surface elements with their source data,
-// and can be removed (one undo step). Their TINs stay out of the undo history and Live snapshots. Synthetic fixture inline.
+// and can be removed or made the existing ground (one undo step each). Their TINs stay out of the undo history and Live snapshots. Synthetic fixture inline.
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
@@ -164,6 +164,64 @@ try {
   const bs = bad.state.moreSurfaces || [];
   ok(bs.length === 1 && bs[0].name === t('lx.def.surface') && bs[0].tin.faces.length === 8, 'bad entries and faces dropped, a missing name is given one', bs.map((x) => [x.name, x.tin.faces.length]));
   ok(!('moreSurfaces' in PJ.Project.fromJSON(JSON.parse(JSON.stringify({ ...raw, moreSurfaces: 'x' }))).project.state), 'a list that is not a list is ignored');
+
+  section('use another surface as the existing ground');
+  {
+    const u = reopen(p), at = (q) => q.eg().surface?.elevationAt(E0 + 100, N0 + 100);
+    const [fgId, datumId] = u.state.moreSurfaces.map((x) => x.id);
+    const zs = (q) => JSON.stringify(q.contours().map((c) => c.z));
+    const c0 = zs(u), steps = u.undoStack.length;
+    const r = u.useOtherSurface(fgId);
+    ok(r.name === 'FG Top' && r.was === 'EG' && r.families === 0 && !r.lines && u.undoStack.length === steps + 1, 'one undo step', { r, steps: u.undoStack.length });
+    ok(u.state.surface.name === 'FG Top' && Math.abs(at(u) - 3102) < 1e-9, 'FG Top is the existing ground (a TIN the same size as the old one)', at(u));
+    ok(zs(u) !== c0, 'the contours follow it', zs(u).slice(0, 80));
+    ok(u.state.surface.breaklines[0]?.name === 'Crest' && u.state.surface.boundary?.length === 4, 'with its own breakline and boundary');
+    const ms = u.state.moreSurfaces;
+    ok(JSON.stringify(ms.map((x) => x.name)) === JSON.stringify(['EG', 'Datum']) && ms[0].id !== fgId && /^ts\d+$/.test(ms[0].id) && ms[0].tin.faces.length === 8, 'the old ground takes its place in the list, under a new id', ms.map((x) => [x.id, x.name]));
+    ok(Math.abs(u.otherSurfaces(ms[0].id)[0].surface.elevationAt(E0 + 100, N0 + 100) - 3002) < 1e-9, 'with its own elevations');
+    ok(JSON.stringify(names(LX.readLandXml(exportOf(u)))) === JSON.stringify(['FG Top', 'EG', 'Datum']), 'the export writes the new ground first');
+    const back2 = reopen(u);
+    ok(back2.state.surface.name === 'FG Top' && Math.abs(at(back2) - 3102) < 1e-9 && JSON.stringify(back2.state.moreSurfaces.map((x) => [x.name, x.tin.faces.length])) === JSON.stringify([['EG', 8], ['Datum', 8]]), 'save and reopen keep the swap', back2.state.moreSurfaces.map((x) => x.name));
+    u.undo();
+    ok(u.state.surface.name === 'EG' && Math.abs(at(u) - 3002) < 1e-9 && zs(u) === c0, 'undo brings the old ground back', at(u));
+    ok(JSON.stringify(u.state.moreSurfaces.map((x) => [x.id, x.name, x.tin?.faces?.length, x.breaklines?.length || 0])) === JSON.stringify([[fgId, 'FG Top', 8, 1], [datumId, 'Datum', 8, 0]]), 'and FG Top to the list with its TIN and breakline', u.state.moreSurfaces.map((x) => [x.id, x.name, x.tin?.faces?.length]));
+    u.redo();
+    ok(u.state.surface.name === 'FG Top' && Math.abs(at(u) - 3102) < 1e-9 && u.state.moreSurfaces[0].tin?.faces.length === 8, 'redo swaps again, both TINs intact', u.state.moreSurfaces.map((x) => x.tin?.faces?.length));
+    ok(u.useOtherSurface(u.state.moreSurfaces[1].id).was === 'FG Top' && Math.abs(at(u) - 2992) < 1e-9 && JSON.stringify(u.state.moreSurfaces.map((x) => x.name)) === JSON.stringify(['EG', 'FG Top']), 'a second swap: Datum in, FG Top out');
+    u.undo(); u.undo();
+    ok(u.state.surface.name === 'EG' && Math.abs(at(u) - 3002) < 1e-9 && u.state.moreSurfaces.every((x) => x.tin?.faces.length === 8), 'two undos: back where it started');
+    ok(u.useOtherSurface('ts999').problem === 'none', 'no such surface: refused');
+  }
+  {
+    // the existing ground built from points, with a drawn breakline; a grading family targets FG Top, another was run on the ground
+    const q = reopen(p);
+    q.state.surface.tin = null;
+    q.setPoints([[0, 0], [200, 0], [0, 200], [200, 200], [100, 100]].map(([dx, dy], i) => ({ n: String(i + 1), x: E0 + dx, y: N0 + dy, z: 5000 + (dx + dy) / 100, d: 'GR' })));
+    q.state.surface.breaklines = [{ name: 'Drawn', pts: [{ x: E0, y: N0 + 100, z: 5001 }, { x: E0 + 200, y: N0 + 100, z: 5003 }] }];
+    const fgId = q.state.moreSurfaces[0].id;
+    q.state.gradingFamilies = [{ v: 1, id: 'f1', recipe: { targetId: fgId }, run: null }, { v: 1, id: 'f2', recipe: { targetId: 'eg' }, run: { recipe: { targetId: 'eg' } } }];
+    q.undoStack = [];
+    const z0 = q.eg().surface.elevationAt(E0 + 100, N0 + 100);
+    const r = q.useOtherSurface(fgId);
+    ok(r.was === 'EG' && r.families === 1 && r.lines === true, 'counts the family run on the old ground, says the lines stayed', r);
+    ok(q.state.gradingFamilies[0].recipe.targetId === 'eg' && q.state.gradingFamilies[1].recipe.targetId === 'eg', 'the family that targeted FG Top now targets the existing ground');
+    ok(q.state.surface.tin?.faces.length === 8 && Math.abs(q.eg().surface.elevationAt(E0 + 100, N0 + 100) - 3102) < 1e-9, 'FG Top is the ground');
+    ok(q.points.length === 5 && q.state.surface.breaklines[0]?.name === 'Drawn' && !q.state.surface.boundary, 'the points and the drawn breakline stay');
+    const copy = q.state.moreSurfaces[0];
+    ok(copy.name === 'EG' && copy.tin.faces.length > 0 && Math.abs(q.otherSurfaces(copy.id)[0].surface.elevationAt(E0 + 100, N0 + 100) - z0) < 1e-9 && copy.breaklines?.[0]?.name === 'Drawn' && copy.breaklines !== q.state.surface.breaklines, 'the point ground is kept as a TIN copy, with a copy of its breakline', { faces: copy.tin.faces.length, z0 });
+    ok(reopen(q).state.moreSurfaces[0].tin.faces.length === copy.tin.faces.length, 'and saved with the project');
+    q.setTin('rebuild', null);
+    ok(Math.abs(q.eg().surface.elevationAt(E0 + 100, N0 + 100) - z0) < 1e-9, 'Rebuild from points gives the point ground back');
+    q.undo(); q.undo();
+    ok(q.state.surface.tin === null && Math.abs(q.eg().surface.elevationAt(E0 + 100, N0 + 100) - z0) < 1e-9 && q.state.gradingFamilies[0].recipe.targetId === fgId && q.state.moreSurfaces[0].id === fgId, 'undo: built from the points again, the family retargeted back');
+
+    const live = LV.createLive(() => q);
+    live.bind({ on() {}, undoStack: [], redoStack: [], localChange() {} });
+    ok(q.useOtherSurface(fgId).problem === 'live' && q.state.moreSurfaces[0].id === fgId, 'refused in Studio Live');
+    live.unbind();
+    q.state.moreSurfaces[1].gradingFamily = true;
+    ok(q.useOtherSurface(q.state.moreSurfaces[1].id).problem === 'none', "a grading family's own surface is not offered");
+  }
 } catch (e) {
   fail++;
   console.log('  FAIL threw: ' + (e.stack || e));
