@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-import { samples } from './feature-grade.js';
+import { planLength, samples } from './feature-grade.js';
 import { cutSection } from './terrain-section.js';
 import { cleanText } from './project-rows.js';
 
@@ -15,23 +15,31 @@ const xyz = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.i
 const positive = (x) => Number.isFinite(x) && x > 0;
 const familyTargetId = (id) => id === 'eg' || /^ts\d+$/.test(id);
 
+function validRange({ from, to }, length = Infinity) {
+  return (from == null || (Number.isFinite(from) && from >= 0))
+    && (to == null || (Number.isFinite(to) && to <= length))
+    && (to ?? length) - (from ?? 0) > XY_EPS;
+}
+
 export function cleanGradingRecipe(input) {
   if (!input || typeof input.name !== 'string') return null;
-  const { targetId, side, steps, cut, fill } = input;
+  const { targetId, side, steps, cut, fill, from, to } = input;
   const name = cleanText(input.name, 120).trim();
   if (!name || typeof targetId !== 'string' || !familyTargetId(targetId) || (side !== 1 && side !== -1)
-    || !positive(cut) || !positive(fill) || !Array.isArray(steps) || !steps.length || steps.length > MAX_GRADING_STEPS) return null;
+    || !positive(cut) || !positive(fill) || !Array.isArray(steps) || !steps.length || steps.length > MAX_GRADING_STEPS || !validRange(input)) return null;
   for (const step of steps) {
     if (!step || !positive(step.width) || step.width <= XY_EPS
       || (step.mode !== 'slope' && step.mode !== 'delta') || !Number.isFinite(step.value)) return null;
   }
-  return { name, targetId, side, steps: steps.map(({ width, mode, value }) => ({ width, mode, value })), cut, fill };
+  return { name, targetId, side, steps: steps.map(({ width, mode, value }) => ({ width, mode, value })), cut, fill,
+    ...(from == null ? {} : { from }), ...(to == null ? {} : { to }) };
 }
 
-export function gradingParentProblem(parent) {
+export function gradingParentProblem(parent, input) {
   if (!Array.isArray(parent?.pts) || parent.closed || parent.pts.length < 2 || parent.pts.some((p) => !xyz(p) || p.b)) return 'parent';
   if (parent.pts.length > MAX_STATIONS) return 'stations';
   if (parent.pts.some((p, i, pts) => i && Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) <= XY_EPS)) return 'fold';
+  if ((input?.from != null || input?.to != null) && !validRange(input, planLength(parent))) return 'range';
   return null;
 }
 
@@ -41,15 +49,17 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const sameElevation = (a, b, tolerance = Z_EPS) => Number.isFinite(a) && Math.abs(a - b) <= tolerance;
 
 export function buildGradingFamily(parent, recipe, ground) {
-  const result = { problem: gradingParentProblem(parent), offsets: [], ties: [], tin: null };
+  const result = { problem: gradingParentProblem(parent, recipe), offsets: [], ties: [], tin: null };
   if (result.problem) return result;
-  const vertices = samples(parent).map(({ d, x, y, z, nx, ny, m, sharp }) =>
+  const { from, to } = recipe;
+  const vertices = samples(parent, { from, to }).map(({ d, x, y, z, nx, ny, m, sharp }) =>
     ({ d, x, y, z, dx: recipe.side * nx * m, dy: recipe.side * ny * m, sharp }));
-  if (vertices.length !== parent.pts.length || vertices.some((v) => v.sharp)) return { ...result, problem: 'fold' };
+  if (vertices.length < 2 || (from == null && to == null && vertices.length !== parent.pts.length)
+    || vertices.some((v) => v.sharp)) return { ...result, problem: 'fold' };
 
   const stations = [vertices[0]];
-  // shortcut: fixed station spacing at 1/40 of the parent length. Add spacing controls when families need denser ties.
-  const spacing = vertices.at(-1).d / 40;
+  // shortcut: fixed spacing at 1/40 of the modeled span. Add spacing controls when families need denser ties.
+  const spacing = (vertices.at(-1).d - vertices[0].d) / 40;
   for (let i = 1; i < vertices.length; i++) {
     const a = vertices[i - 1], b = vertices[i];
     const count = Math.max(1, Math.ceil((b.d - a.d) / spacing - 1e-9));

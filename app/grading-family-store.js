@@ -65,7 +65,7 @@ export function previewGradingFamily(project, id, input, maxSurfaces, maxFeature
   const recipe = cleanGradingRecipe(input);
   const parents = state.features.filter((f) => f.id === id);
   const parent = parents.length === 1 && !isGradingOutput(state, id) ? parents[0] : null;
-  const parentProblem = gradingParentProblem(parent);
+  const parentProblem = gradingParentProblem(parent, input);
   let preview, plan;
   if (!recipe || parentProblem) preview = failedPreview(parentProblem || 'numbers');
   else {

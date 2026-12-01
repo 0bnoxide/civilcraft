@@ -283,4 +283,95 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', recipe)).problem, null);
 }
 
+{
+  const [start, manual] = file().features;
+  let p = open(file({ features: [{ ...start, pts: [xyz(0, 0, 104), xyz(20, 0, 108)] }, manual] }));
+  const whole = p.previewGradingFamily('f1', recipe);
+  assert.equal(whole.problem, null);
+  assert.deepEqual(p.previewGradingFamily('f1', { ...recipe, from: 0, to: 20 }), whole, 'explicit full limits match a legacy recipe');
+  assert.equal(p.applyGradingFamily(whole).problem, null);
+  const original = stateOf(p), oldRun = p.gradingFamily('f1').run;
+  assert.equal(oldRun.recipe.from, undefined);
+  assert.equal(oldRun.recipe.to, undefined);
+
+  const limited = { ...recipe, from: 5, to: 15 };
+  const preview = p.previewGradingFamily('f1', limited);
+  assert.equal(preview.problem, null);
+  assert.deepEqual(stateOf(p), original, 'partial preview is read-only');
+  assert.deepEqual([preview.ties[0].station, preview.ties.at(-1).station], [5, 15]);
+  assert.equal(preview.ties.length, 41, 'the requested span is sampled evenly');
+  assert.ok(preview.tin.pts.every((v) => v.x >= 5 && v.x <= 15), 'all mesh vertices stay between both caps on the straight parent');
+  near(preview.offsets[0][0].z, 104.8); // parent 105, then 4 m at -5%
+  near(preview.offsets[1].at(-1).z, 107.8); // parent 107, then -0.2 m and +1 m
+  near(preview.ties[0].point.y, -18.6); // starts at y=-7, then 2H:1V down 5.8 m
+  near(preview.ties.at(-1).point.y, -22.6);
+  assert.equal(p.saveGradingFamily('f1', limited).problem, null);
+  assert.deepEqual(p.gradingFamily('f1').run, oldRun, 'Save recipe leaves the full-range run intact');
+  assert.equal(p.applyGradingFamily(preview).problem, 'stale');
+  assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', limited)).problem, null);
+  const run = p.gradingFamily('f1').run;
+  assert.equal(run.surface.id, oldRun.surface.id);
+  assert.deepEqual(run.offsets.map((f) => f.id), oldRun.offsets.map((f) => f.id));
+  assert.equal(run.daylight.id, oldRun.daylight.id);
+  assert.deepEqual(p.state.surface, original.surface, 'existing ground is retained');
+  assert.deepEqual(p.state.features.slice(0, 2), original.features.slice(0, 2), 'parent and manual line are retained');
+
+  const proposal = () => p.otherSurfaces(run.surface.id)[0].surface;
+  assert.equal(proposal().elevationAt(4.99, -4), null);
+  near(proposal().elevationAt(5, -4), 104.8);
+  near(proposal().elevationAt(15, -7), 107.8);
+  assert.equal(proposal().elevationAt(15.01, -4), null);
+  p.undo();
+  near(proposal().elevationAt(4, -4), 104.6);
+  assert.deepEqual(p.gradingFamily('f1').run, oldRun);
+  p.redo();
+  assert.equal(proposal().elevationAt(4, -4), null);
+  p = open(saved(p));
+  assert.deepEqual(p.gradingFamily('f1').recipe, limited);
+  assert.deepEqual(p.gradingFamily('f1').run, run);
+  assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', limited)).changed, false, 'reopening and rerunning keeps the same outputs');
+  assert.equal(p.state.features.length, 5);
+  assert.equal(p.state.moreSurfaces.length, 2);
+
+  const beforeInvalid = stateOf(p);
+  for (const bounds of [{ from: -1 }, { to: 0 }, { from: 15, to: 5 }, { from: 10, to: 10 }, { to: 20.01 }, { from: 20 }, { to: NaN }]) {
+    const invalid = { ...recipe, ...bounds };
+    const denied = p.previewGradingFamily('f1', invalid);
+    assert.equal(denied.problem, 'range');
+    assert.equal(denied.tin, null);
+    assert.equal(p.applyGradingFamily(denied).problem, 'range');
+    assert.equal(p.saveGradingFamily('f1', invalid).problem, 'range');
+  }
+  assert.deepEqual(stateOf(p), beforeInvalid);
+  p.change('Shorten the parent', (s) => { s.features[0].pts[1].x = 12; });
+  p = open(saved(p));
+  assert.deepEqual(p.gradingFamily('f1').recipe, limited, 'keep the saved bounds for correction after a parent edit');
+  assert.equal(p.previewGradingFamily('f1', limited).problem, 'range', 'bounds beyond a shortened parent do not silently clamp');
+}
+
+{
+  const bent = open(file({ features: [{ ...file().features[0], pts: [xyz(0, 0, 104), xyz(20, 0, 104), xyz(20, 20, 108)] }] }));
+  const design = { ...recipe, steps: [{ width: 2, mode: 'delta', value: 0 }] };
+  const before = bent.previewGradingFamily('f1', { ...design, to: 20 });
+  const after = bent.previewGradingFamily('f1', { ...design, from: 20 });
+  const both = bent.previewGradingFamily('f1', { ...design, from: 8, to: 32 });
+  assert.equal(before.problem, null);
+  assert.equal(after.problem, null);
+  assert.equal(both.problem, null);
+  assert.deepEqual([before.ties[0].station, before.ties.at(-1).station], [0, 20]);
+  assert.deepEqual([after.ties[0].station, after.ties.at(-1).station], [20, 40]);
+  assert.deepEqual(before.offsets[0].at(-1), xyz(20, -2, 104), 'end at a vertex uses the incoming segment normal');
+  assert.deepEqual(after.offsets[0][0], xyz(22, 0, 104), 'start at a vertex uses the outgoing segment normal');
+  const corner = both.ties.findIndex((tie) => tie.station === 20);
+  assert.ok(corner > 0);
+  near(both.offsets[0][corner].x, 22);
+  near(both.offsets[0][corner].y, -2);
+  near(both.offsets[0].at(-1).z, 106.4);
+
+  const local = open(file({ surface: { name: 'Middle-only EG', tin: ground([5, 15]) } }));
+  assert.equal(local.previewGradingFamily('f1', recipe).problem, 'ties');
+  assert.equal(local.previewGradingFamily('f1', { ...recipe, from: 7, to: 13 }).problem, null,
+    'ground beyond the selected extent does not affect its ties');
+}
+
 console.log('Saved grading families: deterministic preview, signed offsets, exact ties, NoData, apply, ownership, undo and reopen passed.');
