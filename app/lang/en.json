@@ -699,7 +699,14 @@
     "cv.lx.surfaces.notin": "Note after opening a LandXML file whose other surfaces have no triangles (no TIN definition); {n} = how many.",
     "ifc.in.kept": "Said after an IFC import, after ifc.in.done; {n} = how many of the file's other surfaces were kept as the project's other surfaces.",
     "ifc.in.kept.full": "Said after an IFC import when the project had no room for more surfaces; {n} = how many were not kept, {max} = the most a project keeps.",
-    "ifc.in.kept.dup": "Said after an IFC import; {n} = how many of the file's surfaces were skipped because the project already has a surface with that name (the same file opened again).",
+    "ifc.in.kept.dup": "Said after an IFC import; {n} = how many of the file's surfaces were skipped because the file holds another surface with that name.",
+    "ifc.in.updated": "Said after an IFC import; {names} = the project's other surfaces (quoted, comma-separated) that the file's surfaces of the same name but other geometry replaced.",
+    "ifc.in.families": "Added after ifc.in.updated; {count} = grading families that were run on an earlier version of an updated surface (plural by {n}).",
+    "ifc.in.same": "Said after an IFC import; {names} = the file's surfaces (quoted, comma-separated) that the project already has with the same name and geometry, so were left as they were.",
+    "ifc.in.egdiff": "Said after an IFC import; {name} = a surface in the file with the existing ground's name but other geometry; the existing ground is never changed this way.",
+    "ifc.in.graded": "Said after an IFC import; {names} = the file's surfaces (quoted, comma-separated) whose name is a grading family's output surface in the project, which is never overwritten.",
+    "ifc.in.live": "Said after an IFC import in Studio Live; {names} = surfaces (quoted, comma-separated) that changed in the file but were not updated, as Studio Live does not send surfaces.",
+    "ifc.in.eg.differs": "Note in the IFC import dialog; {name} = the project's existing ground, which the file also has, with other geometry.",
     "cv.undo.prof.use": "Undo step name: another of the alignment's design profiles is made the one it is designed with; {name} = that profile.",
     "cv.prof.more.h": "Heading over an alignment's other design profiles (kept from a file, exported, not used for design).",
     "cv.prof.more.note": "Note under that heading.",
@@ -6790,9 +6797,19 @@
     "other": "{n} more surfaces were not kept: a project keeps at most {max} other surfaces."
   },
   "ifc.in.kept.dup": {
-    "one": "1 surface was skipped: the project already has a surface with its name.",
-    "other": "{n} surfaces were skipped: the project already has surfaces with their names."
+    "one": "1 surface was skipped: the file has another surface with its name.",
+    "other": "{n} surfaces were skipped: the file has other surfaces with their names."
   },
+  "ifc.in.updated": "Updated from the file: {names}.",
+  "ifc.in.families": {
+    "one": "1 grading family was run on an earlier version of an updated surface: run it again to grade to the new one.",
+    "other": "{count} grading families were run on an earlier version of an updated surface: run them again to grade to the new one."
+  },
+  "ifc.in.same": "Unchanged: {names}.",
+  "ifc.in.egdiff": "The file's \"{name}\" differs from the existing ground, which was kept. To use it, import the file again and choose it as the existing ground.",
+  "ifc.in.graded": "Not overwritten, as the project's surfaces with these names are grading family results: {names}.",
+  "ifc.in.live": "Changed in the file but not updated in Studio Live: {names}. Leave Studio Live to update them.",
+  "ifc.in.eg.differs": "\"{name}\" in this file differs from the project's existing ground. Choose it above to make it the existing ground.",
   "ifc.in.crs": "The file is placed in {crs}: set the same coordinate system under GIS › Coordinates if the project has none.",
   "ifc.in.foot": "The file is in {file}; its lengths were converted to the project's {project} (2 parts per million).",
   "ifc.in.none": "{file} has no alignment, surface or element CivilCraft can show.",
