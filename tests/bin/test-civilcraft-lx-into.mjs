@@ -153,6 +153,10 @@ test("a revised vertical curve radius, or another profile added, is not taken as
   assert.ok(near(cl().pvis[1].R, 1000 / M), 'design profile unchanged');
   v = await open(prof(2000, '<ProfAlign name="CL alt"><PVI>0 4</PVI><PVI>100 9</PVI></ProfAlign>'));
   assert.deepEqual(v.res.alSame, ['CL']);
+  // reverted to the design profile's geometry: the revision of that name is replaced, the design profile untouched
+  v = await open(prof(1000, '<ProfAlign name="CL alt"><PVI>0 4</PVI><PVI>100 9</PVI></ProfAlign>'));
+  assert.deepEqual(v.res.alProfiles, ['CL']);
+  assert.ok(near(cl().moreProfiles[0].pvis[1].R, 1000 / M) && near(cl().pvis[1].R, 1000 / M));
 });
 
 test('a project without work opens the file as a new project, as before', async () => {
