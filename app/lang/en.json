@@ -6802,7 +6802,7 @@
     "other": "{n} surfaces were skipped: the file has other surfaces with their names."
   },
   "ifc.in.updated": "Updated from the file: {names}.",
-  "ifc.in.ambiguous": "Skipped ambiguous surface matches for {names}. Each name occurs more than once in the project or the IFC.",
+  "ifc.in.ambiguous": "Skipped ambiguous surface matches for {names}. Multiple saved or imported surfaces match the same name under the project's naming rules.",
   "ifc.in.families": {
     "one": "1 grading family was run on an earlier version of an updated surface: run it again to grade to the new one.",
     "other": "{count} grading families were run on an earlier version of an updated surface: run them again to grade to the new one."

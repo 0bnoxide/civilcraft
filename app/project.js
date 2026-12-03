@@ -117,6 +117,11 @@ import { cleanIdsRecord, idsTextStore } from './ids/record.js';   // 0.7.1 71.25
 export const MAX_MORE_PROFILES = 20;
 /** Slice 3: the most other surfaces (TINs) a project keeps besides its existing ground. */
 export const MAX_MORE_SURFACES = 10;
+
+/** The saved name of a named TIN when a native project reopens. */
+export function cleanOtherSurfaceName(name) {
+  return (typeof name === 'string' ? cleanText(name, 120).trim() : '') || t('lx.def.surface');
+}
 const MAX_FEATURES = 1000;
 // Imported TINs can be large and stay out of history. A bounded family TIN changes in place and must follow undo and redo.
 const surfsLight = (list) => list.map(({ tin, ...x }) => x.gradingFamily === true ? { ...x, tin } : x);
@@ -1352,7 +1357,7 @@ export class Project {
       if (!tf.length) return null;
       const sourceVertical = cleanTinVerticalSource(x.tin.sourceVertical);
       const bl = list(x.breaklines, (b) => { const q = list(b?.pts, xyz, 1e6); return q.length >= 2 ? { name: str(b.name, 120), pts: q } : null; }, 1e5), bd = list(x.boundary, xy, 1e6);
-      return { id: /^ts\d+$/.test(String(x.id)) ? String(x.id) : null, name: (typeof x.name === 'string' ? str(x.name, 120).trim() : '') || t('lx.def.surface'), ...(typeof x.desc === 'string' && x.desc.trim() ? { desc: str(x.desc, 200).trim() } : {}), ...(x.gradingFamily === true && tp.length <= MAX_GRADING_TIN_POINTS && tf.length <= MAX_GRADING_TIN_FACES ? { gradingFamily: true } : {}), tin: { pts: tp, faces: tf, ...(sourceVertical ? { sourceVertical } : {}) }, ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
+      return { id: /^ts\d+$/.test(String(x.id)) ? String(x.id) : null, name: cleanOtherSurfaceName(x.name), ...(typeof x.desc === 'string' && x.desc.trim() ? { desc: str(x.desc, 200).trim() } : {}), ...(x.gradingFamily === true && tp.length <= MAX_GRADING_TIN_POINTS && tf.length <= MAX_GRADING_TIN_FACES ? { gradingFamily: true } : {}), tin: { pts: tp, faces: tf, ...(sourceVertical ? { sourceVertical } : {}) }, ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
     }, MAX_MORE_SURFACES);
     { const seen = new Set(); for (const x of ms) { if (x.id && seen.has(x.id)) x.id = null; if (x.id) seen.add(x.id); } }   // ids given once the sequence is past every kept id (below)
     if (ms.length) s.moreSurfaces = ms;

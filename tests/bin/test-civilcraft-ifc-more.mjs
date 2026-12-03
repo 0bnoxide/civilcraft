@@ -183,6 +183,7 @@ try {
     ok(rl.live.join() === 'FG Top' && !rl.updated.length && rl.kept === 1 && Math.abs(zAt(lv.state.moreSurfaces[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'Studio Live: FG Top not updated, said; Datum 2019 still kept', rl);
   }
 
+  const { writePair, readNative } = await mod('ifc-native.js');
   section('ambiguous IFC re-imports preserve saved surfaces and grading targets');
   {
     const frame = IM.civilIfcModel(site());
@@ -190,6 +191,9 @@ try {
     const second = { ...fg, id: 'ts2', ...grid(101) };
     const prefix = 'F'.repeat(120);
     const longA = { ...fg, name: prefix + 'A' }, longB = { ...second, name: prefix + 'B' };
+    const padded = { ...fg, name: 'FG ' };
+    const boundaryLabel = prefix.slice(1), boundaryPadded = { ...fg, name: boundaryLabel + ' A' };
+    const control = { ...fg, name: 'FG\tbench' }, blank = { ...fg, name: '  ' };
     const parse = (surfaces) => {
       const { text } = IW.writeCivilIfc({ ...frame, surfaces }, { schema: 'IFC4X3_ADD2', now: NOW });
       return {
@@ -197,7 +201,7 @@ try {
         gids: [...text.matchAll(/IFCGEOGRAPHICELEMENT\('([^']+)'/g)].map((m) => m[1]),
       };
     };
-    const run = (saved, incoming) => {
+    const run = async (saved, incoming, reopen = true) => {
       const first = parse(saved), next = parse(incoming);
       const fresh = new PJ.Project();
       fresh.state.units = 'm';
@@ -205,22 +209,29 @@ try {
       const targetId = fresh.state.moreSurfaces[0].id;
       fresh.state.gradingFamilies = [{ v: 1, id: 'f8', run: null,
         recipe: { name: 'Bench', targetId, side: 1, steps: [{ width: 5, mode: 'slope', value: -0.5 }], cut: 2, fill: 3 } }];
-      const { project } = PJ.Project.fromJSON(JSON.parse(JSON.stringify(fresh.toJSON())));
+      fresh.undoStack = [];
+      const project = reopen ? PJ.Project.fromJSON(JSON.parse((await writePair(fresh, { now: NOW, stem: 'surface-matches' })).jsonText)).project : fresh;
       const before = project.state.moreSurfaces;
       const result = RD.applyIfcImport(project, next.data, { refs: false, file: 'after.ifc' });
       return { project, before, result, first, next };
     };
-    for (const [label, saved, incoming] of [
+    for (const [label, saved, incoming, reopen] of [
       ['same two IFC GlobalIds in reverse order', [fg, second], [second, fg]],
       ['same two IFC GlobalIds in their original order', [fg, second], [fg, second]],
       ['two saved matches and one incoming TIN', [fg, second], [second]],
       ['one saved match and two incoming TINs', [fg], [second, fg]],
       ['distinct IFC names that collide after truncation', [longA, longB], [longB, longA]],
+      ['trailing space after save and reopen', [padded], [second, padded]],
+      ['space at the 120-character boundary', [boundaryPadded], [{ ...second, name: boundaryLabel }, boundaryPadded]],
+      ['control character after save and reopen', [control], [{ ...second, name: 'FG bench' }, control]],
+      ['default surface name after save and reopen', [blank], [{ ...second, name: I18N.t('lx.def.surface') }, blank]],
+      ['two live saved labels with one effective name', [fg, { ...second, name: 'FG ' }], [second], false],
     ]) {
-      const { project, before, result, first, next } = run(saved, incoming);
+      const { project, before, result, first, next } = await run(saved, incoming, reopen);
       const actual = project.state.moreSurfaces;
       const heights = (rows) => rows.map((row) => zAt(row.tin, X0, Y0));
-      const unchanged = actual.length === before.length && actual.every((row, i) => row.id === before[i].id && row.tin === before[i].tin);
+      const unchanged = before.length === saved.length && actual.length === before.length
+        && actual.every((row, i) => row.id === before[i].id && row.tin === before[i].tin);
       ok(unchanged && !result.updated.length && project.state.gradingFamilies[0].recipe.targetId === before[0].id && !project.undoStack.length,
         label + ' leaves the saved TINs and the grading target intact', { before: heights(before), after: heights(actual), target: project.state.gradingFamilies[0].recipe.targetId });
       ok(result.ambiguous?.length === 1 && result.ambiguous[0] === before[0].name && !result.same.length,
@@ -230,11 +241,29 @@ try {
           'the IFC inputs have distinct GlobalIds and the same pair was reordered', { first: first.gids, next: next.gids });
       }
     }
-    const unique = run([fg], [{ ...fg, ...grid(101) }]);
-    const updated = unique.project.state.moreSurfaces[0];
-    ok(unique.result.updated.join() === 'FG' && zAt(updated.tin, X0, Y0) === 101 && updated.id !== unique.before[0].id
-      && unique.project.state.gradingFamilies[0].recipe.targetId === updated.id && unique.project.undoStack.length === 1,
-      'one unambiguous IFC match still updates the TIN and retargets its family', unique.result);
+    for (const [saved, incoming] of [[fg, fg], [padded, { ...fg, name: ' FG  ' }]]) {
+      const unique = await run([saved], [{ ...incoming, ...grid(101) }]);
+      const updated = unique.project.state.moreSurfaces[0];
+      ok(unique.result.updated.join() === 'FG' && unique.project.state.moreSurfaces.length === 1
+        && zAt(updated.tin, X0, Y0) === 101 && updated.id !== unique.before[0].id
+        && unique.project.state.gradingFamilies[0].recipe.targetId === updated.id && unique.project.undoStack.length === 1,
+        'one unambiguous IFC match still updates the TIN and retargets its family', { incoming: incoming.name, ...unique.result });
+    }
+
+    const ground = site();
+    ground.state.surface.name = 'FG';
+    const originalGround = ground.state.surface.tin;
+    const groundInput = parse([{ ...second, name: ' FG ' }]).data;
+    const protectedGround = RD.applyIfcImport(ground, groundInput, { refs: false, file: 'ground-match.ifc' });
+    ok(protectedGround.egDiff === 'FG' && !ground.state.moreSurfaces?.length
+      && ground.state.surface.tin === originalGround && !ground.undoStack.length,
+      'a padded match to existing ground leaves the ground in place and reports the difference', protectedGround);
+    const referenceProject = site();
+    referenceProject.state.surface.name = 'FG';
+    const refOnly = RD.applyIfcImport(referenceProject, parse([fg, { ...second, name: ' FG ' }]).data,
+      { keep: false, refs: true, file: 'reference.ifc' });
+    ok(refOnly.refs === 2 && !refOnly.ambiguous?.length && !referenceProject.state.moreSurfaces?.length,
+      'reference-only import shows both matching IFC surfaces as references', refOnly);
   }
 
   section('vertical datum declarations stay with separately imported TINs in each native save form');
@@ -270,7 +299,6 @@ try {
     ['Full-length IFC datum', fullDatum], ['IFC datum with direction mark', 'NGVD29\u200E'],
   ]);
   ok(JSON.stringify(namedDatums(datumProject)) === expectedDatums, 'separate imports keep their own source declarations');
-  const { writePair, readNative } = await mod('ifc-native.js');
   const datumPair = await writePair(datumProject, { now: NOW, stem: 'datum-test' });
   const partner = (await readNative(new TextEncoder().encode(datumPair.ifcText))).native;
   for (const [name, json] of [['native JSON', datumPair.jsonText], ['embedded IFC JSON', partner.jsonText]]) {
