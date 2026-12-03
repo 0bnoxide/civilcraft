@@ -481,7 +481,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
       const nm = name.slice(0, 120), to = (old.moreProfiles || []).find((x) => x.name === nm)?.pvis || (nm === old.profName ? old.pvis : null);
       return to ? profKey(to) !== profKey(pvis) : !have.has(profKey(pvis));
     };
-    const moved = planKey(a) !== planKey(old);
+    const moved = planKey(a) !== planKey(old) || a.pis.some((q, j) => q.cant !== undefined && round(0, q.cant) !== round(0, old.pis[j].cant));   // the cant the file gives too
     const prof = a.pvis.length >= 2 && (old.pvis.length < 2 || differs(a.profName || t('cv.lx.design', { name: old.name }), a.pvis));
     const extra = (a.moreProfiles || []).filter((m) => m.pvis?.length >= 2 && differs(m.name || t('cv.lx.design', { name: old.name }), m.pvis));   // the file's other profiles, new or revised
     if (moved || prof || extra.length) alChanged.push({ a, old, moved, prof, extra }); else alSame.push(nm);

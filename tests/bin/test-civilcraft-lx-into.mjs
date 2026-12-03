@@ -157,6 +157,16 @@ test("a revised vertical curve radius, or another profile added, is not taken as
   v = await open(prof(1000, '<ProfAlign name="CL alt"><PVI>0 4</PVI><PVI>100 9</PVI></ProfAlign>'));
   assert.deepEqual(v.res.alProfiles, ['CL']);
   assert.ok(near(cl().moreProfiles[0].pvis[1].R, 1000 / M) && near(cl().pvis[1].R, 1000 / M));
+  // a cant-only revision is taken; cant the file leaves out is kept
+  const base = prof(1000, '<ProfAlign name="CL alt"><PVI>0 4</PVI><PVI>100 9</PVI></ProfAlign>');
+  p.change('cant', (st) => { st.alignments[0].pis[0].cant = 3; });
+  v = await open(base);
+  assert.deepEqual(v.res.alSame, ['CL'], 'no cant in the file: kept');
+  p.change('cant', (st) => { st.alignments[0].pis[0].cant = 4; });
+  const withCant = { ...v.d.r, alignments: v.d.r.alignments.map((a) => ({ ...a, pis: a.pis.map((q, j) => j ? q : { ...q, cant: 5 }) })) };
+  const res = applyIfcImport(p, withCant, { eg: -1, refs: false, file: 'rev.xml', from: null });
+  assert.deepEqual(res.alMoved, ['CL']);
+  assert.equal(cl().pis[0].cant, 5);
 });
 
 test('a project without work opens the file as a new project, as before', async () => {
