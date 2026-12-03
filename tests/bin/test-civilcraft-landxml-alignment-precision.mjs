@@ -33,6 +33,7 @@ function harness() {
     eg: () => ctx.project.eg(), graded: () => ctx.project.graded(),
     fileHost: { kind: 'browser', download: (blob, name) => downloads.set(name, new File([blob], name)) },
     nativeUi: async () => native,
+    ifcUi: async () => ({ showImport: (r, name, { asNew }) => asNew() }),   // option B: a project with work asks; these reopen as a new project
   };
   const files = mountFiles(ctx);
   const native = createNative({

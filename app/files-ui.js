@@ -10,7 +10,7 @@ import { primeSurface, primeFigures, parseProjectAsync, readLandXmlListsAsync, A
 import { Project, olderCopy, MAX_POINTS, MAX_MORE_PROFILES, MAX_MORE_SURFACES } from './project.js';
 /** 0.11 (the cap lifted, perf-finish-11 civil): the largest project file Open takes, in MB (measured: see docs/0.11-sessions/perf-finish-11-civil-cap.md). */
 export const OPEN_JSON_MB = 1024;
-import { cleanLandXmlSource, readLandXml, writeLandXmlChunks } from './landxml.js';
+import { cleanLandXmlSource, readLandXml, writeLandXmlChunks, scaleImport } from './landxml.js';
 import { cleanRail, railDefaults } from './rail.js';
 import { cleanWater } from './water.js';
 import { waterFromNetwork, waterNetwork } from './water-objects.js';
@@ -19,7 +19,7 @@ import { cleanType } from './structs.js';
 import { cleanFeature } from './featureline.js';
 import { num, el } from './ui-util.js';
 import { parsePoints } from './points.js';
-import { fixed, footOf, footMismatch, footWarning } from './units.js';
+import { fixed, footOf, footMismatch, footWarning, projectUnitName, METRES_PER, FOOT_M } from './units.js';
 import { fitScale, paperBy, PAPERS, scalesFor, sheetWindow, planSheet, toPdf } from './plot.js';
 import { writeDxf } from './dxf.js';
 import { LAYERS, toDxfEntities } from './scene.js';
@@ -117,6 +117,57 @@ export function mountFiles(ctx) {
     try { d = readLandXml(text, cut ? { cut } : undefined); } catch (err) { say(t('cv.open.failed', { file: name, why: err.message })); return; }
     performance.mark?.('cv-open:parsed');
     if (!d.points.length && !d.surfaces.length && !d.alignments.length && !d.networks?.length && !d.features?.length) { say(t('cv.lx.empty', { file: name }) + (d.notes.length ? ' ' + d.notes.join(' ') : '')); return; }
+    // option B: a project with work: the file's surfaces and alignments can go into it (the import dialog, ifc-civil-ui.js), or it opens
+    // as a new project; a file with neither opens as a new project
+    const p0 = ctx.project, work = p0.points.length || p0.state.alignments.length || p0.state.surface.tin || p0.state.pads.length || p0.state.moreSurfaces?.length;
+    if (work && (d.alignments.length || d.surfaces.some((x) => x.faces.length))) return landXmlInto(d, name);
+    return newLandXml(d, name);
+  }
+
+  /** A LandXML file into the project as it is: lengths converted to the project's unit and foot, the coordinate systems checked,
+   *  then the shared import dialog (applyIfcImport: same-name surfaces and alignments compared, one undo step). Points, pipe
+   *  networks and feature lines stay out (counted in the notes); "Open as a new project" opens it as before. */
+  async function landXmlInto(d, name) {
+    const p = ctx.project, s = p.state, notes = [], unit = footOf(s.units, s.crs, s.foot);
+    let block = p.studioLiveBound ? t('lx.in.live') : '';   // shortcut: Studio Live never sends a TIN; the whole import is refused there
+    const k = (METRES_PER[d.linearUnit] ?? (d.units === 'm' ? 1 : FOOT_M.ftUS)) / (unit === 'm' ? 1 : FOOT_M[unit]);
+    const d0 = d;   // as read, for "Open as a new project"
+    if (k !== 1) d = scaleImport(structuredClone(d), k);
+    if (unit !== 'm' && d.foot && d.foot !== unit) notes.push(t('ifc.in.foot', { file: t('units.foot.' + d.foot), project: t('units.foot.' + unit) }));
+    else if (Math.abs(k - 1) > 1e-12) notes.push(t('lx.in.unit', { file: d.linearUnit, project: projectUnitName(s) }));
+    // the systems: one the file names must be the project's (grid against grid, ground against ground); none in the file: as supplied
+    const cs = d.coordinateSystem;
+    if (!cs) notes.push(t('lx.in.nocrs'));
+    else if (s.crs && !block) {
+      const label = (x) => x?.trim().toLowerCase().replace(/\s+/g, ' ') || '', fileName = cs.name || (cs.epsgCode ? 'EPSG:' + cs.epsgCode : '?');
+      let fc = null;
+      try { const [{ crsFromLandXml }, { loadCatalog }] = await Promise.all([import('./gis-read.js'), import('./crs.js')]); await loadCatalog(); fc = crsFromLandXml(cs).crs; } catch { fc = null; }
+      const same = fc ? (fc.code && s.crs.code ? fc.code === s.crs.code : fc.proj4 === s.crs.proj4) : label(cs.name) === label(s.crs.name);
+      const ground = /coordinates are (ground|local)\b/i.test(cs.desc || '');   // landxml.js writes this for a ground or local system
+      if (!same) block = t('lx.in.crs.other', { file: name, crs: fileName, project: s.crs.name });
+      else if (ground !== !!s.crs.local) block = t(s.crs.local ? 'lx.in.crs.grid' : 'lx.in.crs.ground', { file: name, crs: s.crs.name });
+    }
+    const flat = d.surfaces.filter((x) => !x.faces.length).length;
+    if (flat) notes.push(t('cv.lx.surfaces.notin', { n: flat }));
+    const left = [d.points.length, d.networks?.length || 0, d.features?.length || 0];
+    if (left.some(Boolean)) notes.push(t('lx.in.left', { points: left[0], nets: left[1], fl: left[2] }));
+    const r = {
+      lx: { linearUnit: d.linearUnit, cs }, notes: d.notes, refs: [],
+      georef: d.sourceVertical || null,   // applyIfcImport takes the TINs' vertical source from here
+      surfaces: d.surfaces.filter((x) => x.faces.length).map((x, i) => ({ ...x, id: i, kind: x === d.surfaces[0] ? 'eg' : 'terrain' })),   // the first is the existing ground, as when opened
+      alignments: d.alignments.map((a) => ({ ...lxAlignment(a, s.units), ...(a.profiles.length > 1 ? { moreProfiles: a.profiles.slice(1, 1 + MAX_MORE_PROFILES).map((x) => ({ name: x.name.slice(0, 120), pvis: x.pvis })) } : {}) })),
+    };
+    const ui = await ifcUi();
+    return ui ? ui.showImport(r, name, { notes, block, asNew: () => newLandXml(d0, name) }) : newLandXml(d0, name);
+  }
+  /** A LandXML alignment as the project keeps it (no id). */
+  function lxAlignment(a, units) {
+    const prof = a.profiles[0];
+    return { name: a.name.slice(0, 120), start: a.start, pis: a.pis, pvis: prof ? prof.pvis : [], ...(prof ? { profName: prof.name.slice(0, 120) } : {}),   // Slice 3: the profile keeps its source name
+      ...(a.cant ? { rail: cleanRail({ ...railDefaults(units), on: true, pivot: a.cant.pivot, ...(a.cant.gauge ? { gauge: a.cant.gauge } : {}) }, units), ...(a.cant.speed ? { design: { speed: a.cant.speed, unit: a.cant.speedUnit } } : {}) } : {}), ...(a.eqs?.length ? { eqs: a.eqs } : {}) };   // CV.1 2026-11-12: a <Cant> makes it a railway
+  }
+
+  async function newLandXml(d, name) {
     if (!(await confirmDiscard())) return;
     const p = new Project(), notes = [...d.notes];
     const missingCrs = d.coordinateSystem ? '' : t('cv.lx.crs.missing');
@@ -153,8 +204,7 @@ export function mountFiles(ctx) {
     }
     for (const a of d.alignments) {
       const prof = a.profiles[0];
-      p.state.alignments.push({ id: p.nextId('a'), name: a.name.slice(0, 120), start: a.start, pis: a.pis, pvis: prof ? prof.pvis : [], ...(prof ? { profName: prof.name.slice(0, 120) } : {}),   // Slice 3: the profile keeps its source name
-        ...(a.cant ? { rail: cleanRail({ ...railDefaults(p.state.units), on: true, pivot: a.cant.pivot, ...(a.cant.gauge ? { gauge: a.cant.gauge } : {}) }, p.state.units), ...(a.cant.speed ? { design: { speed: a.cant.speed, unit: a.cant.speedUnit } } : {}) } : {}), ...(a.eqs?.length ? { eqs: a.eqs } : {}) });   // CV.1 2026-11-12: a <Cant> makes it a railway
+      p.state.alignments.push({ id: p.nextId('a'), ...lxAlignment(a, p.state.units) });
       // Slice 3: the other design profiles are kept (and exported); the first is the one designed with
       const more = a.profiles.slice(1, 1 + MAX_MORE_PROFILES);
       if (more.length) { p.state.alignments[p.state.alignments.length - 1].moreProfiles = more.map((x) => ({ name: x.name.slice(0, 120), pvis: x.pvis })); notes.push(t('cv.lx.profiles.kept', { name: a.name, first: prof.name, n: more.length })); }
