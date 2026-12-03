@@ -18,7 +18,7 @@ import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
 import { readCivilIfc, applyIfcImport, sameTin, groundTin } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
-import { Project, cleanOtherSurfaceName, MAX_MORE_SURFACES } from './project.js';
+import { Project, cleanGroundSurfaceName, MAX_MORE_SURFACES } from './project.js';
 import { t } from './i18n.js';
 
 const KEY = 'civilcraft.ifcSchema';
@@ -97,8 +97,8 @@ export function installIfc(ctx) {
     sel.value = hasEg || !r.surfaces.length ? '-1' : String(egi >= 0 ? egi : 0);
     $(inDlg, '[data-ifc-in-refs]').checked = true;
     // the project's existing ground never updates from a file of the same name: said here, where it can be chosen
-    const p = ctx.project(), egName = p.state.surface.name, egKey = cleanOtherSurfaceName(egName);
-    const egFile = hasEg ? r.surfaces.find((s) => cleanOtherSurfaceName(s.name) === egKey) : null;
+    const p = ctx.project(), egName = p.state.surface.name, egKey = cleanGroundSurfaceName(egName);
+    const egFile = hasEg ? r.surfaces.find((s) => cleanGroundSurfaceName(s.name) === egKey) : null;
     const notes = egFile && !sameTin(egFile, groundTin(p)) ? [t('ifc.in.eg.differs', { name: egName }), ...r.notes] : r.notes;
     $(inDlg, '[data-ifc-in-notes]').replaceChildren(...notes.slice(0, 12).map((n) => Object.assign(document.createElement('li'), { textContent: n })));
     inDlg.showModal();

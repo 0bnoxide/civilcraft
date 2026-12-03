@@ -47,7 +47,7 @@ import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
 import { cleanTinVerticalSource } from './landxml.js';
-import { cleanOtherSurfaceName, MAX_MORE_SURFACES } from './project.js';
+import { cleanGroundSurfaceName, cleanOtherSurfaceName, MAX_MORE_SURFACES } from './project.js';
 import { hash64Parts } from './ifc-native.js';
 import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
@@ -442,7 +442,8 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for; one whose
   // name the project already has (the same file opened again) is compared, not added twice
   const groundName = eg >= 0 ? r.surfaces[eg]?.name : s.surface.tin || project.eg().surface ? s.surface.name : null;
-  const ground = groundName == null ? null : cleanOtherSurfaceName(groundName);
+  const ground = groundName == null ? null : cleanGroundSurfaceName(groundName);
+  const matchesGround = (surface) => ground !== null && cleanGroundSurfaceName(surface.name) === ground;
   const mine = new Map();   // native project name → saved surface, or null for multiple matches
   for (const x of s.moreSurfaces || []) {
     const name = cleanOtherSurfaceName(x.name);
@@ -451,19 +452,24 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length);
   const incomingCounts = new Map();
   for (const x of keep ? others : []) {
+    if (matchesGround(x)) continue;
     const name = cleanOtherSurfaceName(x.name);
     incomingCounts.set(name, (incomingCounts.get(name) || 0) + 1);
   }
-  const fresh = [], updates = [], same = [], graded = [], live = [], seen = new Set(), ambiguous = new Set();
-  let egDiff = null, dup = 0;
+  const fresh = [], updates = [], same = [], graded = [], live = [], ambiguous = new Set();
+  let egDiff = null, dup = 0, groundSeen = false;
   for (const x of keep ? others : []) {
+    if (matchesGround(x)) {
+      if (groundSeen || eg >= 0) { dup++; continue; }
+      groundSeen = true;
+      if (sameTin(x, groundTin(project))) same.push(ground);
+      else egDiff = ground;   // the import dialog offers the file's ground for explicit selection
+      continue;
+    }
     const nm = cleanOtherSurfaceName(x.name), old = mine.get(nm);
-    if (nm !== ground && old === undefined) { fresh.push(x); continue; }
-    if (nm !== ground && (old === null || incomingCounts.get(nm) > 1)) { ambiguous.add(nm); continue; }
-    if (seen.has(nm) || (nm === ground && eg >= 0)) { dup++; continue; }
-    seen.add(nm);
-    if (sameTin(x, nm === ground ? groundTin(project) : old.tin)) same.push(nm);
-    else if (nm === ground) egDiff = groundName;   // the existing ground never changes here: the import dialog offers the file's
+    if (old === undefined) { fresh.push(x); continue; }
+    if (old === null || incomingCounts.get(nm) > 1) { ambiguous.add(nm); continue; }
+    if (sameTin(x, old.tin)) same.push(nm);
     else if (old.gradingFamily) graded.push(nm);
     else if (project.studioLiveBound) live.push(nm);   // shortcut: Studio Live never sends a TIN, so other windows could not follow
     else updates.push({ x, old });

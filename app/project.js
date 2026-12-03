@@ -118,6 +118,11 @@ export const MAX_MORE_PROFILES = 20;
 /** Slice 3: the most other surfaces (TINs) a project keeps besides its existing ground. */
 export const MAX_MORE_SURFACES = 10;
 
+/** Existing ground keeps its spaces when a native project reopens. */
+export function cleanGroundSurfaceName(name) {
+  return cleanText(name, 120) || t('surface.eg');
+}
+
 /** The saved name of a named TIN when a native project reopens. */
 export function cleanOtherSurfaceName(name) {
   return (typeof name === 'string' ? cleanText(name, 120).trim() : '') || t('lx.def.surface');
@@ -1324,7 +1329,7 @@ export class Project {
     if (nRows > MAX_POINTS) notes.push(t('project.points.cap.max', { n: (nRows - MAX_POINTS).toLocaleString('en-US'), max: MAX_POINTS.toLocaleString('en-US') }));   // 0.11 PERF.33: said, not folded into "could not be read"
     if (nRows >= 0 && pts.length !== Math.min(nRows, MAX_POINTS)) notes.push(t('project.bad.points', { n: Math.min(nRows, MAX_POINTS) - pts.length }));
     const sf = obj.surface || {};
-    s.surface.name = str(sf.name, 120) || t('surface.eg');
+    s.surface.name = cleanGroundSurfaceName(sf.name);
     if (typeof sf.desc === 'string' && sf.desc.trim()) s.surface.desc = str(sf.desc, 200).trim();   // a LandXML file's Surface desc
     s.surface.groups = {};
     if (sf.groups && typeof sf.groups === 'object') for (const [k, v] of Object.entries(sf.groups).slice(0, 10000)) if (['off', 'points', 'breakline'].includes(v)) s.surface.groups[str(k, 200)] = v;

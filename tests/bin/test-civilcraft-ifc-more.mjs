@@ -250,14 +250,46 @@ try {
         'one unambiguous IFC match still updates the TIN and retargets its family', { incoming: incoming.name, ...unique.result });
     }
 
+    section('existing ground keeps its native name when matching IFC surfaces');
+    const egTin = { ...fg, key: 'eg', id: 'eg', name: 'EG ' };
+    const namedTin = { ...second, name: 'EG', ...grid(110) };
+    const raisedTin = { ...namedTin, ...grid(111) };
+    const initialIfc = parse([egTin, namedTin]);
+    const firstProject = new PJ.Project();
+    firstProject.state.units = 'm';
+    const firstImport = RD.applyIfcImport(firstProject, initialIfc.data, { eg: 0, refs: true, file: 'ground-and-tin.ifc' });
+    const firstNamed = firstProject.state.moreSurfaces?.[0];
+    ok(new Set(initialIfc.gids).size === 2 && firstImport.eg && firstImport.kept === 1 && firstImport.refs === 0
+      && firstProject.state.surface.name === 'EG ' && zAt(firstProject.state.surface.tin, X0, Y0) === 100
+      && firstNamed?.name === 'EG' && zAt(firstNamed.tin, X0, Y0) === 110,
+      'selecting "EG " as ground also keeps distinct "EG" as a named TIN', firstImport);
+
+    const both = site([{ name: 'EG', z0: 110 }]);
+    both.state.surface.name = 'EG ';
+    const pair = await writePair(both, { now: NOW, stem: 'ground-and-tin' });
+    const embedded = (await readNative(new TextEncoder().encode(pair.ifcText))).native.jsonText;
+    for (const [path, json] of [['live project', null], ['native JSON', pair.jsonText], ['embedded IFC', embedded]]) {
+      for (const [contents, surfaces] of [['named surface only', [raisedTin]], ['ground and named surface', [egTin, raisedTin]]]) {
+        const project = json === null ? site([{ name: 'EG', z0: 110 }]) : PJ.Project.fromJSON(JSON.parse(json)).project;
+        if (json === null) project.state.surface.name = 'EG ';
+        const before = project.state.surface.tin;
+        const result = RD.applyIfcImport(project, parse(surfaces).data, { refs: true, file: 'raised-eg.ifc' });
+        const [named] = project.state.moreSurfaces;
+        ok(result.updated.join() === 'EG' && !result.egDiff && !result.ambiguous.length
+          && project.state.surface.name === 'EG ' && project.state.surface.tin === before && zAt(before, X0, Y0) === 100
+          && project.state.moreSurfaces.length === 1 && named.name === 'EG' && zAt(named.tin, X0, Y0) === 111,
+          path + ' with ' + contents + ' updates the named TIN and preserves ground', result);
+      }
+    }
+
     const ground = site();
     ground.state.surface.name = 'FG';
     const originalGround = ground.state.surface.tin;
-    const groundInput = parse([{ ...second, name: ' FG ' }]).data;
+    const groundInput = parse([second]).data;
     const protectedGround = RD.applyIfcImport(ground, groundInput, { refs: false, file: 'ground-match.ifc' });
     ok(protectedGround.egDiff === 'FG' && !ground.state.moreSurfaces?.length
       && ground.state.surface.tin === originalGround && !ground.undoStack.length,
-      'a padded match to existing ground leaves the ground in place and reports the difference', protectedGround);
+      'an exact match to existing ground leaves the ground in place and reports the difference', protectedGround);
     const referenceProject = site();
     referenceProject.state.surface.name = 'FG';
     const refOnly = RD.applyIfcImport(referenceProject, parse([fg, { ...second, name: ' FG ' }]).data,
