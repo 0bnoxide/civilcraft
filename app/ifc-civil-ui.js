@@ -4,7 +4,7 @@
  * first use by civilcraft.js; the work is DOM-free in ifc-civil-model.js (what is written), ifc-civil.js (the writer, three schemas)
  * and ifc-civil-read.js (the reader, through cc-ifc).
  *
- *   installIfc(ctx) → { exportDialog(), importFile(file) }
+ *   installIfc(ctx) → { exportDialog(), importFile(file), showImport(r, file, { notes, block, asNew }) (also LandXML: files-ui.js) }
  *   ctx = { root, project(), setProject(p), say, busy, download(bytes, name, type), fileStem(), refresh(), fitAll(), refocus(),
  *           species() (the Landscape plant list), confirmDiscard(), crsOffer?(cs, file, project) (offers an imported file's coordinate system) }
  *
@@ -18,7 +18,7 @@ import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
 import { readCivilIfc, applyIfcImport, sameTin, groundTin } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
-import { Project, MAX_MORE_SURFACES } from './project.js';
+import { Project, MAX_MORE_SURFACES, MAX_MORE_PROFILES } from './project.js';
 import { t } from './i18n.js';
 
 const KEY = 'civilcraft.ifcSchema';
@@ -87,21 +87,31 @@ export function installIfc(ctx) {
       r.fresh = fresh;
     } catch (err) { ctx.say(t('ifc.in.failed', { file: file.name, why: err.message })); return; } finally { ctx.busy(null); }
     if (!r.alignments.length && !r.surfaces.length && !r.refs.length) { ctx.say(t('ifc.in.none', { file: file.name }) + (r.notes.length ? ' ' + r.notes.join(' ') : '')); return; }
-    pending = { r, file: file.name };
-    $(inDlg, '[data-ifc-in-file]').textContent = file.name;
-    $(inDlg, '[data-ifc-in-found]').textContent = t('ifc.in.found', { al: r.alignments.length, surf: r.surfaces.length, refs: r.refs.length, schema: r.schema });
+    showImport(r, file.name);
+  }
+
+  /** The import dialog for a read file: an IFC (importFile) or a LandXML opened into a project with work (files-ui.js: r.lx =
+   *  { linearUnit, cs }, its surfaces and alignments already in project units). `block`: why it cannot go into this project (Import
+   *  is off); `asNew`: opens the file as a new project instead (its button shows). */
+  function showImport(r, file, { notes: more = [], block = '', asNew = null } = {}) {
+    pending = { r, file, asNew };
+    $(inDlg, '[data-ifc-in-file]').textContent = file;
+    $(inDlg, '[data-ifc-in-found]').textContent = r.lx ? t('lx.in.found', { al: r.alignments.length, surf: r.surfaces.length }) : t('ifc.in.found', { al: r.alignments.length, surf: r.surfaces.length, refs: r.refs.length, schema: r.schema });
     const sel = $(inDlg, '[data-ifc-in-eg]'), hasEg = !!ctx.project().eg().surface && !r.fresh;
     sel.replaceChildren(Object.assign(document.createElement('option'), { value: '-1', textContent: t('ifc.in.eg.none') }),
       ...r.surfaces.map((s, i) => Object.assign(document.createElement('option'), { value: String(i), textContent: t('ifc.in.eg.opt', { name: s.name, n: s.faces.length }) })));
     const egi = r.surfaces.findIndex((s) => s.kind === 'eg');
     sel.value = hasEg || !r.surfaces.length ? '-1' : String(egi >= 0 ? egi : 0);
     $(inDlg, '[data-ifc-in-refs]').checked = true;
+    $(inDlg, '[data-ifc-in-refsbox]').hidden = !!r.lx;   // a LandXML file has no other elements
     // the project's existing ground never updates from a file of the same name: said here, where it can be chosen
     const p = ctx.project(), egName = p.state.surface.name, egFile = hasEg ? r.surfaces.find((s) => s.name.slice(0, 120) === egName) : null;
-    const notes = egFile && !sameTin(egFile, groundTin(p)) ? [t('ifc.in.eg.differs', { name: egName }), ...r.notes] : r.notes;
+    const notes = [...(block ? [block] : []), ...(egFile && !sameTin(egFile, groundTin(p)) ? [t('ifc.in.eg.differs', { name: egName })] : []), ...more, ...r.notes];
     $(inDlg, '[data-ifc-in-notes]').replaceChildren(...notes.slice(0, 12).map((n) => Object.assign(document.createElement('li'), { textContent: n })));
+    $(inDlg, '[data-ifc-in-ok]').disabled = !!block;
+    $(inDlg, '[data-ifc-in-new]').hidden = !asNew;
     inDlg.showModal();
-    $(inDlg, '[data-ifc-in-ok]').focus();
+    $(inDlg, block ? '[data-ifc-in-new]' : '[data-ifc-in-ok]').focus();
   }
 
   async function apply() {
@@ -118,12 +128,13 @@ export function installIfc(ctx) {
     }
     const p = ctx.project();
     const previousTins = new Set([p.state.surface.tin, ...(p.state.moreSurfaces || []).map((x) => x.tin)]);
-    const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: $(inDlg, '[data-ifc-in-refs]').checked, file });
+    const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: !r.lx && $(inDlg, '[data-ifc-in-refs]').checked, file, ...(r.lx ? { label: t('lx.in.undo', { file }), from: null } : {}) });
     const crsName = r.georef?.crs?.trim();
     const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
     if (res.kept || res.eg || res.updated.length) {
-      // mapped: a map conversion placed the file; IFC2x3's name-only georef is placed by CadCraft_Site
-      const basis = {
+      // mapped: a map conversion placed the file; IFC2x3's name-only georef is placed by CadCraft_Site; a LandXML file's lengths were
+      // converted to the project's unit (files-ui.js), so its basis is that unit, not the file's
+      const basis = r.lx ? { generation: p.documentGeneration, convertedUnit: footOf(p.state.units, p.state.crs, p.state.foot), coordinateSystem: r.lx.cs } : {
         generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined, convertedUnit: r.units === 'm' ? 'm' : r.foot,
         geodeticDatum: r.georef?.geodeticDatum,
         projection: r.georef?.projection, zone: r.georef?.zone,
@@ -134,14 +145,17 @@ export function installIfc(ctx) {
     }
     if (r.fresh) { p.undoStack = []; p.saved = p.version; }
     ctx.refresh(); ctx.fitAll();
-    ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs })
+    ctx.say((r.lx ? t('lx.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '' }) : t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs }))
       + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
       + (res.updated.length ? ' ' + t('ifc.in.updated', { names: quoted(res.updated) }) : '') + (res.families ? ' ' + t('ifc.in.families', { n: res.families, count: res.families }) : '')   // same name, other geometry
       + (res.same.length ? ' ' + t('ifc.in.same', { names: quoted(res.same) }) : '') + (res.egDiff ? ' ' + t('ifc.in.egdiff', { name: res.egDiff }) : '')
       + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '')
+      + (res.alMoved.length ? ' ' + t('in.al.moved', { names: quoted(res.alMoved) }) : '') + (res.alProfiles.length ? ' ' + t('in.al.profile', { names: quoted(res.alProfiles) }) : '')   // option B: same-name alignments
+      + (res.alFull.length ? ' ' + t('in.al.full', { names: quoted(res.alFull), max: MAX_MORE_PROFILES }) : '') + (res.alSame.length ? ' ' + t('in.al.same', { names: quoted(res.alSame) }) : '')
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
     // the file's coordinate system is offered for the project, as LandXML open does
     if (crsName) ctx.crsOffer?.({ name: crsName, epsgCode: epsg ? Number(epsg[1]) : null, ogcWktCode: null, desc: '' }, file, p);
+    else if (r.lx?.cs) ctx.crsOffer?.(r.lx.cs, file, p);   // only asks when the project has no system: another was refused (files-ui.js)
     pending = null;
   }
 
@@ -154,6 +168,7 @@ export function installIfc(ctx) {
   dlg.addEventListener('close', () => ctx.refocus());
   inDlg.addEventListener('click', (e) => {
     if (e.target.closest('[data-close]')) { pending = null; inDlg.close(); } else if (e.target.closest('[data-ifc-in-ok]')) apply();
+    else if (e.target.closest('[data-ifc-in-new]')) { const go = pending?.asNew; pending = null; inDlg.close(); go?.(); }
   });
   inDlg.addEventListener('close', () => ctx.refocus());
   /** The project as IFC without the dialog: the schema asked for, else the one last chosen here, else IFC 4.3. Same writer and download as the dialog's button. */
@@ -163,5 +178,5 @@ export function installIfc(ctx) {
     try { saved = localStorage.getItem(KEY); } catch { /* storage blocked */ }
     return write(SCHEMAS.includes(schema) ? schema : SCHEMAS.includes(saved) ? saved : 'IFC4X3_ADD2');
   }
-  return { exportDialog, exportNow, importFile };
+  return { exportDialog, exportNow, importFile, showImport };
 }

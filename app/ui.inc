@@ -456,11 +456,11 @@ $__more = [
     </form>
   </dialog>
 
-  <?php /* 0.7.1 71.24: opening an .ifc file (ifc-civil-ui.js) */ ?>
+  <?php /* 0.7.1 71.24: opening an .ifc file (ifc-civil-ui.js); option B: a LandXML file into a project with work (files-ui.js) */ ?>
   <dialog class="cv-dialog" data-ifc-in aria-labelledby="cv-ifc-in-h">
     <form method="dialog" class="cv-dlg">
       <div class="cv-dlg-head">
-        <h2 class="cv-h" id="cv-ifc-in-h"><?= Lang::e('ifc.in.h') ?></h2>
+        <h2 class="cv-h" id="cv-ifc-in-h"><?= Lang::e('in.h') ?></h2>
         <button type="button" class="cv-x" data-close aria-label="<?= Lang::e('ui.close') ?>"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
       </div>
       <div class="cv-dlg-body">
@@ -470,12 +470,15 @@ $__more = [
           <select id="cv-ifc-in-eg" class="cv-select" data-ifc-in-eg></select>
         </div>
         <p class="cv-note" data-ifc-in-found></p>
-        <label class="cv-check"><input type="checkbox" data-ifc-in-refs checked> <?= Lang::e('ifc.in.refs') ?></label>
-        <p class="cv-note"><?= Lang::e('ifc.in.refs.note') ?></p>
+        <div data-ifc-in-refsbox>
+          <label class="cv-check"><input type="checkbox" data-ifc-in-refs checked> <?= Lang::e('ifc.in.refs') ?></label>
+          <p class="cv-note"><?= Lang::e('ifc.in.refs.note') ?></p>
+        </div>
         <ul class="cv-note" data-ifc-in-notes></ul>
       </div>
       <div class="cv-dlg-foot">
         <button type="button" class="btn-line btn-sm-cc" data-close><?= Lang::e('ui.cancel') ?></button>
+        <button type="button" class="btn-line btn-sm-cc" data-ifc-in-new hidden><?= Lang::e('in.new') ?></button>
         <button type="button" class="btn-plot btn-sm-cc" data-ifc-in-ok><?= Lang::e('ifc.in.ok') ?></button>
       </div>
     </form>

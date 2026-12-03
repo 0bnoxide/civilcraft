@@ -14,15 +14,19 @@
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
- *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, left, dup, refs, updated, same, egDiff, graded, live,
- *     families }   one undo step (setTin when a TIN becomes the existing ground); `eg` = the index in r.surfaces to use as the existing
+ *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, egDiff, graded, live,
+ *     families, alMoved, alProfiles, alSame, alFull }   one undo step (setTin when a TIN becomes the existing ground); `eg` = the index in r.surfaces to use as the existing
  *     ground, or -1 (none); the other surfaces are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are:
  *     named, saved and exported, not used for design; up to MAX_MORE_SURFACES in the project) unless `keep` is false. One whose name
  *     the project already has is compared by geometry (sameTin): unchanged (`same`) it is skipped; changed, the project's surface
  *     takes its TIN and description (`updated`, a new id; grading families aimed at it follow, `families` = those run on the old
  *     version), except the existing ground (`egDiff`: never updated here), a grading family's output (`graded`) and in Studio Live
  *     (`live`). `dup` = a name the file holds twice. With `refs`, the other surfaces not kept and the elements become project.ifcRefs
- *     (shown in 3D as reference, kept while the project is open, not saved in the project file)
+ *     (shown in 3D as reference, kept while the project is open, not saved in the project file). An alignment whose name the project
+ *     has is compared too (start, PIs, station equations, design profile): unchanged (`alSame`) it is skipped; changed, its plan is
+ *     updated in place, same id, so its corridors, sample lines, rail and superelevation stay (`alMoved`: their stations may move),
+ *     and a new design profile goes in as an other profile (`alProfiles`; `alFull` = no room). `from`: the existing ground's tin.from.
+ *     LandXML opened into a project with work (files-ui.js) comes through here too, its surfaces carrying breaklines and a boundary
  *   sameTin(a, b) → whether two TINs ({ pts, faces }) have the same triangles, corners rounded to 0.001 project units
  *
  * Where the alignments come from, best first:
@@ -435,10 +439,12 @@ export const sameTin = (a, b) => !!a && !!b && tinPrint(a) === tinPrint(b);
 /** The existing ground's triangles (built from the points: its TIN now), or null. */
 export const groundTin = (project) => project.state.surface.tin || project.eg().surface?.toFaces() || null;
 
-export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, file = 'file.ifc', label = t('ifc.in.undo') } = {}) {
+export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, file = 'file.ifc', label = t('ifc.in.undo'), from = 'ifc' } = {}) {
   const s = project.state, added = [];
   const sourceVertical = cleanTinVerticalSource(r.georef);
   const tinOf = ({ pts, faces }) => ({ pts, faces, ...(sourceVertical ? { sourceVertical } : {}) });
+  // a surface's own fields besides its TIN (LandXML's carry breaklines and a boundary; IFC's only a description)
+  const rest = (x) => ({ ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), ...(x.breaklines?.length ? { breaklines: x.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts })) } : {}), ...(x.boundary ? { boundary: x.boundary } : {}) });
   // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for; one whose
   // name the project already has (the same file opened again) is compared, not added twice
   const ground = eg >= 0 ? r.surfaces[eg]?.name.slice(0, 120) : s.surface.tin || project.eg().surface ? s.surface.name : null;   // the ground after the import
@@ -458,21 +464,61 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     else updates.push({ x, old });
   }
   if (!keep) fresh.push(...others);
+  // alignments: one whose name the project has is compared, not added twice; changed, it is updated in place
+  const round = (k, v) => typeof v === 'number' ? Math.round(v * 1000) : v;
+  const planKey = (a) => JSON.stringify([a.start, a.pis.map((q) => [q.x, q.y, q.r || 0, q.ls1 || 0, q.ls2 || 0, q.tr || '']), (a.eqs || []).map((q) => [q.internal, q.ahead, q.back ?? null])], round);
+  const profKey = (pvis) => JSON.stringify((pvis || []).map((v) => [v.sta, v.z, v.L || 0, v.R || 0]), round);
+  const myAl = new Map(), alNew = [], alChanged = [], alSame = [], alFull = [], alSeen = new Set();
+  for (const a of s.alignments) if (!myAl.has(a.name)) myAl.set(a.name, a);
+  for (const a of r.alignments) {
+    const nm = a.name.slice(0, 120), old = myAl.get(nm);
+    if (!old) { alNew.push(a); continue; }
+    if (alSeen.has(nm)) continue;   // the file holds two of that name: the first is compared
+    alSeen.add(nm);
+    // a profile is compared with the one of its name (a revision imported before, else the design profile); a new name with any
+    const have = new Set([old.pvis, ...(old.moreProfiles || []).map((x) => x.pvis)].map(profKey));
+    const differs = (name, pvis) => {
+      const nm = name.slice(0, 120), to = (old.moreProfiles || []).find((x) => x.name === nm)?.pvis || (nm === old.profName ? old.pvis : null);
+      return to ? profKey(to) !== profKey(pvis) : !have.has(profKey(pvis));
+    };
+    const moved = planKey(a) !== planKey(old) || a.pis.some((q, j) => q.cant !== undefined && round(0, q.cant) !== round(0, old.pis[j].cant));   // the cant the file gives too
+    const prof = a.pvis.length >= 2 && (old.pvis.length < 2 || differs(a.profName || t('cv.lx.design', { name: old.name }), a.pvis));
+    const extra = (a.moreProfiles || []).filter((m) => m.pvis?.length >= 2 && differs(m.name || t('cv.lx.design', { name: old.name }), m.pvis));   // the file's other profiles, new or revised
+    if (moved || prof || extra.length) alChanged.push({ a, old, moved, prof, extra }); else alSame.push(nm);
+  }
   const families = (s.gradingFamilies || []).filter((f) => updates.some(({ old }) => f.run?.recipe.targetId === old.id)).length;
   const kept = keep ? fresh.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
   const change = (st) => {
     for (const { x, old } of updates) {   // a new id: undo finds TINs by id; the old breaklines and boundary went with the old TIN
       const id = project.nextId('ts');
-      st.moreSurfaces = st.moreSurfaces.map((y) => y.id === old.id ? { id, name: y.name, ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: tinOf(x) } : y);
+      st.moreSurfaces = st.moreSurfaces.map((y) => y.id === old.id ? { id, name: y.name, ...rest(x), tin: tinOf(x) } : y);
       for (const f of st.gradingFamilies || []) if (f.recipe.targetId === old.id) f.recipe = { ...f.recipe, targetId: id };
     }
     if (kept.length) {
-      st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: tinOf(x) }))];
+      st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...rest(x), tin: tinOf(x) }))];
     }
     addAlignments(st);
   };
   const addAlignments = (st) => {
-    for (const a of r.alignments) {
+    for (const { a, old, moved, prof, extra } of alChanged) {
+      const i = st.alignments.findIndex((x) => x.id === old.id), b = { ...st.alignments[i] };
+      if (moved) {   // the plan in place, same id: corridors, sample lines, rail and superelevation stay on it
+        b.start = a.start;
+        b.pis = a.pis.map((q, j) => b.pis.length === a.pis.length && b.pis[j].cant !== undefined && q.cant === undefined ? { ...q, cant: b.pis[j].cant } : q);
+        if (a.eqs?.length) b.eqs = a.eqs; else delete b.eqs;
+      }
+      // the file's profiles beside the one designed with; a revision of one imported before (same name) replaces it
+      const more = [...(b.moreProfiles || [])], put = (name, pvis) => {
+        const nm = name.slice(0, 120), j = more.findIndex((x) => x.name === nm);
+        if (j >= 0) more[j] = { name: nm, pvis }; else if (more.length < MAX_MORE_PROFILES) more.push({ name: nm, pvis }); else if (!alFull.includes(b.name)) alFull.push(b.name);
+      };
+      if (prof && b.pvis.length < 2) { b.pvis = a.pvis; if (a.profName) b.profName = a.profName.slice(0, 120); }
+      else if (prof) put(a.profName || t('cv.lx.design', { name: b.name }), a.pvis);
+      for (const m of extra) put(m.name || t('cv.lx.design', { name: b.name }), m.pvis);
+      if (more.length) b.moreProfiles = more;
+      st.alignments[i] = b;
+    }
+    for (const a of alNew) {
       const id = project.nextId('a');
       st.alignments.push({ id, name: a.name.slice(0, 120), start: a.start, pis: a.pis, pvis: a.pvis, ...(a.design ? { design: a.design } : {}), ...(a.rail ? { rail: a.rail } : {}), ...(a.eqs?.length ? { eqs: a.eqs } : {}),
         ...(a.profName && a.pvis.length >= 2 ? { profName: a.profName } : {}), ...(a.moreProfiles?.length ? { moreProfiles: a.moreProfiles } : {}) });   // Slice 4
@@ -482,8 +528,12 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   };
   const surf = eg >= 0 ? r.surfaces[eg] : null;
   if (updates.length) project.keepSurfTins();   // the old TINs, for an undo
-  if (surf) project.setTin(label, { ...tinOf(surf), from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); if (surf.desc) st.surface.desc = surf.desc.slice(0, 200); else delete st.surface.desc; change(st); });
-  else if (r.alignments.length || kept.length || updates.length) project.change(label, change);
+  if (surf) project.setTin(label, { ...tinOf(surf), ...(from ? { from } : {}) }, (st) => {
+    st.surface.name = surf.name.slice(0, 120); if (surf.desc) st.surface.desc = surf.desc.slice(0, 200); else delete st.surface.desc;
+    if (surf.breaklines) { st.surface.breaklines = rest(surf).breaklines || []; st.surface.boundary = surf.boundary || null; }
+    change(st);
+  });
+  else if (alNew.length || alChanged.length || kept.length || updates.length) project.change(label, change);
   if (kept.length || updates.length) project.keepSurfTins();   // TINs stay out of the history: a redo after an undo takes them from here
   // the rest is shown as reference (outside the undo snapshots: meshes can be large; kept while the project is open)
   const list = [];
@@ -499,5 +549,6 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
   return { alignments: added, eg: !!surf, kept: kept.length, left: fresh.length - kept.length, dup, refs: list.length,
-    updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, families };
+    updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, families,
+    alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof || x.extra.length).map(({ old }) => old.name), alSame, alFull };
 }
