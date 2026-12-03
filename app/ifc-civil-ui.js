@@ -16,12 +16,13 @@
 
 import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
-import { readCivilIfc, applyIfcImport } from './ifc-civil-read.js';
+import { readCivilIfc, applyIfcImport, sameTin, groundTin } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
 import { Project, MAX_MORE_SURFACES } from './project.js';
 import { t } from './i18n.js';
 
 const KEY = 'civilcraft.ifcSchema';
+const quoted = (names) => names.map((n) => `"${n}"`).join(', ');
 
 export function installIfc(ctx) {
   const dlg = ctx.root.querySelector('[data-ifc]'), inDlg = ctx.root.querySelector('[data-ifc-in]');
@@ -95,7 +96,10 @@ export function installIfc(ctx) {
     const egi = r.surfaces.findIndex((s) => s.kind === 'eg');
     sel.value = hasEg || !r.surfaces.length ? '-1' : String(egi >= 0 ? egi : 0);
     $(inDlg, '[data-ifc-in-refs]').checked = true;
-    $(inDlg, '[data-ifc-in-notes]').replaceChildren(...r.notes.slice(0, 12).map((n) => Object.assign(document.createElement('li'), { textContent: n })));
+    // the project's existing ground never updates from a file of the same name: said here, where it can be chosen
+    const p = ctx.project(), egName = p.state.surface.name, egFile = hasEg ? r.surfaces.find((s) => s.name.slice(0, 120) === egName) : null;
+    const notes = egFile && !sameTin(egFile, groundTin(p)) ? [t('ifc.in.eg.differs', { name: egName }), ...r.notes] : r.notes;
+    $(inDlg, '[data-ifc-in-notes]').replaceChildren(...notes.slice(0, 12).map((n) => Object.assign(document.createElement('li'), { textContent: n })));
     inDlg.showModal();
     $(inDlg, '[data-ifc-in-ok]').focus();
   }
@@ -117,7 +121,7 @@ export function installIfc(ctx) {
     const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: $(inDlg, '[data-ifc-in-refs]').checked, file });
     const crsName = r.georef?.crs?.trim();
     const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
-    if (res.kept || res.eg) {
+    if (res.kept || res.eg || res.updated.length) {
       // mapped: a map conversion placed the file; IFC2x3's name-only georef is placed by CadCraft_Site
       const basis = {
         generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined, convertedUnit: r.units === 'm' ? 'm' : r.foot,
@@ -132,6 +136,9 @@ export function installIfc(ctx) {
     ctx.refresh(); ctx.fitAll();
     ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs })
       + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
+      + (res.updated.length ? ' ' + t('ifc.in.updated', { names: quoted(res.updated) }) : '') + (res.families ? ' ' + t('ifc.in.families', { n: res.families, count: res.families }) : '')   // same name, other geometry
+      + (res.same.length ? ' ' + t('ifc.in.same', { names: quoted(res.same) }) : '') + (res.egDiff ? ' ' + t('ifc.in.egdiff', { name: res.egDiff }) : '')
+      + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '')
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
     // the file's coordinate system is offered for the project, as LandXML open does
     if (crsName) ctx.crsOffer?.({ name: crsName, epsgCode: epsg ? Number(epsg[1]) : null, ogcWktCode: null, desc: '' }, file, p);

@@ -14,11 +14,16 @@
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
- *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, left, dup, refs }   one undo step (setTin when a TIN
- *     becomes the existing ground); `eg` = the index in r.surfaces to use as the existing ground, or -1 (none); the other surfaces
- *     are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are: named, saved and exported, not used for
- *     design; up to MAX_MORE_SURFACES in the project; one whose name the project already has is skipped) unless `keep` is false; with
- *     `refs`, the other surfaces not kept and the elements become project.ifcRefs (shown in 3D as reference, kept while the project is open, not saved in the project file)
+ *   applyIfcImport(project, r, { eg, refs, keep, file, label }) → { alignments, eg, kept, left, dup, refs, updated, same, egDiff, graded, live,
+ *     families }   one undo step (setTin when a TIN becomes the existing ground); `eg` = the index in r.surfaces to use as the existing
+ *     ground, or -1 (none); the other surfaces are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are:
+ *     named, saved and exported, not used for design; up to MAX_MORE_SURFACES in the project) unless `keep` is false. One whose name
+ *     the project already has is compared by geometry (sameTin): unchanged (`same`) it is skipped; changed, the project's surface
+ *     takes its TIN and description (`updated`, a new id; grading families aimed at it follow, `families` = those run on the old
+ *     version), except the existing ground (`egDiff`: never updated here), a grading family's output (`graded`) and in Studio Live
+ *     (`live`). `dup` = a name the file holds twice. With `refs`, the other surfaces not kept and the elements become project.ifcRefs
+ *     (shown in 3D as reference, kept while the project is open, not saved in the project file)
+ *   sameTin(a, b) → whether two TINs ({ pts, faces }) have the same triangles, corners rounded to 0.001 project units
  *
  * Where the alignments come from, best first:
  *   IFC 4.3: IfcAlignment > IfcAlignmentHorizontal / IfcAlignmentVertical segments (the layout, "business logic"), the start station
@@ -43,6 +48,7 @@ import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
 import { cleanTinVerticalSource } from './landxml.js';
 import { MAX_MORE_SURFACES } from './project.js';
+import { hash64Parts } from './ifc-native.js';
 import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
 import { MAX_MORE_PROFILES } from './project.js';   // Slice 4
@@ -418,17 +424,48 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
 
 // ---------------------------------------------------------------------------- into the project
 
+/** The triangles of a TIN as one order-independent fingerprint: each corner rounded to 0.001 project units, each triangle's corners
+ *  and the triangles sorted (an export and a read back of the same surface give the same value). */
+function tinPrint({ pts, faces }) {
+  const r = (v) => Math.round(v * 1000), tris = [];
+  for (const f of faces) if (f[0] !== f[1] && f[1] !== f[2] && f[0] !== f[2]) tris.push(f.map((i) => r(pts[i].x) + ',' + r(pts[i].y) + ',' + r(pts[i].z)).sort().join(';') + '|');
+  return tris.length + ':' + hash64Parts(tris.sort());
+}
+export const sameTin = (a, b) => !!a && !!b && tinPrint(a) === tinPrint(b);
+/** The existing ground's triangles (built from the points: its TIN now), or null. */
+export const groundTin = (project) => project.state.surface.tin || project.eg().surface?.toFaces() || null;
+
 export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, file = 'file.ifc', label = t('ifc.in.undo') } = {}) {
   const s = project.state, added = [];
   const sourceVertical = cleanTinVerticalSource(r.georef);
   const tinOf = ({ pts, faces }) => ({ pts, faces, ...(sourceVertical ? { sourceVertical } : {}) });
   // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for; one whose
-  // name the project already has is skipped (the same file opened again), not added twice
-  const ground = eg >= 0 ? r.surfaces[eg]?.name.slice(0, 120) : s.surface.tin ? s.surface.name : null;   // the ground after the import
-  const have = new Set([...(ground != null ? [ground] : []), ...(s.moreSurfaces || []).map((x) => x.name)]);
-  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), fresh = keep ? others.filter((x) => !have.has(x.name.slice(0, 120))) : others;
+  // name the project already has (the same file opened again) is compared, not added twice
+  const ground = eg >= 0 ? r.surfaces[eg]?.name.slice(0, 120) : s.surface.tin || project.eg().surface ? s.surface.name : null;   // the ground after the import
+  const mine = new Map();
+  for (const x of s.moreSurfaces || []) if (!mine.has(x.name)) mine.set(x.name, x);
+  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), fresh = [], updates = [], same = [], graded = [], live = [], seen = new Set();
+  let egDiff = null, dup = 0;
+  for (const x of keep ? others : []) {
+    const nm = x.name.slice(0, 120), old = mine.get(nm);
+    if (nm !== ground && !old) { fresh.push(x); continue; }
+    if (seen.has(nm) || (nm === ground && eg >= 0)) { dup++; continue; }
+    seen.add(nm);
+    if (sameTin(x, nm === ground ? groundTin(project) : old.tin)) same.push(nm);
+    else if (nm === ground) egDiff = nm;   // the existing ground never changes here: the import dialog offers the file's
+    else if (old.gradingFamily) graded.push(nm);
+    else if (project.studioLiveBound) live.push(nm);   // shortcut: Studio Live never sends a TIN, so other windows could not follow
+    else updates.push({ x, old });
+  }
+  if (!keep) fresh.push(...others);
+  const families = (s.gradingFamilies || []).filter((f) => updates.some(({ old }) => f.run?.recipe.targetId === old.id)).length;
   const kept = keep ? fresh.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
   const change = (st) => {
+    for (const { x, old } of updates) {   // a new id: undo finds TINs by id; the old breaklines and boundary went with the old TIN
+      const id = project.nextId('ts');
+      st.moreSurfaces = st.moreSurfaces.map((y) => y.id === old.id ? { id, name: y.name, ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: tinOf(x) } : y);
+      for (const f of st.gradingFamilies || []) if (f.recipe.targetId === old.id) f.recipe = { ...f.recipe, targetId: id };
+    }
     if (kept.length) {
       st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: tinOf(x) }))];
     }
@@ -444,9 +481,10 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (!s.alignments.length && !project.points.length && st.name === t('project.untitled')) st.name = file.replace(/\.[^.]+$/, '').slice(0, 120);
   };
   const surf = eg >= 0 ? r.surfaces[eg] : null;
+  if (updates.length) project.keepSurfTins();   // the old TINs, for an undo
   if (surf) project.setTin(label, { ...tinOf(surf), from: 'ifc' }, (st) => { st.surface.name = surf.name.slice(0, 120); if (surf.desc) st.surface.desc = surf.desc.slice(0, 200); else delete st.surface.desc; change(st); });
-  else if (r.alignments.length || kept.length) project.change(label, change);
-  if (kept.length) project.keepSurfTins();   // TINs stay out of the history: a redo after an undo takes them from here
+  else if (r.alignments.length || kept.length || updates.length) project.change(label, change);
+  if (kept.length || updates.length) project.keepSurfTins();   // TINs stay out of the history: a redo after an undo takes them from here
   // the rest is shown as reference (outside the undo snapshots: meshes can be large; kept while the project is open)
   const list = [];
   if (refs) {
@@ -460,5 +498,6 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   }
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
-  return { alignments: added, eg: !!surf, kept: kept.length, left: fresh.length - kept.length, dup: others.length - fresh.length, refs: list.length };
+  return { alignments: added, eg: !!surf, kept: kept.length, left: fresh.length - kept.length, dup, refs: list.length,
+    updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, families };
 }
