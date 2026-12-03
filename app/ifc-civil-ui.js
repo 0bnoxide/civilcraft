@@ -137,6 +137,7 @@ export function installIfc(ctx) {
     ctx.say(t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs })
       + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
       + (res.updated.length ? ' ' + t('ifc.in.updated', { names: quoted(res.updated) }) : '') + (res.families ? ' ' + t('ifc.in.families', { n: res.families, count: res.families }) : '')   // same name, other geometry
+      + (res.ambiguous.length ? ' ' + t('ifc.in.ambiguous', { names: quoted(res.ambiguous) }) : '')
       + (res.same.length ? ' ' + t('ifc.in.same', { names: quoted(res.same) }) : '') + (res.egDiff ? ' ' + t('ifc.in.egdiff', { name: res.egDiff }) : '')
       + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '')
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
