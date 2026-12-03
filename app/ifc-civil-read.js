@@ -467,7 +467,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   // alignments: one whose name the project has is compared, not added twice; changed, it is updated in place
   const round = (k, v) => typeof v === 'number' ? Math.round(v * 1000) : v;
   const planKey = (a) => JSON.stringify([a.start, a.pis.map((q) => [q.x, q.y, q.r || 0, q.ls1 || 0, q.ls2 || 0, q.tr || '']), (a.eqs || []).map((q) => [q.internal, q.ahead, q.back ?? null])], round);
-  const profKey = (pvis) => JSON.stringify((pvis || []).map((v) => [v.sta, v.z, v.L || 0]), round);
+  const profKey = (pvis) => JSON.stringify((pvis || []).map((v) => [v.sta, v.z, v.L || 0, v.R || 0]), round);
   const myAl = new Map(), alNew = [], alChanged = [], alSame = [], alFull = [], alSeen = new Set();
   for (const a of s.alignments) if (!myAl.has(a.name)) myAl.set(a.name, a);
   for (const a of r.alignments) {
@@ -475,8 +475,10 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (!old) { alNew.push(a); continue; }
     if (alSeen.has(nm)) continue;   // the file holds two of that name: the first is compared
     alSeen.add(nm);
-    const moved = planKey(a) !== planKey(old), prof = a.pvis.length >= 2 && ![old.pvis, ...(old.moreProfiles || []).map((x) => x.pvis)].some((v) => profKey(v) === profKey(a.pvis));
-    if (moved || prof) alChanged.push({ a, old, moved, prof }); else alSame.push(nm);
+    const have = new Set([old.pvis, ...(old.moreProfiles || []).map((x) => x.pvis)].map(profKey));
+    const moved = planKey(a) !== planKey(old), prof = a.pvis.length >= 2 && !have.has(profKey(a.pvis));
+    const extra = (a.moreProfiles || []).filter((m) => m.pvis?.length >= 2 && !have.has(profKey(m.pvis)));   // the file's other profiles, new or revised
+    if (moved || prof || extra.length) alChanged.push({ a, old, moved, prof, extra }); else alSame.push(nm);
   }
   const families = (s.gradingFamilies || []).filter((f) => updates.some(({ old }) => f.run?.recipe.targetId === old.id)).length;
   const kept = keep ? fresh.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
@@ -492,19 +494,22 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     addAlignments(st);
   };
   const addAlignments = (st) => {
-    for (const { a, old, moved, prof } of alChanged) {
+    for (const { a, old, moved, prof, extra } of alChanged) {
       const i = st.alignments.findIndex((x) => x.id === old.id), b = { ...st.alignments[i] };
       if (moved) {   // the plan in place, same id: corridors, sample lines, rail and superelevation stay on it
         b.start = a.start;
         b.pis = a.pis.map((q, j) => b.pis.length === a.pis.length && b.pis[j].cant !== undefined && q.cant === undefined ? { ...q, cant: b.pis[j].cant } : q);
         if (a.eqs?.length) b.eqs = a.eqs; else delete b.eqs;
       }
+      // the file's profiles beside the one designed with; a revision of one imported before (same name) replaces it
+      const more = [...(b.moreProfiles || [])], put = (name, pvis) => {
+        const nm = name.slice(0, 120), j = more.findIndex((x) => x.name === nm);
+        if (j >= 0) more[j] = { name: nm, pvis }; else if (more.length < MAX_MORE_PROFILES) more.push({ name: nm, pvis }); else if (!alFull.includes(b.name)) alFull.push(b.name);
+      };
       if (prof && b.pvis.length < 2) { b.pvis = a.pvis; if (a.profName) b.profName = a.profName.slice(0, 120); }
-      else if (prof) {   // the file's design profile beside the one designed with; a revision of one imported before replaces it
-        const nm = (a.profName || t('cv.lx.design', { name: b.name })).slice(0, 120), more = [...(b.moreProfiles || [])], j = more.findIndex((x) => x.name === nm);
-        if (j >= 0) more[j] = { name: nm, pvis: a.pvis }; else if (more.length < MAX_MORE_PROFILES) more.push({ name: nm, pvis: a.pvis }); else alFull.push(b.name);
-        b.moreProfiles = more;
-      }
+      else if (prof) put(a.profName || t('cv.lx.design', { name: b.name }), a.pvis);
+      for (const m of extra) put(m.name || t('cv.lx.design', { name: b.name }), m.pvis);
+      if (more.length) b.moreProfiles = more;
       st.alignments[i] = b;
     }
     for (const a of alNew) {
@@ -539,5 +544,5 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   if (list.length) project.touch('change');
   return { alignments: added, eg: !!surf, kept: kept.length, left: fresh.length - kept.length, dup, refs: list.length,
     updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, families,
-    alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof).map(({ old }) => old.name), alSame, alFull };
+    alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof || x.extra.length).map(({ old }) => old.name), alSame, alFull };
 }

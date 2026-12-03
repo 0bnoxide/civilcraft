@@ -136,6 +136,25 @@ test('coordinate systems: another system, ground against grid and Studio Live ar
 });
 const open1 = async (h, text) => { await h.open(text); return { d: h.shown[0] }; };
 
+test("a revised vertical curve radius, or another profile added, is not taken as unchanged", async () => {
+  const { ctx, open } = harness();
+  const p = ctx.project;
+  const prof = (r, more = '') => lx({ prof: [] }).replace('<ProfAlign name="CL FG"></ProfAlign>',
+    `<ProfAlign name="CL FG"><PVI>0 5</PVI><CircCurve length="20" radius="${r}">50 7</CircCurve><PVI>100 6</PVI></ProfAlign>${more}`);
+  await open(prof(1000));
+  const cl = () => p.state.alignments.find((a) => a.name === 'CL');
+  assert.equal(cl().pvis[1].R, 1000 / M);
+  let v = await open(prof(2000));
+  assert.deepEqual(v.res.alProfiles, ['CL'], 'radius change seen');
+  assert.ok(near(cl().moreProfiles[0].pvis[1].R, 2000 / M));
+  v = await open(prof(2000, '<ProfAlign name="CL alt"><PVI>0 4</PVI><PVI>100 9</PVI></ProfAlign>'));
+  assert.deepEqual(v.res.alProfiles, ['CL'], "the file's other profile seen");
+  assert.deepEqual(cl().moreProfiles.map((x) => x.name), ['CL FG', 'CL alt']);
+  assert.ok(near(cl().pvis[1].R, 1000 / M), 'design profile unchanged');
+  v = await open(prof(2000, '<ProfAlign name="CL alt"><PVI>0 4</PVI><PVI>100 9</PVI></ProfAlign>'));
+  assert.deepEqual(v.res.alSame, ['CL']);
+});
+
 test('a project without work opens the file as a new project, as before', async () => {
   const h = harness();
   h.ctx.project = new Project();
