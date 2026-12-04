@@ -194,6 +194,7 @@ for (const schema of ['IFC4', 'IFC4X3_ADD2']) {
     near(a.pvis[1].sta, 200, 'profile station (ground)');
     assert.equal(offers[0]?.cs.epsgCode, 32612);
     assert.deepEqual(offers[0].cs.local, { scale: 1.00012, rotation: 0, from: [0, 0], to: [0, 0] });
+    assert.equal(project.tinVolumeSources.get(project.state.surface.tin)?.mapped, false, 'its surfaces are not grid-mapped (TIN comparisons under the ground system)');
   });
   test(schema + ': into a project in grid coordinates it is refused, Open as a new project offered', async () => {
     const project = new Project(), inDialog = dialog(), noop = () => {};

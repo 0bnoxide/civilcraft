@@ -138,10 +138,11 @@ export function installIfc(ctx) {
     const crsName = r.georef?.crs?.trim();
     const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
     if (res.kept || res.eg || res.updated.length) {
-      // mapped: a map conversion placed the file; IFC2x3's name-only georef is placed by CadCraft_Site; a LandXML file's lengths were
+      // mapped: a map conversion placed the file (not a CivilCraft file read back in its ground coordinates); IFC2x3's name-only georef is
+      // placed by CadCraft_Site; a LandXML file's lengths were
       // converted to the project's unit (files-ui.js), so its basis is that unit, not the file's
       const basis = r.lx ? { generation: p.documentGeneration, convertedUnit: footOf(p.state.units, p.state.crs, p.state.foot), coordinateSystem: r.lx.cs } : {
-        generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined, convertedUnit: r.units === 'm' ? 'm' : r.foot,
+        generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined && !r.georef.local, convertedUnit: r.units === 'm' ? 'm' : r.foot,
         geodeticDatum: r.georef?.geodeticDatum,
         projection: r.georef?.projection, zone: r.georef?.zone,
         coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
