@@ -80,13 +80,19 @@ export function installIfc(ctx) {
   let pending = null;
   async function importFile(file) {
     ctx.busy(t('cad.ui.reading', { file: file.name }));
-    let r;
+    let r, bytes, crs;
     try {
       const p = ctx.project(), fresh = !p.points.length && !p.state.alignments.length && !p.state.surface.tin && !p.state.pads.length && !p.state.moreSurfaces?.length;
-      r = readCivilIfc(new Uint8Array(await file.arrayBuffer()), fresh ? {} : { units: p.state.units, foot: footOf(p.state.units, p.state.crs, p.state.foot) });   // foot: Slice 2
+      bytes = new Uint8Array(await file.arrayBuffer()); crs = fresh ? null : p.state.crs;
+      r = readCivilIfc(bytes, fresh ? {} : { units: p.state.units, foot: footOf(p.state.units, p.state.crs, p.state.foot) });   // foot: Slice 2
       r.fresh = fresh;
     } catch (err) { ctx.say(t('ifc.in.failed', { file: file.name, why: err.message })); return; } finally { ctx.busy(null); }
     if (!r.alignments.length && !r.surfaces.length && !r.refs.length) { ctx.say(t('ifc.in.none', { file: file.name }) + (r.notes.length ? ' ' + r.notes.join(' ') : '')); return; }
+    // CivilCraft's file in ground coordinates (read back as such) into a project in grid coordinates: as LandXML, it opens as a new project
+    if (crs && !crs.local && r.georef?.local) {
+      const asNew = () => { const n = readCivilIfc(bytes); n.fresh = true; showImport(n, file.name); };
+      return showImport(r, file.name, { block: t('lx.in.crs.ground', { file: file.name, crs: crs.name }), asNew });
+    }
     showImport(r, file.name);
   }
 
@@ -132,10 +138,11 @@ export function installIfc(ctx) {
     const crsName = r.georef?.crs?.trim();
     const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
     if (res.kept || res.eg || res.updated.length) {
-      // mapped: a map conversion placed the file; IFC2x3's name-only georef is placed by CadCraft_Site; a LandXML file's lengths were
+      // mapped: a map conversion placed the file (not a CivilCraft file read back in its ground coordinates); IFC2x3's name-only georef is
+      // placed by CadCraft_Site; a LandXML file's lengths were
       // converted to the project's unit (files-ui.js), so its basis is that unit, not the file's
       const basis = r.lx ? { generation: p.documentGeneration, convertedUnit: footOf(p.state.units, p.state.crs, p.state.foot), coordinateSystem: r.lx.cs } : {
-        generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined, convertedUnit: r.units === 'm' ? 'm' : r.foot,
+        generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined && !r.georef.local, convertedUnit: r.units === 'm' ? 'm' : r.foot,
         geodeticDatum: r.georef?.geodeticDatum,
         projection: r.georef?.projection, zone: r.georef?.zone,
         coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
@@ -154,7 +161,7 @@ export function installIfc(ctx) {
       + (res.alFull.length ? ' ' + t('in.al.full', { names: quoted(res.alFull), max: MAX_MORE_PROFILES }) : '') + (res.alSame.length ? ' ' + t('in.al.same', { names: quoted(res.alSame) }) : '')
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
     // the file's coordinate system is offered for the project, as LandXML open does
-    if (crsName) ctx.crsOffer?.({ name: crsName, epsgCode: epsg ? Number(epsg[1]) : null, ogcWktCode: null, desc: '' }, file, p);
+    if (crsName) ctx.crsOffer?.({ name: crsName, epsgCode: epsg ? Number(epsg[1]) : null, ogcWktCode: null, desc: '', local: r.georef.local || null }, file, p);   // local: its ground system
     else if (r.lx?.cs) ctx.crsOffer?.(r.lx.cs, file, p);   // only asks when the project has no system: another was refused (files-ui.js)
     pending = null;
   }

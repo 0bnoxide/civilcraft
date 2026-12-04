@@ -44,7 +44,8 @@
  * Units and place (ifc-massing.js's rules): the file's length unit is the project's (metre, or the US survey foot / foot as an
  * IfcConversionBasedUnit); areas and volumes SI. Coordinates are written from a local origin (the content's middle rounded to 100
  * units, elevations unchanged); with a coordinate system IfcProjectedCRS + IfcMapConversion carry the origin's grid easting and
- * northing (a local "ground" system — crs.local — as its rotation and scale), else pset CadCraft_Site keeps the origin.
+ * northing (a local "ground" system — crs.local — as its rotation and scale, and in CadCraft_Site.GroundSystem as set), else pset
+ * CadCraft_Site keeps the origin.
  */
 
 import { schemaFor } from './ifc/schema.js';
@@ -265,7 +266,8 @@ export function writeCivilIfc(model, { schema = 'IFC4X3_ADD2', now = new Date(),
   }
   // i18n-ignore: IFC file data (property values in English, like every IFC we write)
   const projectUnits = units === 'm' ? 'metre' : footOf(units, crs, model.foot) === 'ft' ? 'foot' : 'US survey foot';
-  pset([site], 'CadCraft_Site', [['OriginEasting', o.x, 'len'], ['OriginNorthing', o.y, 'len'], ['ProjectUnits', projectUnits, 'label'], ['Source', 'CivilCraft', 'label']], 'site');
+  pset([site], 'CadCraft_Site', [['OriginEasting', o.x, 'len'], ['OriginNorthing', o.y, 'len'], ['ProjectUnits', projectUnits, 'label'], ['Source', 'CivilCraft', 'label'],
+    ...(crs?.local ? [['GroundSystem', JSON.stringify(crs.local), 'label']] : [])], 'site');   // the project's ground system as set, read back by ifc-civil-read.js
   const siteKids = [], contain = new Map();   // container → [elements]
   const { put, MPS, designProps, alOut } = writeIfcAlignments({
     w, projectUnits, X4, lx, ly, lz, um, counts, root, O2, X2D, ax2d0, cAxis, cFoot, pset, place, shape, element, site, projectKids, contain, model, parabolaLength,

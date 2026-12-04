@@ -6,7 +6,8 @@
  *   readCivilIfc(bytes, { units, foot, maxRefTriangles }) → {
  *     schema, fileUnit (metres per file unit), units ('m' | 'ft': the project's, or the file's when none is given),
  *     foot ('ft' | 'ftUS' | null: Slice 2, the project's foot as given, or the file's when no units are given),
- *     georef: { crs, geodeticDatum, verticalDatum, projection, zone, eastings, northings, height, rotation, scale } | { crs } (IFC2x3: ePSet_ProjectedCRS on the site, name only) | null,
+ *     georef: { crs, geodeticDatum, verticalDatum, projection, zone, eastings, northings, height, rotation, scale, local } | { crs, local } (IFC2x3: ePSet_ProjectedCRS on the site, name only) | null,
+ *       local: a CivilCraft file's ground (or local) system, crs.js shape in project units, else null
  *     alignments: [{ name, start, pis: [{x, y, r, ls1?, ls2?}], pvis: [{sta, z, L}], from, notes, design, gid (its GlobalId),
  *                    profName? (Slice 4: the design profile's name), moreProfiles?: [{ name, pvis }] (its other design profiles: IFC 4.3
  *                    child alignments, or CivilCraft's own CadCraft_Alignment.MoreProfiles) }],
@@ -41,7 +42,8 @@
  *     the crossing of the grades (a parabolic arc's length = the vertical curve's L; a circular vertical arc is taken as a parabola of
  *     the same length and grades, noted).
  * Coordinates: the file's local coordinates through its IfcMapConversion (eastings, northings, rotation, scale) — the grid
- * coordinates of the file's map system — else, for a CivilCraft file without a coordinate system, plus its CadCraft_Site origin;
+ * coordinates of the file's map system — else, for a CivilCraft file without a coordinate system or in a ground (or local) system,
+ * plus its CadCraft_Site origin (the project's own coordinates);
  * lengths converted from the file's unit to the project's.
  */
 
@@ -197,11 +199,13 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   // The map conversion matrix already applies the model-to-map scale. Its result is in the target map unit.
   const mapToProject = (geo?.mapUnit ?? fileUnit) / projectUnit;
   let toProject, rot = 0, sc = 1, zs = 1, siteCrs = null;
+  const site = f.ofType('IFCSITE')[0], cc = site !== undefined ? P.get(site)?.CadCraft_Site : null, own = cc?.Source === 'CivilCraft';
+  const ox = fin(cc?.OriginEasting) ? cc.OriginEasting : 0, oy = fin(cc?.OriginNorthing) ? cc.OriginNorthing : 0;
+  const fromOrigin = (x, y, z = 0) => [(x + ox) * k, (y + oy) * k, z * k];
   if (geo) {
     rot = geo.rotation; sc = geo.scale || 1; zs = geo.zScale ?? sc;
     // CivilCraft wrote a ground system's horizontal factor as IfcMapConversion.Scale (IFC4, and IFC 4.3 before
     // IfcMapConversionScaled): its heights are true elevations, so Scale does not apply to them
-    const site = f.ofType('IFCSITE')[0], own = site !== undefined && P.get(site)?.CadCraft_Site?.Source === 'CivilCraft';
     if (own && !f.ofType('IFCMAPCONVERSIONSCALED').length && zs === sc && Math.abs(sc - 1) > 1e-12) zs = 1;
     const M = [...geo.matrix];
     M[10] = zs;
@@ -211,12 +215,31 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
       (M[2] * x + M[6] * y + M[10] * z + M[14]) * mapToProject,
     ];
   } else {
-    const site = f.ofType('IFCSITE')[0], cc = site !== undefined ? P.get(site)?.CadCraft_Site : null;
     siteCrs = site !== undefined ? P.get(site)?.ePSet_ProjectedCRS?.Name || null : null;   // IFC2x3 has no IfcProjectedCRS
-    const ox = fin(cc?.OriginEasting) ? cc.OriginEasting : 0, oy = fin(cc?.OriginNorthing) ? cc.OriginNorthing : 0;
-    toProject = (x, y, z = 0) => [(x + ox) * k, (y + oy) * k, z * k];
+    toProject = fromOrigin;
   }
-  const out = { schema: raw.startsWith('IFC4X1') ? 'IFC4X1' : f.schemaName, fileUnit, units: pu, foot: pf, georef: geo ? { crs: geo.crs?.name || '', geodeticDatum: geo.crs?.geodeticDatum || '', verticalDatum: geo.crs?.verticalDatum || '', projection: geo.crs?.projection || '', zone: geo.crs?.zone || '', eastings: geo.eastings, northings: geo.northings, height: geo.height, rotation: rot, scale: sc } : siteCrs ? { crs: String(siteCrs) } : null, alignments: [], surfaces: [], refs: [], counts: { alignments: 0, surfaces: 0, refs: 0, triangles: 0 }, notes };
+  // CivilCraft's own file in a ground (or local) system: read back in the project's ground coordinates (the file's local ones plus
+  // CadCraft_Site's origin), the system offered as the file's (georef.local, crs.js shape): as set (CadCraft_Site.GroundSystem), else
+  // from the map conversion (IFC2x3: ePSet_MapConversion), its base the origin
+  let local = null;
+  if (own && fin(cc.OriginEasting) && fin(cc.OriginNorthing)) {
+    let gs = null;
+    try { gs = JSON.parse(typeof cc.GroundSystem === 'string' ? cc.GroundSystem : 'null'); } catch { gs = null; }
+    const mc = geo ? { e: geo.eastings * mapToProject, n: geo.northings * mapToProject, s: sc, r: rot } : (() => {
+      const q = P.get(site)?.ePSet_MapConversion;
+      return q && fin(q.Eastings) && fin(q.Northings) ? { e: q.Eastings * k, n: q.Northings * k, s: fin(q.Scale) && q.Scale > 0 ? q.Scale : 1, r: Math.atan2(fin(q.XAxisOrdinate) ? q.XAxisOrdinate : 0, fin(q.XAxisAbscissa) ? q.XAxisAbscissa : 1) } : null;
+    })();
+    if (gs && gs.scale > 0 && fin(gs.scale) && fin(gs.rotation) && [gs.from, gs.to].every((p) => Array.isArray(p) && fin(p[0]) && fin(p[1])))
+      local = { scale: gs.scale, rotation: gs.rotation, from: [gs.from[0] * k, gs.from[1] * k], to: [gs.to[0] * k, gs.to[1] * k] };
+    else if (mc && (Math.abs(mc.s - 1) > 1e-12 || Math.abs(mc.r) > 1e-12)) local = { scale: mc.s, rotation: (mc.r * 180) / Math.PI, from: [ox * k, oy * k], to: [mc.e, mc.n] };
+  }
+  const fileRot = rot, fileSc = sc;
+  if (local && geo) {
+    const map = toProject;
+    toProject = (x, y, z = 0) => [...fromOrigin(x, y).slice(0, 2), map(x, y, z)[2]];   // heights as the map gives them
+    rot = 0; sc = 1;   // lengths and directions in the local (ground) frame; a CivilCraft file's map unit is its length unit
+  }
+  const out = { schema: raw.startsWith('IFC4X1') ? 'IFC4X1' : f.schemaName, fileUnit, units: pu, foot: pf, georef: geo ? { crs: geo.crs?.name || '', geodeticDatum: geo.crs?.geodeticDatum || '', verticalDatum: geo.crs?.verticalDatum || '', projection: geo.crs?.projection || '', zone: geo.crs?.zone || '', eastings: geo.eastings, northings: geo.northings, height: geo.height, rotation: fileRot, scale: fileSc, local } : siteCrs ? { crs: String(siteCrs), local } : null, alignments: [], surfaces: [], refs: [], counts: { alignments: 0, surfaces: 0, refs: 0, triangles: 0 }, notes };
   const LEN = sc * mapToProject;   // a map-scaled local length → project units
   const GR = zs / sc;   // a grade on the map: heights and lengths may scale apart
   const used = new Set();   // products read as alignments or surfaces (not repeated as reference elements)
