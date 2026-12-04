@@ -168,3 +168,42 @@ test('the file\'s coordinate system is offered for the project, as LandXML open 
   assert.equal(offers[0].file, 'map-units.ifc');
   assert(offers[0].current, 'offered for the imported project');
 });
+
+// CivilCraft's own IFC in a ground system: back in the ground coordinates it was written in, the ground system offered with the
+// file's system; into a project in grid coordinates it is refused (as LandXML is) and offered as a new project
+const { civilIfcModel } = await load('ifc-civil-model.js');
+const { writeCivilIfc } = await load('ifc-civil.js');
+const UTM = { code: 32612, name: 'WGS 84 / UTM zone 12N', proj4: '+proj=utm +zone=12 +datum=WGS84 +units=m +no_defs', unit: 'm', local: null };
+function groundIfc(schema) {
+  const q = new Project();
+  q.state.units = 'm';
+  q.state.crs = { ...UTM, local: { scale: 1.00012, rotation: 0, from: [0, 0], to: [0, 0] } };   // a ground system, base 0,0
+  const pts = [];
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) pts.push({ n: String(pts.length + 1), x: 600000 + i * 50, y: 5000000 + j * 50, z: 900 + i, d: 'G' });
+  q.setPoints(pts, 'g.csv');
+  q.state.alignments.push({ id: 'a1', name: 'Haul road', start: 0, pis: [{ x: 600020, y: 5000020, r: 0 }, { x: 600180, y: 5000180, r: 0 }], pvis: [{ sta: 0, z: 901, L: 0 }, { sta: 200, z: 903, L: 0 }] });
+  return writeCivilIfc(civilIfcModel(q), { schema, seed: 'ground' }).text;
+}
+for (const schema of ['IFC4', 'IFC4X3_ADD2']) {
+  test(schema + ': a CivilCraft file in a ground system opens in its ground coordinates and offers that system', async () => {
+    const offers = [], project = await open(groundIfc(schema), true, offers);
+    const [a] = project.state.alignments, p0 = project.state.surface.tin.pts.find((p) => p.z === 900);
+    near(a.pis[0].x, 600020, 'alignment start easting (ground)');
+    near(a.pis[0].y, 5000020, 'alignment start northing (ground)');
+    near(p0.x, 600000, 'ground surface easting (ground), with the alignment');
+    near(a.pvis[1].sta, 200, 'profile station (ground)');
+    assert.equal(offers[0]?.cs.epsgCode, 32612);
+    assert.deepEqual(offers[0].cs.local, { scale: 1.00012, rotation: 0, from: [0, 0], to: [0, 0] });
+  });
+  test(schema + ': into a project in grid coordinates it is refused, Open as a new project offered', async () => {
+    const project = new Project(), inDialog = dialog(), noop = () => {};
+    project.state.units = 'm';
+    project.state.crs = UTM;
+    project.setPoints([{ n: '1', x: 0, y: 0, z: 0 }], 'Synthetic existing project');
+    const picker = installIfc({ root: { querySelector: (s) => (s === '[data-ifc-in]' ? inDialog : dialog()) }, project: () => project, setProject: noop, confirmDiscard: async () => true, busy: noop, say: noop, refresh: noop, fitAll: noop, refocus: noop });
+    globalThis.document = { createElement: () => ({}) };
+    try { await picker.importFile(new File([groundIfc(schema)], 'ground.ifc')); } finally { delete globalThis.document; }
+    assert(inDialog.open && inDialog.querySelector('[data-ifc-in-ok]').disabled === true, 'Import is off');
+    assert.equal(inDialog.querySelector('[data-ifc-in-new]').hidden, false, 'Open as a new project shows');
+  });
+}

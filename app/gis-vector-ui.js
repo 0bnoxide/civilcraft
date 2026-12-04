@@ -558,16 +558,17 @@ export async function install(host) {
     const r = crsFromLandXml(cs);
     const s = project.state;
     if (!r.crs) { host.say(t('vec.lx.unknown', { file: name, why: r.why })); return; }
-    const why = crsProblem(r.crs, s.units);
+    const local = cs.local || null;   // a CivilCraft IFC file's ground (or local) system: its coordinates came back as ground ones
+    const why = crsProblem({ ...r.crs, local }, s.units);
     if (why) { host.say(t('vec.lx.cannot', { file: name, crs: r.crs.name, why })); return; }
-    if (s.crs && s.crs.proj4 === r.crs.proj4) return;
-    const c = await host.ask({ title: t('vec.lx.title'), text: t('vec.lx.says', { file: name, crs: r.crs.name + (r.crs.code ? ' (EPSG:' + r.crs.code + ')' : '') }) + (cs.desc ? ' ' + t('vec.lx.also', { desc: cs.desc.slice(0, 200) }) : '') + ' ' + t('vec.lx.use'), buttons: [['cancel', t('vec.lx.notnow'), 'btn-line'], ['use', t('vec.use.go'), 'btn-plot']] });
+    if (s.crs && s.crs.proj4 === r.crs.proj4 && (!local || JSON.stringify(s.crs.local) === JSON.stringify(local))) return;
+    const c = await host.ask({ title: t('vec.lx.title'), text: t('vec.lx.says', { file: name, crs: r.crs.name + (r.crs.code ? ' (EPSG:' + r.crs.code + ')' : '') }) + (cs.desc ? ' ' + t('vec.lx.also', { desc: cs.desc.slice(0, 200) }) : '') + (local ? ' ' + t('vec.lx.ground', { scale: local.scale }) : '') + ' ' + t('vec.lx.use'), buttons: [['cancel', t('vec.lx.notnow'), 'btn-line'], ['use', t('vec.use.go'), 'btn-plot']] });
     if (c !== 'use' || P() !== project) return;
     const before = s.crs;
-    const crs = cs.desc?.trim() ? { ...r.crs, desc: cs.desc.trim().slice(0, 500) } : r.crs;   // the file's note (e.g. its vertical datum), written back on export
+    const crs = { ...r.crs, ...(local ? { local } : {}), ...(cs.desc?.trim() ? { desc: cs.desc.trim().slice(0, 500) } : {}) };   // desc: the file's note (e.g. its vertical datum), written back on export
     project.change(t('vec.lx.undo', { file: name }), (st) => { st.crs = crs; });
     for (const f of reg.crsChange) f(before, crs);
-    host.say(t('vec.lx.now', { crs: r.crs.name }));
+    host.say(t('vec.lx.now', { crs: local ? t('vec.crs.ground', { crs: r.crs.name }) : r.crs.name }));
   };
 
   // ---------------------------------------------------------------- export

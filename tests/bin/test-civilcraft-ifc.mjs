@@ -263,20 +263,26 @@ try {
         ok(v.counts.IfcBuilding === 1 && v.counts.IfcBuildingStorey === 2 && (v.counts.IfcStair === 1 || schema === 'IFC2X3' ? true : false), schema + ': building + 2 storeys, stairs', v.counts);
         if (schema === 'IFC4X3_ADD2') ok(v.alignments[0]?.samples?.FootPrint?.pts?.length && !v.alignments[0].samples.Axis.error, 'IFC 4.3 (feet): IfcOpenShell evaluates the alignment curves');
       }
-      // the round trip comes back in grid coordinates (the file's map), rotated and scaled
+      // the round trip comes back in the project's ground coordinates, every schema, and offers the ground system as set
       const back = RD.readCivilIfc(new TextEncoder().encode(r.text), { units: 'ft' });
-      const toGrid = (x, y) => { const c = Math.cos(Math.PI / 6), sn = Math.sin(Math.PI / 6), dx = x - 5000, dy = y - 5000; return [3100000 + 1.00012 * (c * dx - sn * dy), 10070000 + 1.00012 * (sn * dx + c * dy)]; };
-      const want = toGrid(4600, 4600), got = back.alignments[0]?.pis[0];
-      if (schema === 'IFC4X3_ADD2') ok(got && Math.hypot(got.x - want[0], got.y - want[1]) < 1e-4 && Math.abs(back.alignments[0].pis[1].r - 300 * 1.00012) < 1e-6, 'IFC 4.3 back: PIs in grid coordinates, radius × the scale', { got, want });
-      else ok(got && got.x === 4600 && got.y === 4600, schema + ' back: the PI table gives the project\'s own coordinates', got);
+      const got = back.alignments[0]?.pis;
+      ok(got && Math.hypot(got[0].x - 4600, got[0].y - 4600) < 1e-6 && Math.hypot(got[1].x - 5000, got[1].y - 4700) < 1e-6 && Math.abs(got[1].r - 300) < 1e-6, schema + ' back: PIs in the project\'s ground coordinates, radius as set', got);
+      const g0 = back.surfaces[0]?.pts.find((p) => Math.abs(p.z - 700) < 1e-9);   // the ground's first point (4500, 4500, 700)
+      ok(g0 && Math.hypot(g0.x - 4500, g0.y - 4500) < 1e-6, schema + ' back: the ground in the same coordinates as the alignment', g0);
+      ok(JSON.stringify(back.georef?.local) === JSON.stringify(s.crs.local), schema + ' back: the ground system offered as set', back.georef);
+      // a file written before CadCraft_Site.GroundSystem: the same coordinates, the system from the map conversion (the same mapping;
+      // IFC2x3's ePSet_MapConversion axis is written to 6 decimals: within 0.01 ft here)
+      const old = RD.readCivilIfc(new TextEncoder().encode(r.text.replace("'GroundSystem'", "'Unused'")), { units: 'ft' }), l = old.georef?.local;
+      const grid = (q, x, y) => { const c = Math.cos(q.rotation * Math.PI / 180), sn = Math.sin(q.rotation * Math.PI / 180), dx = x - q.from[0], dy = y - q.from[1]; return [q.to[0] + q.scale * (c * dx - sn * dy), q.to[1] + q.scale * (sn * dx + c * dy)]; };
+      ok(l && JSON.stringify(old.alignments[0]?.pis) === JSON.stringify(got) && [[4600, 4600], [9000, 1000]].every(([x, y]) => Math.hypot(...grid(l, x, y).map((v, i) => v - grid(s.crs.local, x, y)[i])) < (schema === 'IFC2X3' ? 0.01 : 1e-4)), schema + ' back (no GroundSystem): the same coordinates, the system from the map conversion', l);
     }
-    // IFC 4.3: design profiles past the alignment's end come back whole, scaled like the alignment (×1.00012), as its layout is
+    // IFC 4.3: design profiles past the alignment's end come back whole, in ground stations like the alignment
     const pv = [{ sta: 0, z: 701, L: 0 }, { sta: 400, z: 705, L: 200 }, { sta: 1300, z: 703, L: 0 }];
     s.alignments[0].pvis = pv;
     s.alignments[0].moreProfiles = [{ name: 'Alt', pvis: pv.map((p) => ({ ...p, z: p.z - 1 })) }];
     const b3 = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(IM.civilIfcModel(q), { now: NOW, seed: 'feet' }).text), { units: 'ft' }).alignments[0] || {};
-    const scaled = (want, got) => got?.length === want.length && want.every((p, i) => Math.abs(got[i].sta - p.sta * 1.00012) < 1e-6 && Math.abs(got[i].z - p.z) < 1e-6 && Math.abs(got[i].L - p.L * 1.00012) < 1e-6);
-    ok(scaled(pv, b3.pvis) && scaled(s.alignments[0].moreProfiles[0].pvis, b3.moreProfiles?.[0]?.pvis), 'IFC 4.3 back (local system): the whole design profiles, stations scaled like the alignment, elevations not', { pv: b3.pvis, more: b3.moreProfiles });
+    const same = (want, got) => got?.length === want.length && want.every((p, i) => Math.abs(got[i].sta - p.sta) < 1e-6 && Math.abs(got[i].z - p.z) < 1e-6 && Math.abs(got[i].L - p.L) < 1e-6);
+    ok(same(pv, b3.pvis) && same(s.alignments[0].moreProfiles[0].pvis, b3.moreProfiles?.[0]?.pvis), 'IFC 4.3 back (local system): the whole design profiles, stations and elevations as set', { pv: b3.pvis, more: b3.moreProfiles });
     // the ground factor is horizontal: IFC 4.3 writes it as FactorX / FactorY (Scale scales heights too), heights come back as they were
     const t43 = IW.writeCivilIfc(IM.civilIfcModel(q), { now: NOW, seed: 'feet' }).text;
     ok(/IFCMAPCONVERSIONSCALED\([^;]*,1\.,1\.00012,1\.00012,1\.\);/.test(t43) && !/IFCMAPCONVERSION\(/.test(t43), 'IFC 4.3 (local system): IfcMapConversionScaled, Scale 1, FactorX / FactorY the ground factor, FactorZ 1', /IFCMAPCONVERSION[^;]*;/.exec(t43)?.[0]);
