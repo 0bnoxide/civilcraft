@@ -157,7 +157,7 @@ export function installIfc(ctx) {
       + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_EXTRA }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
       + (res.updated.length ? ' ' + t('ifc.in.updated', { names: quoted(res.updated) }) : '') + (res.families ? ' ' + t('ifc.in.families', { n: res.families, count: res.families }) : '')   // same name, other geometry
       + (res.same.length ? ' ' + t('ifc.in.same', { names: quoted(res.same) }) : '') + (res.egDiff ? ' ' + t('ifc.in.egdiff', { name: res.egDiff }) : '')
-      + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '')
+      + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '') + (res.big?.length ? ' ' + t('ifc.in.big', { names: quoted(res.big) }) : '')
       + (res.alMoved.length ? ' ' + t('in.al.moved', { names: quoted(res.alMoved) }) : '') + (res.alProfiles.length ? ' ' + t('in.al.profile', { names: quoted(res.alProfiles) }) : '')   // option B: same-name alignments
       + (res.alFull.length ? ' ' + t('in.al.full', { names: quoted(res.alFull), max: MAX_MORE_PROFILES }) : '') + (res.alSame.length ? ' ' + t('in.al.same', { names: quoted(res.alSame) }) : '')
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));

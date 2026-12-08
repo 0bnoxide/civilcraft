@@ -15,7 +15,7 @@
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
- *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, egDiff, graded, live,
+ *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, egDiff, graded, live, big,
  *     families, alMoved, alProfiles, alSame, alFull }   one undo step (setTin when a TIN becomes the existing ground); `eg` = the index in r.surfaces to use as the existing
  *     ground, or -1 (none); the other surfaces are kept as the project's extra surfaces (extra-surfaces.js, as a LandXML file's are:
  *     named, saved and exported, not used for design; up to MAX_EXTRA in the project) unless `keep` is false. One whose name
@@ -52,7 +52,7 @@ import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
 import { cleanTinVerticalSource } from './landxml.js';
-import { MAX_EXTRA, cleanTin, cleanSurfaceExtras } from './extra-surfaces.js';
+import { MAX_EXTRA, MAX_EXTRA_POINTS, MAX_TOTAL_POINTS, cleanTin, cleanSurfaceExtras } from './extra-surfaces.js';
 import { hash64Parts } from './ifc-native.js';
 import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
@@ -415,6 +415,13 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     else updates.push({ x, old });
   }
   if (!keep) fresh.push(...others);
+  // an update that would pass the point limits is not made (a reopen would drop a surface): said (`big`)
+  const big = [];
+  let pts = project.extraList().reduce((n, m) => n + m.nPts, 0);
+  for (const u of [...updates]) {
+    const n = u.x.pts.length;
+    if (n > MAX_EXTRA_POINTS || pts - u.old.nPts + n > MAX_TOTAL_POINTS) { big.push(u.old.name); updates.splice(updates.indexOf(u), 1); } else pts += n - u.old.nPts;
+  }
   // alignments: one whose name the project has is compared, not added twice; changed, it is updated in place
   const round = (k, v) => typeof v === 'number' ? Math.round(v * 1000) : v;
   const planKey = (a) => JSON.stringify([a.start, a.pis.map((q) => [q.x, q.y, q.r || 0, q.ls1 || 0, q.ls2 || 0, q.tr || '']), (a.eqs || []).map((q) => [q.internal, q.ahead, q.back ?? null])], round);
@@ -506,6 +513,6 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
   return { alignments: added, eg: !!surf, kept: taken.length, left: fresh.length - taken.length, dup, refs: list.length,
-    updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, families,
+    updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, big, families,
     alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof || x.extra.length).map(({ old }) => old.name), alSame, alFull };
 }

@@ -174,6 +174,11 @@ try {
     const shared = new PJ.Project();
     LV.createLive(() => shared).load(LV.createLive(() => f).snapshot());
     ok(shared.extraList().length === 2 && shared.xtins.get('sf10')?.faces.length === f.xtins.get('sf10').faces.length && !shared.xtins.has('sf7') && JSON.parse(f.snapshot()).familyTins && !('familyTins' in shared.state), 'Studio Live carries the grading family\'s proposal TIN, not the other TINs');
+    const sent = [], lf = LV.createLive(() => f);
+    lf.bind({ on() {}, undoStack: [], redoStack: [], localChange(x) { sent.push(x); } });
+    f.change('rename', (s) => { s.name = 'Renamed'; });
+    lf.unbind();
+    ok(sent.length === 1 && !JSON.stringify(sent[0].ops).includes('familyTins'), 'an unrelated edit in Live does not resend the proposal TIN', sent.map((x) => JSON.stringify(x.ops).slice(0, 200)));
     ok(f.nextId('sf') !== 'sf7' && f.nextId('sf') !== 'sf10', 'new ids do not collide with the migrated ones');
   }
 } catch (e) {

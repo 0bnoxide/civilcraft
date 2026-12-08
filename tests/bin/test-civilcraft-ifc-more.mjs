@@ -177,6 +177,11 @@ try {
     gr.state.surfaces[0].gradingFamily = true;
     const rg = RD.applyIfcImport(gr, back, { eg: -1, refs: true, file: 'more.ifc' });
     ok(rg.graded.join() === 'FG Top' && !rg.updated.length && Math.abs(zAt(list(gr)[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'a grading family\'s output of that name: not overwritten, said', rg);
+    // past the point limit for extra surfaces: not updated, said (a reopen would drop a surface)
+    const bg = site([{ name: 'FG Top', z0: 110 }, { name: 'Datum 2019', z0: 90 }]);
+    bg.state.surfaces[1].nPts = XS.MAX_TOTAL_POINTS - 8;   // Datum 2019 stands in for a big surface
+    const rbg = RD.applyIfcImport(bg, back, { eg: -1, refs: true, file: 'more.ifc' });
+    ok(rbg.big.join() === 'FG Top' && !rbg.updated.length && Math.abs(zAt(list(bg)[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'an update past the point limit: not made, said', rbg);
     // Studio Live: not updated (it never sends a TIN), said; the rest of the import as usual
     const lv = site([{ name: 'FG Top', z0: 110 }]);
     lv.studioLiveBound = true;

@@ -133,6 +133,11 @@ import { cleanIdsRecord, idsTextStore } from './ids/record.js';   // 0.7.1 71.25
 /** Slice 3: the most other design profiles an alignment keeps (beyond its design profile). */
 export const MAX_MORE_PROFILES = 20;
 const MAX_FEATURES = 1000;
+/** A grading family's proposal TIN is bounded, so Studio Live carries it (snapshot, the state before a step); other extra TINs stay out. */
+const familyTins = (surfaces, map) => {
+  const fam = (surfaces || []).filter((m) => m.gradingFamily && map?.has(m.id)).map((m) => [m.id, map.get(m.id)]);
+  return fam.length ? { familyTins: Object.fromEntries(fam) } : {};
+};
 
 // profFeatures / profWithin (0.5 WL.20): feature lines in the profile view — their crossings, and (within > 0) the lines running
 // alongside within that distance of the centerline; gradeOverlay (0.5 WL.21): grades and elevations along feature lines, screen only
@@ -434,8 +439,7 @@ export class Project {
   // display settings are not undo steps: they stay as they are through undo/redo
   snapshot() {
     const { tin, ...surf } = this.state.surface; const { display, ...rest } = this.state;
-    const fam = this.extraList().filter((m) => m.gradingFamily && this.xtins.has(m.id)).map((m) => [m.id, this.xtins.get(m.id)]);   // a grading family's proposal is bounded: Live carries it (other TINs stay out)
-    return JSON.stringify({ ...rest, surface: surf, ...(fam.length ? { familyTins: Object.fromEntries(fam) } : {}) });
+    return JSON.stringify({ ...rest, surface: surf, ...familyTins(rest.surfaces, this.xtins) });
   }
   restore(json) {
     const s = JSON.parse(json);
@@ -462,7 +466,8 @@ export class Project {
   beforeText(st) {
     const table = new Map(this.h.cur);
     if (st.rec) for (const [k, v] of st.rec.undo) { if (v === null) table.delete(k); else table.set(k, v); }
-    return JSON.stringify(join(table, HISTORY_SPEC));
+    const before = join(table, HISTORY_SPEC);
+    return JSON.stringify({ ...before, ...familyTins(before.surfaces, st.xt || this.xtins) });   // as snapshot() has them
   }
   pushStep(st) {
     this.undoStack.push(st);
