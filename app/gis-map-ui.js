@@ -18,6 +18,7 @@
 
 import { el } from './ui-util.js';
 import * as B from './basemap.js';
+import { IGN_LAYERS, ignRecord } from './map-presets-fr.js';
 import { byCode, crsFromEntry, crsFromPrj, frame, crsProblem, gridStatus } from './crs.js';
 import { t } from "./i18n.js";
 
