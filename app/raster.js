@@ -190,7 +190,7 @@ async function openGeoTiff(file, { readMask = false } = {}) {
   return {
     kind: 'geotiff', name: file.name, size: file.size, file, image, mask, width, height, bands, dtype, gt, pixelIsPoint,
     cell: gt[2] === 0 && gt[4] === 0 && Math.abs(gt[1] + gt[5]) < 1e-9 * Math.abs(gt[1]) ? gt[1] : null,
-    nodata, scale, offset, crs: g.crs, code: g.code, crsNote: g.note, zUnit, zUnitFrom, notes, stats,
+    nodata, scale, offset, crs: g.crs, code: g.code, crsNote: g.note, zUnit, zUnitFrom, notes, stats: mask ? null : stats,
     tileHeight: image.getTileHeight ? image.getTileHeight() : 1,
   };
 }
@@ -361,10 +361,16 @@ async function readAsc(src, grid, c1, r1, signal, progress) {
 export async function sampleStats(src, { signal } = {}) {
   if (src.stats) return src.stats;
   let min = Infinity, max = -Infinity, sampled = true;
-  if (src.kind === 'geotiff') {
+  if (src.mask) {
+    if (src.width * src.height > LIMITS.readCells) return null;
+    const step = Math.ceil(Math.max(src.width, src.height) / 256);
+    const { z } = await readWindow(src, { step, signal });
+    for (const v of z) { if (v < min) min = v; if (v > max) max = v; }
+    sampled = step > 1;
+  } else if (src.kind === 'geotiff') {
     const w = Math.min(256, src.width), h = Math.min(256, src.height);
-    const [data, mask] = await readElevationSamples(src, { width: w, height: h, resampleMethod: 'nearest', signal: signal || undefined });
-    for (let i = 0; i < data.length; i++) { const v = cleanValue(src, data[i], mask?.[i]); if (v < min) min = v; if (v > max) max = v; }
+    const [data] = await src.image.readRasters({ samples: [0], width: w, height: h, resampleMethod: 'nearest', signal: signal || undefined });
+    for (const sample of data) { const v = cleanValue(src, sample); if (v < min) min = v; if (v > max) max = v; }
     sampled = w < src.width || h < src.height;
   } else {
     if (src.size > 20e6) return null;

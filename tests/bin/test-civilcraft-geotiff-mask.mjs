@@ -210,10 +210,20 @@ test('wrong-size and duplicate full-resolution masks are reported', async () => 
   await assert.rejects(open(maskIFD(first, 5, 5, new Set([12]))), /multiple.*validity masks/i);
 });
 
-test('the sampled elevation preview excludes masked extrema', async () => {
+test('the masked elevation preview samples valid elevations despite stale embedded statistics', async () => {
   const width = 257, height = 5, values = flat(width, height);
   values[0] = 1000;
-  values[width] = 0;
-  const src = await open(maskIFD(await dem(width, height, values), width, height, new Set([0])));
+  values[width * 2] = 0;
+  const base = await dem(width, height, values);
+  const ifd = base.readUInt32LE(4), end = ifd + 2 + base.readUInt16LE(ifd) * 12;
+  let entry = ifd + 2;
+  while (entry < end && base.readUInt16LE(entry) !== 42112) entry += 12;
+  assert.ok(entry < end, 'writer includes GDAL_METADATA');
+  const metadata = Buffer.from('<GDALMetadata><Item name="STATISTICS_MINIMUM">0</Item><Item name="STATISTICS_MAXIMUM">1000</Item></GDALMetadata>\0');
+  base.writeUInt32LE(metadata.length, entry + 4);
+  base.writeUInt32LE(base.length, entry + 8);
+  const cached = Buffer.concat([base, metadata]);
+  assert.deepEqual(await sampleStats(await open(cached)), { min: 0, max: 1000, sampled: false });
+  const src = await open(maskIFD(cached, width, height, new Set([0])));
   assert.deepEqual(await sampleStats(src), { min: 0, max: 100, sampled: true });
 });
