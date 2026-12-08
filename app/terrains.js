@@ -33,7 +33,7 @@
 import { t } from './i18n.js';
 import { flatten, stroked, strokeOf } from './featureline.js';
 import { buildSurface, surfaceFromFaces, pointInPoly } from './tin.js';
-import { cleanObjects } from './terrain-objects.js';   // 0.13 FX.778
+import { cleanObjects, facesOutsideRings } from './terrain-objects.js';   // 0.13 FX.778
 
 export const MAX_TERRAINS = 200;
 const MAX_MEMBERS = 5000, MAX_POINTS = 200000, GAP = 0.05;
@@ -97,8 +97,13 @@ export function buildTerrain(tn, features, points, units = 'ft') {
   notes.push(...r.report.notes);
   let surface = r.surface;
   if (d.holes.length) {
-    const F = surface.toFaces(), inHole = (x, y) => d.holes.some((h) => pointInPoly(x, y, h));
-    const faces = F.faces.filter(([a, b, c]) => !inHole((F.pts[a].x + F.pts[b].x + F.pts[c].x) / 3, (F.pts[a].y + F.pts[b].y + F.pts[c].y) / 3));
+    // cut exactly at the rings: a hole drawn as a construction line is no breakline (FX.800), so triangles may cross it or cover it whole
+    let F = surface.toFaces();
+    try { F = facesOutsideRings(F, d.holes, notes); } catch {
+      const inHole = (x, y) => d.holes.some((h) => pointInPoly(x, y, h));
+      F = { pts: F.pts, faces: F.faces.filter(([a, b, c]) => !inHole((F.pts[a].x + F.pts[b].x + F.pts[c].x) / 3, (F.pts[a].y + F.pts[b].y + F.pts[c].y) / 3)) };
+    }
+    const faces = F.faces;
     if (!faces.length) { problems.push(t('tn.err.holes')); return out; }
     const s2 = surfaceFromFaces({ pts: F.pts, faces });
     if (!s2.surface) { problems.push(...s2.report.errors); return out; }

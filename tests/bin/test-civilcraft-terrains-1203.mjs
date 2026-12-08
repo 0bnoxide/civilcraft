@@ -218,5 +218,18 @@ section('A clip boundary cuts a terrain of more than one piece');
   p.change('out', (s) => { s.merge = { order: {}, clips: [{ id: 'cl1', name: 'B', shape: { kind: 'parcel', id: 'r2' }, mode: 'out', targets: ['tn1'] }] }; });
   ok(near(zg(p, 45, 45), 106, 1e-6) && near(zg(p, 135, 105), 100, 1e-6), 'a shape cut out round Pad B: Pad A stays (106), Pad B goes (100)', [zg(p, 45, 45), zg(p, 135, 105)]);}
 
+section('An object in pieces (a corridor with junction corners): each piece keeps its own outline');
+{
+  const p = site();
+  p.change('pads', (s) => s.pads.push(pad('pd1', 'Road', 40, 40, 60, 60, 104)));
+  // the shape junctionCornerPieces gives a corridor: the main patch, and a curb return outside its outline in `more`
+  const sq4 = (x0, y0, x1, y1, z) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => ({ x, y, z }));
+  const items = p.designItems.bind(p);
+  p.designItems = () => items().map((it) => (it.id === 'pd1' ? { ...it, patch: () => ({ problems: [], region: sq4(40, 40, 60, 60, 104), points: sq4(40, 40, 60, 60, 104), breaklines: [], more: [{ region: sq4(70, 40, 80, 50, 103), points: sq4(70, 40, 80, 50, 103), breaklines: [] }], info: {} }) } : it));
+  const P = p.objectPart('pad', 'pd1');
+  ok(P.surface && near(P.surface.elevationAt(50, 50), 104, 1e-6) && near(P.surface.elevationAt(75, 45), 103, 1e-6), 'both pieces are in the object\'s surface (104 on the main one, 103 on the corner)', P.surface && [P.surface.elevationAt(50, 50), P.surface.elevationAt(75, 45)]);
+  ok(P.surface.elevationAt(65, 45) === null && P.parts?.length === 2, 'nothing between them, and each is a part of its own', P.surface.elevationAt(65, 45));
+}
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

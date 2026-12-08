@@ -75,6 +75,12 @@ section('exterior and interior boundaries');
   near(B.stats.area2d, 6400 - 400, 1e-6, 'an interior boundary 20 × 20 takes 400 out');
   ok(B.surface.elevationAt(20, 60) === null && B.surface.elevationAt(20, 80) !== null, 'no surface inside it');
   near(B.surface.elevationAt(10, 60), plane(10, 60), 1e-9, 'its edge is in the surface');
+  // a construction line as the interior boundary is no breakline, so the two triangles of a square cover it whole: it is cut out exactly
+  const sqr = F([[0, 0], [100, 0], [100, 100], [0, 100]], { closed: true }), ch = F([[40, 40], [60, 40], [60, 60], [40, 60]], { closed: true, construction: true });
+  B = TN.buildTerrain(T({ boundary: sqr.id, holes: [ch.id] }), [sqr, ch], []);
+  ok(B.surface && B.surface.elevationAt(50, 50) === null, 'a construction-line hole inside one triangle pair: no surface inside it');
+  near(B.stats.area2d, 10000 - 400, 1e-6, 'and its 400 is taken out exactly');
+  near(B.surface.elevationAt(30, 50), plane(30, 50), 1e-9, 'round it the surface is the plane it was');
   const open = F([[0, 0], [50, 0], [50, 50]]);
   B = TN.buildTerrain(T({ boundary: open.id, features: [rib.id, L.id] }), [L, rib, open], []);
   ok(B.notes.length === 1 && B.surface, 'an open line cannot be a boundary: noted, the terrain is built without it');

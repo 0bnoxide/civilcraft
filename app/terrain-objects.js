@@ -27,7 +27,7 @@
 import { t } from './i18n.js';
 import { padPatch } from './grading.js';
 import { buildSurface, surfaceFromFaces, convexHull, pointInPoly } from './tin.js';
-import { union, difference, ringArea, area as polyMultiArea } from './gis-poly.js';
+import { union, unionAll, difference, ringArea, area as polyMultiArea } from './gis-poly.js';
 
 export const OBJECT_KINDS = ['pad', 'corridor', 'feature', 'group'];
 export const MAX_OBJECTS = 50;
@@ -52,6 +52,8 @@ const failed = (obj, ...problems) => ({ surface: null, problems, notes: [], oute
 const closed = (ring) => { const r = ring.map((p) => [p.x, p.y]); r.push([r[0][0], r[0][1]]); return r; };
 /** A part's plan footprint (gis-poly multipolygon): its outer edge less its interior boundaries (inside those the surface below stays, terrains.js piecePatch). */
 const footprint = (P) => difference([[closed(P.outer)]], (P.holes || []).filter((h) => h.length >= 3).map((h) => [closed(h)]));
+/** A surface's faces with the rings cut out exactly (terrains.js: interior boundaries, which a construction line need not constrain). */
+export const facesOutsideRings = (F, rings, notes) => facesOutside(F, unionAll(rings.filter((h) => h.length >= 3).map((h) => [[closed(h)]])), notes);
 const boxOf = (m) => { const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }; for (const poly of m) for (const [x, y] of poly[0]) { b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x); b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y); } return b; };
 
 /**
@@ -184,8 +186,8 @@ export function installTerrainObjects(Project) {
       try { pt = item.patch ? item.patch(eg) : padPatch(eg, item); } catch (e) { return failed(obj, t('tn.obj.fail', { name: obj.name })); }
       if (pt.problems?.length || !pt.region || pt.region.length < 3) return failed(obj, ...(pt.problems?.length ? pt.problems : [t('tn.obj.nosurface', { name: obj.name })]));
       if (clipped && clipped.clipPatch && !pt.overlay) return clippedPart(obj, clipped.clipPatch(eg, pt), t);   // FX.799: the cut-out stays cut
-      const pieces = [pt, ...(pt.more || [])];
-      const points = pieces.flatMap((p) => p.points || []), breaklines = pieces.flatMap((p) => p.breaklines || []).filter((b) => b.pts && b.pts.length >= 2);
+      if ((pt.more || []).length) return clippedPart(obj, pt, t);   // pieces (a corridor's junction corners): each in its own outline, as grading lays them
+      const points = pt.points || [], breaklines = (pt.breaklines || []).filter((b) => b.pts && b.pts.length >= 2);
       const region = pt.region.map((p) => ({ x: p.x, y: p.y }));
       const r = buildSurface({ points, breaklines, boundary: region });
       if (!r.surface) return failed(obj, ...(r.report.errors.length ? r.report.errors : [t('tn.err.flat')]));
