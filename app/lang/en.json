@@ -342,6 +342,7 @@
     "gread.lx.none": "Fragment: fills {why} in “… names a coordinate system, but {why}; the project has none.”",
     "gread.lx.epsg": "Fragment: fills {why} in “… names a coordinate system, but {why}; the project has none.”",
     "gread.lx.name": "Fragment: fills {why} in “… names a coordinate system, but {why}; the project has none.”",
+    "gread.lx.fields": "Fragment explaining why CivilCraft could not use the file's coordinate system.",
     "gread.lx.noname": "Shown inside quotes when a LandXML coordinate system has no name.",
     "gread.undo": "Undo step name; {file} = the imported file's name.",
     "ui.tb.group.file": "Toolbar group name (small label over the File buttons).",
@@ -720,6 +721,7 @@
     "lx.in.crs.grid": "Import dialog note (Import is off): the project is in ground (or local) coordinates, the file in grid; {crs} = the project's system.",
     "lx.in.crs.ground": "Import dialog note (Import is off): the file is in ground (or local) coordinates, the project in grid; {crs} = the project's system.",
     "lx.in.crs.local": "Import dialog note (Import is off). {file} is the LandXML filename.",
+    "lx.in.crs.local.declared": "Import dialog note for a local ground frame that matches the project at LandXML export precision.",
     "lx.in.crs.unverified": "Import dialog note. {file} is the LandXML filename and {crs} is its declared system.",
     "lx.in.crs.project": "Import dialog note when the current project has no coordinate system.",
     "lx.in.left": "Import dialog note; {points}, {nets}, {fl} = counts of points, pipe networks and feature lines in the file that are not imported into an existing project.",
@@ -3558,6 +3560,7 @@
   "gread.lx.none": "no coordinate system",
   "gread.lx.epsg": "EPSG:{code} is not in CivilCraft’s list of systems (it may need a grid shift file)",
   "gread.lx.name": "the file names a system CivilCraft cannot match (“{name}”)",
+  "gread.lx.fields": "its coordinate system identifiers are incomplete or disagree",
   "gread.lx.noname": "no name",
   "gread.undo": "Import {file}",
   "gread.undo.many": {
@@ -4653,7 +4656,7 @@
   "cv.lx.nets.more": "Only the first pipe network was opened; the file has {n} more.",
   "cv.lx.opened": "Opened {file}: {points}, {surfaces}, {alignments}.",
   "cv.lx.crs.missing": "The file has no usable horizontal coordinate system. Coordinates were kept as supplied. If you know the source system, set it in GIS › Coordinates.",
-  "cv.lx.crs.ground": "The file declares local ground coordinates. Coordinates were kept as supplied and no coordinate system was assigned. Set the matching local system in GIS > Coordinates before combining this data with other files.",
+  "cv.lx.crs.ground": "The file declares local ground coordinates. Coordinates were kept as supplied and no coordinate system was assigned. Set the matching local system in GIS › Coordinates before combining this data with other files.",
   "cv.surfaces.n": {
     "one": "{n} surface",
     "other": "{n} surfaces"
@@ -6844,6 +6847,7 @@
   "lx.in.crs.grid": "This project is in ground coordinates of {crs}, the file in grid coordinates: it cannot be imported. Open it as a new project.",
   "lx.in.crs.ground": "{file} is in ground coordinates, this project in grid coordinates of {crs}: it cannot be imported. Open it as a new project.",
   "lx.in.crs.local": "CivilCraft could not match the local ground frame from {file} to this project. Check the scale, rotation and both origins, or open it as a new project.",
+  "lx.in.crs.local.declared": "The local ground parameters match at LandXML export precision. Check shared survey control before relying on the imported placement.",
   "lx.in.crs.unverified": "CivilCraft could not verify that the coordinate system from {file} ({crs}) matches this project. Check both systems before combining the files.",
   "lx.in.crs.project": "This project has no coordinate system. Verify that it uses the same coordinate frame as the file before importing.",
   "lx.in.left": "Not imported into a project that has work: points ({points}), pipe networks ({nets}), feature lines ({fl}). Open the file as a new project to use them.",

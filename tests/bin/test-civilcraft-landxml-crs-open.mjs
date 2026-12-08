@@ -65,6 +65,7 @@ const { writeLandXml } = await mod('landxml.js');
 const { byCode, crsFromEntry, setCatalog } = await mod('crs.js');
 setCatalog(JSON.parse(fs.readFileSync(path.join(app, 'crs-db.json'), 'utf8')));
 const { surfaceFromFaces } = await mod('tin.js');
+const { install } = await mod('gis-vector-ui.js');
 const grid = crsFromEntry(byCode(2256));
 const local = { scale: 1.001, rotation: 0, from: [1000000, 250000], to: [1000000, 250000] };
 const ground = { ...grid, local };
@@ -74,15 +75,28 @@ const surfaces = [{ name: 'Synthetic TIN', surface: surfaceFromFaces({ pts, face
 const xmlFor = (crs, withPoints = true) => writeLandXml({ name: 'Synthetic survey', units: 'ft', foot: 'ft', points: withPoints ? points : [], surfaces, crs });
 const groundNote = I18N.t('cv.lx.crs.ground');
 const fileName = 'synthetic.landxml';
+const wkts = JSON.parse(fs.readFileSync(path.join(app, 'crs-wkt.json'), 'utf8'));
+const withWkt = (xml, code) => xml.replace('<CoordinateSystem ', '<CoordinateSystem ogcWktCode="' + wkts[code].replaceAll('"', '&quot;') + '" ');
+const doubleHeader = (xml) => xml.replace('<CoordinateSystem ', '<CoordinateSystem epsgCode="2256"/><CoordinateSystem ');
+const malformedEpsg = (xml) => xml.replace('epsgCode="2256"', 'epsgCode="unreadable"');
+const spacedGround = (xml) => xml.replace('Coordinates are ground', 'Coordinates are  ground');
 
-function openHarness(project = new Project()) {
+function openHarness(project = new Project(), waitForDialog = async () => {}) {
   const offers = [], shown = [], imports = [];
+  const gisReg = { scene: [], extents: [], hasWork: [], onProject: [], openers: [], commands: new Map(), crsChange: [] };
   const ctx = {
     project, view: { fit() {}, invalidateScene() {} }, say: (message) => shown.push(message),
     busy() {}, confirmDiscard: async () => true, refresh() {}, rebind() {}, eg: () => ({}),
-    gisLoad: async () => {},
-    gisReg: { extents: [], landxmlCrs: (cs) => offers.push(cs) },
-    ifcUi: async () => ({ showImport: (data, name, options) => imports.push(options) }),
+    gisLoad: async () => install(host), gisReg,
+    ifcUi: async () => {
+      await waitForDialog();
+      return { showImport: (data, name, options) => imports.push(options) };
+    },
+  };
+  const host = {
+    reg: gisReg, ui: {}, root: { querySelector: () => null }, say: ctx.say,
+    get project() { return ctx.project; },
+    ask(offer) { offers.push(offer); return 'cancel'; },
   };
   const { openFile } = mountFiles(ctx);
   const open = async (xml) => {
@@ -94,6 +108,8 @@ function openHarness(project = new Project()) {
 
 for (const [kind, xml] of [
   ['writer ground', xmlFor(ground)],
+  ['explicit ground in a second header', doubleHeader(xmlFor(ground))],
+  ['explicit ground with extra whitespace', spacedGround(xmlFor(ground))],
   ['writer local after a long description', xmlFor({ ...ground, local: { ...local, rotation: 0.25 }, desc: 'a'.repeat(500) })],
   ['ground with no base identifier', xmlFor(ground).replace(/<CoordinateSystem[^>]+>/, '<CoordinateSystem desc="Coordinates are local. Details unavailable."/>')],
 ]) {
@@ -107,12 +123,36 @@ for (const [kind, xml] of [
   console.log('PASS', kind, 'fresh File Open with ground warning');
 }
 
+for (const [kind, xml, note] of [
+  ['EPSG conflicting with WKT', withWkt(xmlFor(grid), 4326), /identifiers are incomplete or disagree/],
+  ['malformed EPSG with a catalog name', malformedEpsg(xmlFor(grid)), /no usable horizontal coordinate system/],
+  ['unknown EPSG with a catalog name', xmlFor({ ...grid, code: 999999 }), /EPSG:999999/],
+]) {
+  const { ctx, open, offers, shown } = openHarness();
+  await open(xml);
+  assert.deepEqual(offers, [], kind);
+  assert.equal(ctx.project.state.crs, null);
+  assert.deepEqual(values(ctx.project), coordinates);
+  assert.match(shown.at(-1), note);
+  console.log('PASS', kind, 'fresh File Open without a grid offer');
+}
+
 const localMismatch = I18N.t('lx.in.crs.local', { file: fileName });
+const localPrecision = I18N.t('lx.in.crs.local.declared');
+const farLocal = { ...local, scale: 1, from: [1e11, 0], to: [1e11, 0] };
 const unverified = (crs) => I18N.t('lx.in.crs.unverified', { file: fileName, crs });
-for (const [kind, target, source, expectedBlock, expectedNote] of [
+for (const [kind, target, source, expectedBlock, expectedNote, editXml = (xml) => xml, targetFoot = 'ft'] of [
   ['known grid to grid', grid, grid, ''],
   ['known grid to unspecified project', null, grid, '', I18N.t('lx.in.crs.project')],
-  ['same declared local frame', ground, ground, ''],
+  ['consistent explicit EPSG and WKT', grid, grid, '', null, (xml) => withWkt(xml, 2256)],
+  ['same declared local frame', ground, ground, '', localPrecision],
+  ['different scales round to the same LandXML declaration', { ...grid, local: farLocal }, { ...grid, local: { ...farLocal, scale: 1.000000000049 } }, '', localPrecision],
+  ['different base projection with the same EPSG and local parameters', { ...ground, proj4: ground.proj4.replace('599999.9999976', '600002') }, ground, localMismatch],
+  ['matching local parameters with inferred units', ground, ground, localMismatch, null, (xml) => xml.replace(/<Units>[\s\S]*?<\/Units>/, ''), 'ftUS'],
+  ['explicit ground in a second header', grid, ground, unverified('EPSG:2256'), null, doubleHeader],
+  ['invalid EPSG with a catalog name', grid, grid, unverified(grid.name), null, malformedEpsg],
+  ['contradictory WKT on matching ground declaration', ground, ground, unverified('EPSG:2256'), null, (xml) => withWkt(xml, 4326)],
+  ['contradictory WKT with no target frame', null, grid, unverified('EPSG:2256'), null, (xml) => withWkt(xml, 4326)],
   ['ground to grid with the same EPSG', grid, ground, I18N.t('lx.in.crs.ground', { file: fileName, crs: grid.name })],
   ['grid to ground with the same EPSG', ground, grid, I18N.t('lx.in.crs.grid', { file: fileName, crs: grid.name })],
   ['ground with no established target frame', null, ground, localMismatch],
@@ -126,10 +166,10 @@ for (const [kind, target, source, expectedBlock, expectedNote] of [
 ]) {
   const project = new Project();
   project.state.crs = target;
-  project.state.foot = 'ft';
+  project.state.foot = targetFoot;
   project.setPoints(points.slice(0, 1), 'existing-control');
   const { ctx, open, imports } = openHarness(project);
-  await open(xmlFor(source, false));
+  await open(editXml(xmlFor(source, false)));
   assert.equal(imports.length, 1, kind);
   assert.equal(imports[0].block, expectedBlock, kind);
   assert.deepEqual(imports[0].notes, expectedNote ? [expectedNote] : [], kind);
@@ -138,3 +178,18 @@ for (const [kind, target, source, expectedBlock, expectedNote] of [
   assert.deepEqual(values(project), coordinates.slice(0, 1), 'the preflight must leave ENZ alone');
   console.log('PASS', kind, 'existing-project preflight');
 }
+
+// Loading the dialog must not apply a grid decision to a project that switched to ground while waiting.
+const project = new Project();
+project.state.crs = grid;
+project.state.foot = 'ft';
+project.setPoints(points.slice(0, 1), 'existing-control');
+const entered = Promise.withResolvers(), ready = Promise.withResolvers();
+const { open, imports: staleDialogs } = openHarness(project, () => { entered.resolve(); return ready.promise; });
+const pending = open(xmlFor(grid, false));
+await entered.promise;
+project.change('Change project coordinate system', (state) => { state.crs = ground; });
+ready.resolve();
+await pending;
+assert.deepEqual(staleDialogs, []);
+console.log('PASS a project CRS change invalidates the pending LandXML preflight');

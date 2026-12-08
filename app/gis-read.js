@@ -237,6 +237,19 @@ export function crsFromLandXml(cs) {
   return { crs: null, why: cs.epsgCode ? t('gread.lx.epsg', { code: cs.epsgCode }) : t('gread.lx.name', { name: cs.name || t('gread.lx.noname') }) };
 }
 
+export const sameGridCrs = (a, b) => a.code && b.code ? a.code === b.code : a.proj4 === b.proj4;
+
+/** LandXML Open checks explicit identifiers before falling back to a name. */
+export function crsFromLandXmlForOpen(cs) {
+  const unresolved = { crs: null, why: t('gread.lx.fields') };
+  if (cs.invalid) return unresolved;
+  const epsg = cs.epsgCode ? crsFromLandXml({ epsgCode: cs.epsgCode }) : null;
+  if (epsg && !epsg.crs) return epsg;
+  const wkt = cs.ogcWktCode ? crsFromLandXml({ ogcWktCode: cs.ogcWktCode }) : null;
+  if (wkt && (!wkt.crs || (epsg && !sameGridCrs(epsg.crs, wkt.crs)))) return unresolved;
+  return epsg || wkt || crsFromLandXml(cs);
+}
+
 /** Import what readGisFiles found into the project as one undo step (the page's Import button and the test).
  *  crs: the project's system to place them with (state.crs, an offered or a picked one); setCrs: make it the project's
  *  system in the same step; overrides: Map(source index → src) ({ kind: 'same' } = "same as the project", or a picked
