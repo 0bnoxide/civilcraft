@@ -159,7 +159,7 @@ export function gradedSurface(base, basePoints, baseBreaklines, items, build) {
     // 0.13 FX.778: with the proposed surface made from terrains only, a design object is worked out (its sections, daylight, quantities) but not laid in: its terrain lays it in
     if (item.infoOnly) { report.items.push({ name: item.name, problems: pt.problems }); infos.push(pt.info); regions.push(null); continue; }
     // 0.12 #2167: a clip boundary cuts the item to a shape (surface-merge.js clipPatch, handed in by the project)
-    if (item.clipPatch && !pt.overlay && !pt.problems.length && pt.region && pt.region.length >= 3 && !(pt.more || []).length) pt = item.clipPatch(surf, pt);
+    if (item.clipPatch && !pt.overlay && !pt.problems.length && pt.region && pt.region.length >= 3) pt = item.clipPatch(surf, pt);   // a patch in more pieces is clipped piece by piece
     report.items.push({ name: item.name, problems: pt.problems });
     infos.push(pt.info);
     if (pt.overlay) {   // 0.10.1 #1970: breaklines laid INTO the surface as it stands (a design feature line): nothing is cut out

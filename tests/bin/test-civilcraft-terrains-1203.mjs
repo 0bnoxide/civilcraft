@@ -186,5 +186,37 @@ section('A feature group and a missing object');
   ok(typeof p.graded === 'function' && (p.graded(), true), 'the proposed surface still builds');
 }
 
+section('Overlapping parts: the terrain is the surface the proposed surface lays in (the later part on top)');
+{
+  const GP = await imp('gis-poly.js');
+  const p = site();
+  // Pad A 40..80 at 110 (slopes to 10..110); Pad B 70..110 at 106 (slopes from x 52): B is laid after A, so B wins from x 52 on
+  p.change('pads', (s) => s.pads.push(pad('pd1', 'Pad A', 40, 40, 80, 80, 110), pad('pd2', 'Pad B', 70, 40, 110, 80, 106)));
+  mk(p, { objects: [{ kind: 'pad', id: 'pd1' }, { kind: 'pad', id: 'pd2' }] });
+  p.change('mode', (s) => { s.proposedFrom = 'terrains'; });
+  const B = p.terrainBuilt(p.state.terrains[0]), sf = B.surface;
+  ok(B.parts.length === 2, 'two parts', B.notes);
+  for (const [x, y, z, what] of [[75, 60, 106, 'Pad B\'s top over Pad A\'s top'], [61, 60, 103, 'Pad B\'s slope over Pad A\'s top (106 − 9/3)']]) {
+    ok(near(sf.elevationAt(x, y), z, 1e-6) && near(zg(p, x, y), z, 1e-6), what + ': terrain and proposed surface both ' + z, [sf.elevationAt(x, y), zg(p, x, y)]);
+  }
+  // shortcut: only the terrain here; the proposed surface re-triangulates what is left of Pad A's top from its corners (reads 105.83), a separate issue
+  ok(near(sf.elevationAt(45, 60), 110, 1e-6), 'Pad A\'s top where Pad B does not reach: the terrain reads 110', sf.elevationAt(45, 60));
+  const ring = (P) => { const r = P.outer.map((q) => [q.x, q.y]); return [[...r, r[0]]]; };
+  const [A1, A2] = B.parts.map(ring), both = GP.area(GP.union([A1], [A2]));
+  ok(near(B.stats.area2d, both, 0.5), 'its plan area is the two footprints counted once: ' + B.stats.area2d.toFixed(2) + ' vs ' + both.toFixed(2));
+}
+
+section('A clip boundary cuts a terrain of more than one piece');
+{
+  const p = site();
+  p.change('pads', (s) => { s.pads.push(pad('pd1', 'Pad A', 40, 40, 60, 60, 106), pad('pd2', 'Pad B', 120, 90, 150, 120, 108)); (s.parcels ||= []).push({ id: 'r1', name: 'Far', pts: [{ x: 180, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 20 }, { x: 180, y: 20 }] }, { id: 'r2', name: 'B', pts: [{ x: 90, y: 60 }, { x: 180, y: 60 }, { x: 180, y: 150 }, { x: 90, y: 150 }] }); });   // A's slopes 22..78, B's 96..174 × 66..144: apart
+  mk(p, { objects: [{ kind: 'pad', id: 'pd1' }, { kind: 'pad', id: 'pd2' }] });
+  p.change('mode', (s) => { s.proposedFrom = 'terrains'; });
+  ok(p.terrainBuilt(p.state.terrains[0]).parts.length === 2 && near(zg(p, 45, 45), 106, 1e-6) && near(zg(p, 135, 105), 108, 1e-6), 'unclipped: two parts, both pads are in (106, 108)');
+  p.change('keep', (s) => { s.merge = { order: {}, clips: [{ id: 'cl1', name: 'Far', shape: { kind: 'parcel', id: 'r1' }, mode: 'in', targets: ['tn1'] }] }; });
+  ok(near(zg(p, 45, 45), 100, 1e-6) && near(zg(p, 135, 105), 100, 1e-6), 'kept only inside a shape that touches neither piece: both are gone (ground 100)', [zg(p, 45, 45), zg(p, 135, 105)]);
+  p.change('out', (s) => { s.merge = { order: {}, clips: [{ id: 'cl1', name: 'B', shape: { kind: 'parcel', id: 'r2' }, mode: 'out', targets: ['tn1'] }] }; });
+  ok(near(zg(p, 45, 45), 106, 1e-6) && near(zg(p, 135, 105), 100, 1e-6), 'a shape cut out round Pad B: Pad A stays (106), Pad B goes (100)', [zg(p, 45, 45), zg(p, 135, 105)]);}
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

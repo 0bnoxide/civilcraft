@@ -234,5 +234,21 @@ section('The pieces: keyhole and line runs');
   ok(outside.length === 2 && near(outside[0][1].x, -0.05) && near(outside[1][0].x, 10.05), 'the old ground\'s lines stop 0.05 short of a new outline');
 }
 
+section('A patch in more than one piece (a terrain of several objects, a corridor with junction corners) is clipped piece by piece');
+{
+  const { buildSurface } = await imp('tin.js');
+  const ground = buildSurface({ points: [[-50, -50], [100, -50], [100, 50], [-50, 50]].map(([x, y]) => ({ x, y, z: 100 })) }).surface;
+  const piece = (x0) => ({ region: sq(x0, 0, x0 + 10, 10), points: sq(x0, 0, x0 + 10, 10).map((q) => ({ ...q, z: 105 })), breaklines: [] });
+  const two = () => ({ problems: [], ...piece(0), more: [piece(20)], info: {} });
+  const far = M.clipPatch(ground, two(), { keep: [sq(60, 0, 70, 10)], out: [], ids: ['cl1'] });
+  ok(far.region === null && !(far.more || []).length && far.info.clip.after === 0, 'kept only inside a shape away from both pieces: nothing is left', far.info.clip);
+  const outB = M.clipPatch(ground, two(), { keep: [], out: [sq(18, -2, 32, 12)], ids: ['cl1'] });
+  ok(near(Math.abs(polyArea(outB.region)), 100) && near(outB.region[0].x, 0) && !(outB.more || []).length && near(outB.info.clip.before, 200) && near(outB.info.clip.after, 100), 'the second piece cut out whole: the first stays as it was', outB.info.clip);
+  const half = M.clipPatch(ground, two(), { keep: [], out: [sq(25, -2, 40, 12)], ids: ['cl1'] });
+  ok(half.more.length === 1 && near(Math.abs(polyArea(half.more[0].region)), 50) && near(half.info.clip.after, 150) && half.info.clip.parts === 2, 'half of the second piece cut away: two pieces, 150 left', half.info.clip);
+  const gone1 = M.clipPatch(ground, two(), { keep: [], out: [sq(-2, -2, 12, 12)], ids: ['cl1'] });
+  ok(near(Math.abs(polyArea(gone1.region)), 100) && near(gone1.region[0].x, 20, 1e-6) && !(gone1.more || []).length && gone1.points.every((q) => q.x >= 20), 'the first piece cut out whole: the second becomes the patch, with its own points');
+}
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

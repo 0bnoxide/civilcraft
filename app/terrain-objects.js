@@ -27,6 +27,7 @@
 import { t } from './i18n.js';
 import { padPatch } from './grading.js';
 import { buildSurface, surfaceFromFaces, convexHull, pointInPoly } from './tin.js';
+import { union, difference, ringArea, area as polyMultiArea } from './gis-poly.js';
 
 export const OBJECT_KINDS = ['pad', 'corridor', 'feature', 'group'];
 export const MAX_OBJECTS = 50;
@@ -48,13 +49,60 @@ export function cleanObjects(a, max = MAX_OBJECTS) {
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 const failed = (obj, ...problems) => ({ surface: null, problems, notes: [], outer: null, holes: [], stats: null, counts: { features: 0, points: 0 }, data: { breaklines: [], points: [] }, object: obj });
 
+const closed = (ring) => { const r = ring.map((p) => [p.x, p.y]); r.push([r[0][0], r[0][1]]); return r; };
+/** A part's plan footprint (gis-poly multipolygon): its outer edge less its interior boundaries (inside those the surface below stays, terrains.js piecePatch). */
+const footprint = (P) => difference([[closed(P.outer)]], (P.holes || []).filter((h) => h.length >= 3).map((h) => [closed(h)]));
+const boxOf = (m) => { const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }; for (const poly of m) for (const [x, y] of poly[0]) { b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x); b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y); } return b; };
+
+/**
+ * A surface's faces less what `cover` (a gis-poly multipolygon) takes: a face clear of it stays as it is, a face under it goes, a face its
+ * edge crosses is cut and what is left triangulated again on that face's own plane (so the surface is unchanged there, only smaller).
+ * shortcut: one polygon boolean per face that meets the cover's box; fine for a few hundred thousand faces, a spatial index if parts grow past that.
+ */
+function facesOutside(F, cover, notes) {
+  const pts = F.pts.slice(), faces = [], box = boxOf(cover);
+  for (const f of F.faces) {
+    const [a, b, c] = f.map((i) => F.pts[i]);
+    if (Math.max(a.x, b.x, c.x) < box.minX || Math.min(a.x, b.x, c.x) > box.maxX || Math.max(a.y, b.y, c.y) < box.minY || Math.min(a.y, b.y, c.y) > box.maxY) { faces.push(f); continue; }
+    const tri = [[[a.x, a.y], [b.x, b.y], [c.x, c.y], [a.x, a.y]]], whole = Math.abs(ringArea(tri[0]));
+    let left;
+    try { left = difference([tri], cover); } catch { faces.push(f); continue; }
+    const kept = polyMultiArea(left);
+    if (kept >= whole * (1 - 1e-9)) { faces.push(f); continue; }
+    if (!(kept > whole * 1e-9)) continue;
+    // the face's plane: z = a.z + gx (x − a.x) + gy (y − a.y)
+    const d = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    const gx = ((b.z - a.z) * (c.y - a.y) - (c.z - a.z) * (b.y - a.y)) / d, gy = ((c.z - a.z) * (b.x - a.x) - (b.z - a.z) * (c.x - a.x)) / d;
+    for (const poly of left) {
+      const rings = poly.map((r) => r.slice(0, -1).map(([x, y]) => ({ x, y, z: a.z + gx * (x - a.x) + gy * (y - a.y) }))).filter((r) => r.length >= 3);
+      if (!rings.length) continue;
+      const r = buildSurface({ points: rings.flat(), breaklines: rings.map((g) => ({ name: 'cut', pts: [...g, g[0]] })), boundary: rings[0] });
+      if (!r.surface) { notes.push(...r.report.errors); continue; }
+      const G = r.surface.toFaces(), off = pts.length;
+      for (const q of G.pts) pts.push(q);
+      for (const g of G.faces) {
+        const cx = (G.pts[g[0]].x + G.pts[g[1]].x + G.pts[g[2]].x) / 3, cy = (G.pts[g[0]].y + G.pts[g[1]].y + G.pts[g[2]].y) / 3;
+        if (!rings.slice(1).some((h) => pointInPoly(cx, cy, h))) faces.push([g[0] + off, g[1] + off, g[2] + off]);
+      }
+    }
+  }
+  return { pts, faces };
+}
+
 /** The parts of a terrain joined into one build: one surface for contours, 3D, figures and export; `parts` keep each piece for laying in. */
 export function joinParts(parts, problems, notes) {
   if (!parts.length) return { ...failed(null, ...(problems.length ? problems : [t('tn.err.empty')])), notes, parts: [] };
   let surface = parts[0].surface;
   if (parts.length > 1) {
+    // where parts overlap the later one is on top, as the proposed surface lays them in (terrains.js terrainItem): each part gives up what a later part covers
     const pts = [], faces = [];
-    for (const P of parts) { const F = P.surface.toFaces(), off = pts.length; for (const q of F.pts) pts.push(q); for (const f of F.faces) faces.push([f[0] + off, f[1] + off, f[2] + off]); }
+    let cover = [];
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const P = parts[i], F = cover.length ? facesOutside(P.surface.toFaces(), cover, notes) : P.surface.toFaces(), off = pts.length;
+      for (const q of F.pts) pts.push(q);
+      for (const f of F.faces) faces.push([f[0] + off, f[1] + off, f[2] + off]);
+      if (i) { try { cover = union(cover, footprint(P)); } catch { /* the earlier parts then keep what this one covers */ } }
+    }
     const r = surfaceFromFaces({ pts, faces });
     if (r.surface) surface = r.surface; else notes.push(...r.report.errors);
   }

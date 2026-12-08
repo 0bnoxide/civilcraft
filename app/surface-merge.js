@@ -192,10 +192,30 @@ export function keyhole(rings) {
 }
 
 // ---------------------------------------------------------------------------------------------------------- the clip
+const PIECE = ['region', 'rings', 'inside', 'baseRuns', 'points', 'breaklines'];
+const pieceOf = (o) => Object.fromEntries(PIECE.filter((k) => k in o).map((k) => [k, o[k]]));
+
+/** A patch in more pieces (a terrain of several objects, a corridor with junction corners): each piece clipped on its own, what is left of them all comes back as one patch. */
+function clipPieces(surf, pt, clip) {
+  const info = pt.info || {}, all = [pt, ...pt.more];
+  const cut = all.map((q) => { const one = { ...pieceOf(q), info: {} }; const r = clipPatch(surf, one, clip); return { one, r }; });
+  if (cut.every(({ one, r }) => one === r)) return pt;   // the shapes touch no piece
+  const left = cut.filter(({ r }) => r.region && r.region.length >= 3).flatMap(({ r }) => [pieceOf(r), ...(r.more || []).map(pieceOf)]);
+  const areaOf = (q) => { const g = dedupe(q.region || []); return g.length >= 3 ? Math.abs(polyArea(g)) : 0; };
+  const before = all.reduce((s, q) => s + areaOf(q), 0);
+  const after = cut.reduce((s, { one, r }) => s + (r.info?.clip ? r.info.clip.after : areaOf(one)), 0);
+  const holes = cut.reduce((s, { r }) => s + (r.info?.clip?.holes || 0), 0);
+  const rest = Object.fromEntries(Object.entries(pt).filter(([k]) => !PIECE.includes(k)));
+  if (!left.length) return { ...rest, region: null, points: [], breaklines: [], more: [], info: { ...info, clip: { before, after: 0, parts: 0, holes: 0, by: clip.ids } } };
+  const [first, ...more] = left;
+  return { ...rest, ...first, more, info: { ...info, clip: { before, after, parts: left.length, holes, by: clip.ids } } };
+}
+
 export function clipPatch(surf, pt, clip) {
+  if (clip && clip.keep.length + clip.out.length && (pt.more || []).length) return clipPieces(surf, pt, clip);
   const info = pt.info || {};
   const region = dedupe(pt.region || []);
-  if (region.length < 3 || !clip || !(clip.keep.length + clip.out.length) || (pt.more || []).length) return pt;
+  if (region.length < 3 || !clip || !(clip.keep.length + clip.out.length)) return pt;
   const before = Math.abs(polyArea(region));
   let K = [[toRing(region)]];
   try {
