@@ -38,9 +38,7 @@
  *   WL.25: corridor.js cleanTargets; corridorOrder() grades a corridor after the ones it targets) } (corridor.js;
  *   super: superelev.js, 0.4 V18)
  *   and sampling: null | { step, left, right, extra: [sta] } (0.4 V13 sample lines; p.sections(a), sections.js)
- *   state.moreSurfaces?: [{ id ts<n>, name, desc?, tin: {pts, faces}, breaklines?, boundary? }] — Slice 3: the other surfaces (TINs) a file
- *   brought besides the existing ground: kept, saved and exported, not used for design; p.otherSurfaces(), p.removeOtherSurface(id).
- *   Their TINs stay out of the history (HISTORY_SPEC view/revive) like surface.tin.
+ *   state.surfaces?: the extra TIN surfaces (extra-surfaces.js, civilcraft#6); a fork file's moreSurfaces open as these (fromJSON).
  *   Either kind of stored TIN can have sourceVertical with its imported vertical datum or coordinate system name.
  *   state.crs: null | the project's coordinate system (crs.js; docs/GIS-SPEC.md §1) — an undoable change like any other;
  *   it never moves a coordinate. Older files have none (null); older CivilCraft builds ignore the key.
@@ -74,7 +72,7 @@ import { installTerrainObjects } from './terrain-objects.js';   // 0.13 FX.778
 import { cleanFeatureTemplate, installFeatureTemplates, MAX_FT } from './feature-templates.js';   // 0.13 FX.779: feature templates
 import { cleanOffsetAlignment, installOffsetAlignments, MAX_OA } from './offset-alignment.js';   // 0.13 WB.11: offset alignments (a station / offset table off a parent alignment)
 import { cleanGroup, installFeatureGroups, MAX_GROUPS } from './feature-groups.js';   // 0.13 FX.777: feature groups
-import { cleanExtraList, installExtraSurfaces } from './extra-surfaces.js';   // civilcraft#6: more than one TIN surface
+import { cleanExtraList, installExtraSurfaces, MAX_EXTRA } from './extra-surfaces.js';   // civilcraft#6: more than one TIN surface
 import { cleanFilter, MAX_FILTERS } from './terrain-filters.js';   // 0.12 CV.6: saved filters for terrains   // 0.12 SU.2115: proposed terrains built from feature lines
 import { cleanRange } from './design-points.js';   // 0.12 CV.7
 import { cleanGroups } from './point-groups.js';   // 0.12 CV.8
@@ -126,7 +124,7 @@ import { PointTable } from './point-table.js';   // 0.11 (perf-finish-11 civil, 
 import { t } from './i18n.js';
 import { embeddedGridLoads } from './crs-grid-state.js';
 import { cleanLandXmlSource, cleanTinVerticalSource } from './landxml.js';
-import { cleanGradingRecipe, gradingParentProblem, MAX_GRADING_TIN_POINTS, MAX_GRADING_TIN_FACES } from './grading-family.js';
+import { cleanGradingRecipe, gradingParentProblem } from './grading-family.js';
 import { applyGradingFamily, cleanGradingFamilies, isGradingOutput, previewGradingFamily, replaceGradingFamily } from './grading-family-store.js';
 import { ChunkHistory, objectJournal, recoverState, recoverExtras, join, KEYS, serializeKeys } from './history/index.js';
 import { openBlock, nextNumber, savedCounter, idNumbers, narrowIds, maxOf, OLD_LIMIT, FILE_IDS } from './history/ids.js';   // 0.11 DC.27: each session's ids from its own random tag   // 0.10 PERF.21 / PERF.24: undo by change records, autosave that writes what changed
@@ -134,13 +132,7 @@ import { cleanAcceptedCivil } from './problems-civilcraft.js';   // 0.7.1 → 0.
 import { cleanIdsRecord, idsTextStore } from './ids/record.js';   // 0.7.1 71.25: the IDS the IFC export is checked against (cc-ids, lib/ids synced)
 /** Slice 3: the most other design profiles an alignment keeps (beyond its design profile). */
 export const MAX_MORE_PROFILES = 20;
-/** Slice 3: the most other surfaces (TINs) a project keeps besides its existing ground. */
-export const MAX_MORE_SURFACES = 10;
 const MAX_FEATURES = 1000;
-// Imported TINs can be large and stay out of history. A bounded family TIN changes in place and must follow undo and redo.
-const surfsLight = (list) => list.map(({ tin, ...x }) => x.gradingFamily === true ? { ...x, tin } : x);
-const surfsWithTins = (list, from, kept) => list.map((x) => x.gradingFamily === true ? x
-  : { ...x, tin: (from || []).find((y) => y.id === x.id)?.tin ?? kept?.get(x.id) ?? null });
 
 // profFeatures / profWithin (0.5 WL.20): feature lines in the profile view — their crossings, and (within > 0) the lines running
 // alongside within that distance of the centerline; gradeOverlay (0.5 WL.21): grades and elevations along feature lines, screen only
@@ -168,9 +160,9 @@ export function blocksFromColumns(c, pts) {
 }
 /** How the state is cut into chunks (lib/history): display settings and the TIN stay out of the history (they are not undo steps); the lists of objects with an id are one chunk per object. */
 export const HISTORY_SPEC = Object.freeze({
-  arrays: { alignments: 'id', pads: 'id', features: 'id', parcels: 'id', masses: 'id', zoning: 'id', ponds: 'id', rivers: 'id', swept: 'id', templates: 'id', terrainTemplates: 'id', issues: 'id', parking: 'id', fences: 'id', sectionLines: 'id', progress: 'id', gradingFamilies: 'id' },
-  view: (s) => { const { display, ...rest } = s; const { tin, ...surf } = s.surface; return { ...rest, surface: surf, ...(s.moreSurfaces ? { moreSurfaces: surfsLight(s.moreSurfaces) } : {}) }; },
-  revive: (key, v, state) => (key === 'k:surface' ? { ...v, tin: state.surface ? state.surface.tin : null } : key === 'k:moreSurfaces' ? surfsWithTins(v, state.moreSurfaces) : v),
+  arrays: { surfaces: 'id', terrains: 'id', featureGroups: 'id', featureTemplates: 'id', offsetAlignments: 'id', alignments: 'id', pads: 'id', features: 'id',parcels: 'id', masses: 'id', zoning: 'id', ponds: 'id', rivers: 'id', swept: 'id', templates: 'id', terrainTemplates: 'id', issues: 'id', parking: 'id', fences: 'id', siteRefs: 'id', sectionLines: 'id', progress: 'id', labels: 'id', gradingFamilies: 'id' },
+  view: (s) => { const { display, ...rest } = s; const { tin, ...surf } = s.surface; return { ...rest, surface: surf }; },
+  revive: (key, v, state) => (key === 'k:surface' ? { ...v, tin: state.surface ? state.surface.tin : null } : v),
 });
 /** The project file as the autosave cuts it (what toJSON leaves out as big goes along as extra chunks). */
 const FILE_SPEC = Object.freeze({ arrays: HISTORY_SPEC.arrays });
@@ -350,9 +342,7 @@ export function olderCopy(file) {
 
 export class Project {
   constructor() {
-    this.surfTins = new Map();   // Slice 3: id → TIN of every other surface this project has held (TINs stay out of the history; an undo of a removal takes it from here)
-    const revive = (k, v, s) => (k === 'k:moreSurfaces' ? (this.keepSurfTins(s), surfsWithTins(v, s.moreSurfaces, this.surfTins)) : HISTORY_SPEC.revive(k, v, s));
-    this.h = new ChunkHistory({ spec: { ...HISTORY_SPEC, revive }, limit: MAX_UNDO });   // the table of chunks the undo steps are made against
+    this.h = new ChunkHistory({ spec: HISTORY_SPEC, limit: MAX_UNDO });   // the table of chunks the undo steps are made against
     this.state = emptyState();
     this._pts = new PointTable(); this._pts.owner = this; this._view = null;   // 0.11: the survey points (point-table.js); `points` reads them as the array they were
     this.pointsFile = '';
@@ -442,17 +432,13 @@ export class Project {
 
   // ---- edits ----
   // display settings are not undo steps: they stay as they are through undo/redo
-  snapshot() { const { tin, ...surf } = this.state.surface; const { display, ...rest } = this.state; return JSON.stringify({ ...rest, surface: surf, ...(rest.moreSurfaces ? { moreSurfaces: surfsLight(rest.moreSurfaces) } : {}) }); }
-  /** Slice 3: remember the TIN of every other surface the state holds now (a change from Studio Live may remove one, and its undo bring it back). */
-  keepSurfTins(state = this.state) { for (const x of state.moreSurfaces || []) if (x.tin && x.gradingFamily !== true) this.surfTins.set(x.id, x.tin); }
+  snapshot() { const { tin, ...surf } = this.state.surface; const { display, ...rest } = this.state; return JSON.stringify({ ...rest, surface: surf }); }
   restore(json) {
     const s = JSON.parse(json);
     const source = cleanLandXmlSource(s.landXmlSource);
     if (source) s.landXmlSource = source;
     else delete s.landXmlSource;
     s.surface.tin = this.state.surface.tin;
-    this.keepSurfTins();
-    if (s.moreSurfaces) s.moreSurfaces = surfsWithTins(s.moreSurfaces, this.state.moreSurfaces, this.surfTins);
     s.display = this.state.display;
     this.state = s;
   }
@@ -476,13 +462,14 @@ export class Project {
   change(label, fn, opts = {}) {
     let keys = this.hint(opts.keys);
     const refs = opts.refOk ? null : refSnapshot(this.state);   // 0.13 FX.780: an alignment copied from another file is read-only
-    try { fn(this.state); } catch (e) { this.h.rollback(this.state); throw e; }   // 0.10: a throw half-way leaves no half edit behind
+    const xt0 = this._xtins;   // fn may replace the extra surfaces' TINs (a grading family's proposal): the step keeps the Map it came from
+    try { fn(this.state); } catch (e) { this.h.rollback(this.state); this._xtins = xt0; this.cache.clear(); throw e; }   // 0.10: a throw half-way leaves no half edit behind
     if (refs?.size) { const back = refRestore(this.state, refs); this.refBlocked = back.length ? back : null; if (back.length) this.onRefBlocked?.(back); }
     if (keys) keys = this.grow(keys);
     if (keys && Project.verifyHints) this.verifyHint(keys, label);
-    const rec = this.h.capture(this.state, keys ? { keys } : {});
-    if (!rec) return false;
-    const st = this.stepOf(label, rec);
+    const rec = this.h.capture(this.state, keys ? { keys } : {}), xt = this._xtins !== xt0 ? { xt: xt0 || new Map() } : null;
+    if (!rec && !xt) return false;
+    const st = this.stepOf(label, rec, xt || {});
     this.pushStep(st);
     if (this.idsTexts.size > 1) this.pruneIds();
     const v = this.version;
@@ -535,6 +522,7 @@ export class Project {
   joinStep(st) {
     const more = this.h.capture(this.state);
     if (!more) return;
+    if (!st.rec) { st.rec = more; return; }   // a step that only replaced extra-surface TINs (change(): xt)
     for (const [k, v] of more.undo) if (!st.rec.undo.has(k)) st.rec.undo.set(k, v);
     for (const [k, v] of more.redo) st.rec.redo.set(k, v);
     st.rec.bytes = (st.rec.bytes || 0) + (more.bytes || 0);
@@ -845,59 +833,10 @@ export class Project {
     return { problem: null, changed };
   }
   previewGradingFamily(parentId, input) {
-    return previewGradingFamily(this, parentId, input, MAX_MORE_SURFACES, MAX_FEATURES);
+    return previewGradingFamily(this, parentId, input, MAX_EXTRA, MAX_FEATURES);
   }
   applyGradingFamily(preview) { return applyGradingFamily(this, preview); }
 
-  /** Other named TINs in the project. A caller may request just one without building the others. */
-  otherSurfaces(id = null) {
-    const built = (this._otherTins ||= new WeakMap());
-    return (this.state.moreSurfaces || []).filter((x) => x.tin && (id === null || x.id === id)).map((x) => {
-      let b = built.get(x.tin);
-      if (!b) built.set(x.tin, b = surfaceFromFaces(x.tin));
-      return { id: x.id, name: x.name, desc: x.desc || '', surface: b.surface, breaklines: x.breaklines || [], boundary: x.boundary || null };
-    });
-  }
-  /** Slice 3: drop one of the other surfaces, as an ordinary change (so Studio Live sends it); its TIN stays in surfTins for an undo. */
-  removeOtherSurface(id) {
-    const x = (this.state.moreSurfaces || []).find((y) => y.id === id);
-    if (!x) return false;
-    this.keepSurfTins();
-    return this.change(t('cv.undo.surf.remove', { name: x.name }), (s) => {
-      s.moreSurfaces = s.moreSurfaces.filter((y) => y.id !== id);
-      if (!s.moreSurfaces.length) delete s.moreSurfaces;
-    });
-  }
-  /** Make other surface `id` the existing ground, in one undo step; the existing ground takes its place in the list (when it was
-   *  built from the points, a copy of its TIN: the points and their settings stay, so "Rebuild from points" still works). What was
-   *  designed on the old ground keeps its values. → { name, was (null: no old ground to keep), families (grading families run on
-   *  the old ground), lines (its own breaklines or boundary left out) } | { problem: 'live' | 'rebuilding' | 'none' }. */
-  useOtherSurface(id) {
-    if (this.studioLiveBound) return { problem: 'live' };   // live.js rebuilds every window's ground from the points
-    const x = (this.state.moreSurfaces || []).find((y) => y.id === id);
-    if (!x?.tin || x.gradingFamily) return { problem: 'none' };
-    const g = this.eg();
-    if (g.rebuilding) return { problem: 'rebuilding' };
-    const s0 = this.state.surface, fromPts = !s0.tin, wasName = s0.name;
-    const oldTin = s0.tin || (g.surface ? g.surface.toFaces() : null), kept = !!oldTin?.faces.length;
-    const families = (this.state.gradingFamilies || []).filter((f) => f.run?.recipe.targetId === 'eg').length;
-    const lines = fromPts && !!(x.breaklines?.length || x.boundary);
-    this.keepSurfTins();   // the promoted TIN, for an undo
-    this.setTin(t('cv.undo.surf.use', { name: x.name }), x.tin, (s) => {
-      const i = s.moreSurfaces.findIndex((y) => y.id === id), sf = s.surface;
-      const was = kept ? [{ id: this.nextId('ts'), name: sf.name, ...(sf.desc ? { desc: sf.desc } : {}), tin: oldTin,   // a new id: undo finds TINs by id
-        ...(sf.breaklines.length ? { breaklines: fromPts ? structuredClone(sf.breaklines) : sf.breaklines } : {}),
-        ...(sf.boundary ? { boundary: fromPts ? structuredClone(sf.boundary) : sf.boundary } : {}) }] : [];
-      s.moreSurfaces.splice(i, 1, ...was);
-      if (!s.moreSurfaces.length) delete s.moreSurfaces;
-      sf.name = x.name;
-      if (x.desc) sf.desc = x.desc; else delete sf.desc;
-      if (!fromPts) { sf.breaklines = x.breaklines || []; sf.boundary = x.boundary || null; }
-      for (const f of s.gradingFamilies || []) if (f.recipe.targetId === id) f.recipe = { ...f.recipe, targetId: 'eg' };
-    });
-    this.keepSurfTins();   // the demoted TIN, for a redo after an undo
-    return { name: x.name, was: kept ? wasName : null, families, lines };
-  }
   designProfileName(a) { return a.profName || t('cv.lx.design', { name: a.name }); }   // Slice 3: the source's name for it, else "<alignment> design"
   /** Slice 3: the alignment's other design profiles, built (kept for export; not graded). */
   otherProfiles(a) { return (a.moreProfiles || []).map((x, i) => ({ name: x.name, profile: this.memo('fg' + i + ':' + a.id, JSON.stringify(x.pvis), () => buildProfile(x.pvis || [])) })); }
@@ -1418,10 +1357,11 @@ export class Project {
   toJSON({ light = false, pointsAs } = {}) {   // pointsAs (0.11): a value put where the points go (ifc-native.js writePair writes them itself, in parts)   // light: without what is big (points, GIS features, grid shift files, map pictures): the autosave journal carries those as extra chunks
     const shellOut = { ...(this.shell || {}) }; { const di = typeof window !== 'undefined' && window.ccDocInfo ? window.ccDocInfo.save() : null; if (di) shellOut.docinfo = di; }   // 0.9 DI.1: the drawing details, stamped with this save
     return {
-      format: 'civilcraft-project', version: 1, formatVersion: FILE_IDS, saved: new Date().toISOString(),   // formatVersion (0.11 DC.27): ids from session blocks; older builds ignore it
+      format: 'civilcraft-project', version: this.usesRefs() ? 2 : 1, formatVersion: FILE_IDS, saved: new Date().toISOString(),   // formatVersion (0.11 DC.27): ids from session blocks; older builds ignore it
       name: this.state.name, units: this.state.units, ...(this.state.units === 'ft' && this.state.foot ? { foot: this.state.foot } : {}), pointsFile: this.pointsFile,
       points: pointsAs !== undefined ? pointsAs : light ? [] : this._pts.rows(),   // 0.5 WL.19: + the block it came from (0.11: the table's rows, = points.map(pointRow))
-      surface: this.state.surface, ...(this.state.moreSurfaces?.length ? { moreSurfaces: this.state.moreSurfaces } : {}), display: this.state.display,
+      surface: this.state.surface, display: this.state.display,
+      ...(this.extraList().length ? { surfaces: this.extraJSON() } : {}),   // civilcraft#6: extra TIN surfaces (older builds ignore the key)
       alignments: this.state.alignments, pads: this.state.pads, network: this.state.network, seq: savedCounter(this, this.state.seq),
       features: this.state.features || [],   // 0.4 V14
       ...(this.state.gradingFamilies?.length ? { gradingFamilies: this.state.gradingFamilies } : {}),
@@ -1586,18 +1526,11 @@ export class Project {
       s.surface.tin = { pts: tp, faces: tf, ...(sourceVertical ? { sourceVertical } : {}) };
       if (sf.tin.from === 'grid' || sf.tin.from === 'ifc') s.surface.tin.from = sf.tin.from;   // 'ifc': 0.7.1 71.24 (ifc-civil-read.js)   // GIS: a grid TIN made from an elevation grid (gis-terrain-ui.js)
     }
-    // Slice 3: the other surfaces (older files: none); each needs a TIN with a face
-    const ms = list(obj.moreSurfaces, (x) => {
-      if (!x || typeof x !== 'object' || !x.tin || !Array.isArray(x.tin.pts) || !Array.isArray(x.tin.faces)) return null;
-      const tp = x.tin.pts.slice(0, 5e6).map(xyz);
-      const tf = x.tin.faces.slice(0, 1e7).filter((f) => Array.isArray(f) && f.length === 3 && f.every((i) => Number.isInteger(i) && i >= 0 && i < tp.length));
-      if (!tf.length) return null;
-      const sourceVertical = cleanTinVerticalSource(x.tin.sourceVertical);
-      const bl = list(x.breaklines, (b) => { const q = list(b?.pts, xyz, 1e6); return q.length >= 2 ? { name: str(b.name, 120), pts: q } : null; }, 1e5), bd = list(x.boundary, xy, 1e6);
-      return { id: /^ts\d+$/.test(String(x.id)) ? String(x.id) : null, name: (typeof x.name === 'string' ? str(x.name, 120).trim() : '') || t('lx.def.surface'), ...(typeof x.desc === 'string' && x.desc.trim() ? { desc: str(x.desc, 200).trim() } : {}), ...(x.gradingFamily === true && tp.length <= MAX_GRADING_TIN_POINTS && tf.length <= MAX_GRADING_TIN_FACES ? { gradingFamily: true } : {}), tin: { pts: tp, faces: tf, ...(sourceVertical ? { sourceVertical } : {}) }, ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
-    }, MAX_MORE_SURFACES);
-    { const seen = new Set(); for (const x of ms) { if (x.id && seen.has(x.id)) x.id = null; if (x.id) seen.add(x.id); } }   // ids given once the sequence is past every kept id (below)
-    if (ms.length) s.moreSurfaces = ms;
+    // civilcraft#6 extra surfaces. A file saved by the fork before the 0.13 merge has them as moreSurfaces (ids ts<n>): read as surfaces, ids sf<n>
+    const legacy = !Array.isArray(obj.surfaces) && Array.isArray(obj.moreSurfaces), sfId = (v) => (legacy && typeof v === 'string' ? v.replace(/^ts(\d{1,16})$/, 'sf$1') : v);
+    { const xs = cleanExtraList(legacy ? obj.moreSurfaces.map((x) => (x && typeof x === 'object' ? { ...x, id: sfId(x.id) } : x)) : obj.surfaces, () => p.nextId('sf'));   // (untrusted)
+      if (xs.items.length) { s.surfaces = xs.items.map((x) => x.meta); p.setExtraTins(new Map(xs.items.map((x) => [x.meta.id, x.tin]))); }
+      if (xs.dropped) notes.push(t('xs.open.dropped', { n: xs.dropped })); }
     if (obj.display && typeof obj.display === 'object') for (const k of Object.keys(DISPLAY_DEFAULTS)) { const v = obj.display[k]; if (typeof v === typeof DISPLAY_DEFAULTS[k] && (typeof v !== 'number' || (fin(v) && v > 0)) && (k !== 'surface' || v === 'eg' || v === 'fg')) s.display[k] = v; }
     if (typeof obj.display?.smooth === 'string' && Object.hasOwn(SMOOTH_LEVELS, obj.display.smooth) && SMOOTH_LEVELS[obj.display.smooth]) s.display.smooth = obj.display.smooth;   // 0.9.1 contour smoothing: only written when on, so older files stay byte-identical
     for (const k of ['construction', 'textLabels', 'dimensions']) if (typeof obj.display?.[k] === 'boolean') s.display[k] = obj.display[k];   // 0.13 FX.800: the plan's view attributes; absent = shown (not default keys, so files that never touched them stay byte-identical)
@@ -1631,7 +1564,7 @@ export class Project {
       const rail = cleanRail(a.rail, s.units);   // 0.7.1 71.26: a track (older files: none)
       const eqs = cleanEquations(a.eqs);   // Slice 1: station equations (older files: none)
       const profName = typeof a.profName === 'string' ? str(a.profName, 120).trim() : '';   // Slice 3: the design profile's source name (older files: none)
-      return { id: id(a.id, 'a'), name: str(a.name, 120) || t('scene.al.default'), start: fin(a.start) ? a.start : 0, pis, pvis, corridor, sampling: cleanSampling(a.sampling, s.units), ...(more.length ? { corridors: more } : {}), ...(minR ? { minR } : {}), ...(design ? { design } : {}), ...(rail ? { rail } : {}), ...(eqs.length ? { eqs } : {}), ...(profName ? { profName } : {}), ...(moreProfiles.length ? { moreProfiles } : {}) };
+      return { id: id(a.id, 'a'), name: str(a.name, 120) || t('scene.al.default'), start: fin(a.start) ? a.start : 0, pis, pvis, corridor, sampling: cleanSampling(a.sampling, s.units), ...(more.length ? { corridors: more } : {}), ...(minR ? { minR } : {}), ...(design ? { design } : {}), ...(roadStd ? { roadStd } : {}), ...(rail ? { rail } : {}), ...(eqs.length ? { eqs } : {}), ...(profName ? { profName } : {}), ...(moreProfiles.length ? { moreProfiles } : {}), ...(a.construction === true ? { construction: true } : {}), ...(cleanRef(a.ref) ? { ref: cleanRef(a.ref) } : {}) };   // 0.13 FX.780: ref = copied from another project file
     }, 1000);
     s.pads = list(obj.pads, (d) => {
       // 0.10.1 #1970: a corner may carry its own elevation (a sloped pad, a ramp); it was dropped on open before
@@ -1641,7 +1574,9 @@ export class Project {
       return { id: id(d.id, 'p'), name: str(d.name, 120) || t('scene.pad.default'), pts: q, z: d.z, cut: fin(d.cut) && d.cut > 0 ? d.cut : 2, fill: fin(d.fill) && d.fill > 0 ? d.fill : 2, ...(sides ? { sides } : {}) };
     }, 1000);
     s.features = list(obj.features, (f) => { const c = cleanFeature(f, s.units); if (c) c.id = id(f?.id, 'f'); return c; }, MAX_FEATURES);   // 0.4 V14
-    const gradingFamilies = cleanGradingFamilies(obj.gradingFamilies, MAX_FEATURES);
+    const target = (r) => (r && typeof r === 'object' ? { ...r, targetId: sfId(r.targetId) } : r);   // a fork file's families name its surfaces ts<n>
+    const gradingFamilies = cleanGradingFamilies(legacy && Array.isArray(obj.gradingFamilies) ? obj.gradingFamilies.map((f) => (f && typeof f === 'object' ? { ...f, recipe: target(f.recipe),
+      ...(f.run && typeof f.run === 'object' ? { run: { ...f.run, recipe: target(f.run.recipe), surface: f.run.surface && { ...f.run.surface, id: sfId(f.run.surface.id) } } } : {}) } : f)) : obj.gradingFamilies, MAX_FEATURES);
     if (gradingFamilies.length) s.gradingFamilies = gradingFamilies;
     s.parcels = list(obj.parcels, (f) => { const c = cleanParcel(f); if (c) c.id = id(f?.id, 'r'); return c; }, 2000);   // 0.4 V21
     s.masses = list(obj.masses, (f) => { const c = cleanMass(f, s.units); if (c) c.id = id(f?.id, 'm'); return c; }, MAX_MASSES);   // 0.7 LC.1 (untrusted)
@@ -1719,8 +1654,7 @@ export class Project {
     else p.syncCrsGrid();
     p.gisImages = readGisImages(obj.gisImages, s.gis.maps, notes);   // GIS: map layer pictures (builder C; gis-map-ui.js reads the layers)
     p._setTable(pts); p.pointsFile = str(obj.pointsFile, 200); p.pointsVersion++;
-    for (const a of [...(s.templates || []), ...(s.terrainTemplates || []), ...s.alignments.flatMap((x) => x.corridors || []), ...s.alignments, ...s.pads, ...(s.network ? [...s.network.structures, ...s.network.pipes, ...(s.network.catchments || []), ...(s.network.types || [])] : []), ...s.gis.layers, ...(s.features || []), ...(s.parcels || []), ...(s.issues || []), ...(s.utilities ? [...s.utilities.runs, ...s.utilities.nodes] : []), ...(s.masses || []), ...(s.swept || []), ...(s.ponds || []), ...Object.values(s.geo || {}).flat(), ...(s.landscape ? [...s.landscape.plants, ...s.landscape.beds, ...s.landscape.hedges, ...s.landscape.grading, ...s.landscape.hardscape, ...(s.landscape.areas || []), ...(s.landscape.levels || []), ...(s.landscape.sections || []), ...(s.landscape.irrigation ? ['heads', 'pipes', 'valves', 'drips'].flatMap((w) => s.landscape.irrigation[w]) : []), ...(s.landscape.freeform || [])] : []), ...(s.water ? [...s.water.nodes, ...s.water.pipes] : []), ...(s.powerlines ? [...s.powerlines.lines, ...s.powerlines.lines.flatMap((l) => l.supports), ...s.powerlines.routes, ...s.powerlines.equipment, ...s.powerlines.obstacles] : []), ...(s.moreSurfaces || []).filter((x) => x.id)]) { const n = Number(String(a.id).replace(/^\D+/, '')); if (n >= s.seq) s.seq = n + 1; }
-    for (const x of s.moreSurfaces || []) if (!x.id) x.id = p.nextId('ts');   // Slice 3
+    for (const a of [...(s.surfaces || []), ...(s.terrains || []), ...(s.featureGroups || []), ...(s.featureTemplates || []), ...(s.offsetAlignments || []), ...(s.terrainFilters || []), ...(s.merge?.clips || []),...(s.templates || []), ...(s.terrainTemplates || []), ...s.alignments.flatMap((x) => x.corridors || []), ...s.alignments, ...s.pads, ...(s.network ? [...s.network.structures, ...s.network.pipes, ...(s.network.catchments || []), ...(s.network.types || [])] : []), ...s.gis.layers, ...(s.features || []), ...(s.parcels || []), ...(s.issues || []), ...(s.utilities ? [...s.utilities.runs, ...s.utilities.nodes] : []), ...(s.masses || []), ...(s.swept || []), ...(s.ponds || []), ...Object.values(s.geo || {}).flat(), ...(s.landscape ? [...s.landscape.plants, ...s.landscape.beds, ...s.landscape.hedges, ...s.landscape.grading, ...s.landscape.hardscape, ...(s.landscape.areas || []), ...(s.landscape.levels || []), ...(s.landscape.sections || []), ...(s.landscape.irrigation ? ['heads', 'pipes', 'valves', 'drips'].flatMap((w) => s.landscape.irrigation[w]) : []), ...(s.landscape.freeform || [])] : []), ...(s.water ? [...s.water.nodes, ...s.water.pipes] : []), ...(s.powerlines ? [...s.powerlines.lines, ...s.powerlines.lines.flatMap((l) => l.supports), ...s.powerlines.routes, ...s.powerlines.equipment, ...s.powerlines.obstacles] : [])]) { const n = Number(String(a.id).replace(/^\D+/, '')); if (n >= s.seq) s.seq = n + 1; }
     p.h.reset(p.state);   // the state was filled in place: the chunk table starts from it
     return { project: p, notes };
   }

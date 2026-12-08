@@ -5,10 +5,12 @@
  * A project has one existing ground (state.surface: built from the points, or a TIN that came from a LandXML / IFC / grid) and may hold
  * any number of EXTRA named TIN surfaces beside it (a stripped surface, a stockpile, a survey of another date):
  *
- *   state.surfaces = [{ id 'sf<n>', name, from?: 'landxml' | 'ifc' | 'grid', show: bool, nPts, nTris }]   the list (this is what undo / history sees)
- *   project.xtins  = Map id → { pts: [{x, y, z}], faces: [[a, b, c]] }                                  the triangles (big: kept out of the history,
+ *   state.surfaces = [{ id 'sf<n>', name, from?: 'landxml' | 'ifc' | 'grid', show: bool, nPts, nTris, desc?, breaklines?, boundary?,
+ *                       gradingFamily? }]   the list (this is what undo / history sees); desc / breaklines / boundary: what a LandXML or IFC
+ *                       file gave the surface (fork Slice 3); gradingFamily: a grading family's proposal surface (grading-family-store.js)
+ *   project.xtins  = Map id → { pts: [{x, y, z}], faces: [[a, b, c]], sourceVertical? }                 the triangles (big: kept out of the history,
  *                    like state.surface.tin; replaced, never changed in place, so an undo step keeps the Map it came from)
- *   project file   `surfaces: [{ id, name, from?, show?, tin: { pts, faces } }]` (only when there are some: older files stay byte-identical;
+ *   project file   `surfaces: [{ id, name, from?, show?, desc?, breaklines?, boundary?, gradingFamily?, tin: { pts, faces, sourceVertical? } }]` (only when there are some: older files stay byte-identical;
  *                    older builds ignore the key)
  *
  *   MAX_EXTRA surfaces, MAX_EXTRA_POINTS points in one, MAX_TOTAL_POINTS in all (the file's own limits for the ground are 5 million / 10 million
@@ -20,6 +22,8 @@
  *     p.addExtraSurfaces(label, items, fn?) → [ids]   items [{ name, pts, faces, from? }]; ONE undo step (fn(state) may change more in it)
  *     p.removeExtraSurface(id) · p.renameExtraSurface(id, name) · p.showExtraSurface(id, on)
  *     p.useExtraAsGround(id)            the extra becomes the existing ground; the old ground is kept as an extra (one undo step)
+ *                                       → { name, was, families, lines } | { problem: 'live' | 'rebuilding' | 'none' }
+ *     p.otherSurfaces(id?) → [{ id, name, desc, surface, breaklines, boundary }]   every extra (or one) with its built Surface
  *     p.extraBuilt(id) → { surface | null, report }     the Surface of a TIN (memoised on the TIN)
  *     p.extraViews3d() → [{ id, name, surface, contours }]      the ones shown in the 3D scene
  *     p.extraForExport() → [{ id, name, from, surface, pts, faces }]    for the LandXML / IFC writers (every extra with a good surface)
@@ -30,6 +34,7 @@
 import { t } from './i18n.js';
 import { surfaceFromFaces } from './tin.js';
 import { cleanText } from './project-rows.js';
+import { cleanTinVerticalSource } from './landxml.js';
 
 export const MAX_EXTRA = 24;
 export const MAX_EXTRA_POINTS = 5e6;
@@ -43,7 +48,17 @@ export function cleanTin(o, maxPts = MAX_EXTRA_POINTS) {
   const pts = [];
   for (const q of o.pts.slice(0, maxPts)) { if (!(q && fin(q.x) && fin(q.y) && fin(q.z))) return null; pts.push({ x: q.x, y: q.y, z: q.z }); }   // a hole in the list moves every index after it: refuse
   const faces = o.faces.slice(0, 1e7).filter((f) => Array.isArray(f) && f.length === 3 && f.every((i) => Number.isInteger(i) && i >= 0 && i < pts.length)).map((f) => [f[0], f[1], f[2]]);
-  return pts.length >= 3 && faces.length ? { pts, faces } : null;
+  const sourceVertical = cleanTinVerticalSource(o.sourceVertical);   // fork #30: the vertical datum the file stated
+  return pts.length >= 3 && faces.length ? { pts, faces, ...(sourceVertical ? { sourceVertical } : {}) } : null;
+}
+
+/** What a surface carries besides its TIN (untrusted: the project file or a reader) → { desc?, breaklines?, boundary? } (fork Slice 3). */
+export function cleanSurfaceExtras(x) {
+  const xy = (q) => (q && fin(q.x) && fin(q.y) ? { x: q.x, y: q.y } : null), xyz = (q) => (xy(q) && fin(q.z) ? { ...xy(q), z: q.z } : null);
+  const list = (a, f, max) => (Array.isArray(a) ? a.slice(0, max).map(f).filter(Boolean) : []);
+  const desc = typeof x.desc === 'string' ? cleanText(x.desc, 200).trim() : '';
+  const bl = list(x.breaklines, (b) => { const q = list(b?.pts, xyz, 1e6); return q.length >= 2 ? { name: cleanText(b.name, 120), pts: q } : null; }, 1e5), bd = list(x.boundary, xy, 1e6);
+  return { ...(desc ? { desc } : {}), ...(bl.length ? { breaklines: bl } : {}), ...(bd.length >= 3 ? { boundary: bd } : {}) };
 }
 
 /** A read surface (LandXML: points may be null = a point the file lists without a height) → { pts, faces } with no holes in the list. */
@@ -80,7 +95,7 @@ export function cleanExtraList(list, nextId) {
     seen.add(id);
     const name = cleanText(x.name, 120).trim() || t('xs.name.default');
     const ref = cleanSurfaceRef(x.ref);
-    items.push({ meta: { id, name, ...(FROMS.includes(x.from) ? { from: x.from } : {}), ...(ref ? { ref } : {}), show: x.show !== false, nPts: tin.pts.length, nTris: tin.faces.length }, tin });
+    items.push({ meta: { id, name, ...(FROMS.includes(x.from) ? { from: x.from } : {}), ...(ref ? { ref } : {}), show: x.show !== false, nPts: tin.pts.length, nTris: tin.faces.length, ...cleanSurfaceExtras(x), ...(x.gradingFamily === true ? { gradingFamily: true } : {}) }, tin });
   }
   return { items, dropped };
 }
@@ -108,12 +123,12 @@ export function installExtraSurfaces(Project) {
     let pts = total(this);
     for (const it of items || []) {
       if (list.length >= MAX_EXTRA) break;
-      const tin = cleanTin({ pts: it.pts, faces: it.faces });
+      const tin = cleanTin({ pts: it.pts, faces: it.faces, sourceVertical: it.sourceVertical });
       if (!tin || pts + tin.pts.length > MAX_TOTAL_POINTS) continue;
       pts += tin.pts.length;
       const id = this.nextId('sf');
       const ref = cleanSurfaceRef(it.ref);
-      list.push({ id, name: cleanText(it.name, 120).trim() || t('xs.name.default'), ...(FROMS.includes(it.from) ? { from: it.from } : {}), ...(ref ? { ref } : {}), show: true, nPts: tin.pts.length, nTris: tin.faces.length });
+      list.push({ id, name: cleanText(it.name, 120).trim() || t('xs.name.default'), ...(FROMS.includes(it.from) ? { from: it.from } : {}), ...(ref ? { ref } : {}), show: true, nPts: tin.pts.length, nTris: tin.faces.length, ...cleanSurfaceExtras(it) });
       map.set(id, tin); ids.push(id); taken.push(it);
     }
     if (!list.length) delete st.surfaces;
@@ -161,29 +176,42 @@ export function installExtraSurfaces(Project) {
     return this.change(t('xs.undo.show'), (st) => { st.surfaces.find((m) => m.id === id).show = !!on; });
   };
 
+  /** Fork #29 kept: refused in Studio Live (live.js rebuilds every window's ground from the points) and while a big ground rebuilds; a grading
+   *  family's own surface is not offered. The grading families aimed at the extra now aim at the ground; its breaklines and boundary go
+   *  with it (when the ground was built from the points those stay with the points, and a copy goes with the old ground's TIN). */
   P.useExtraAsGround = function (id) {
+    if (this.studioLiveBound) return { problem: 'live' };
     const tin = this.xtins.get(id), meta = this.extraList().find((m) => m.id === id);
-    if (!tin || !meta) return false;
+    if (!tin || !meta || meta.gradingFamily) return { problem: 'none' };
+    const g = this.eg();
+    if (g.rebuilding) return { problem: 'rebuilding' };
     // the ground now: its TIN, or the surface built from its points (a TIN of that one, kept as an extra; the points stay in the project)
-    const was = this.state.surface.tin, wasName = this.state.surface.name || t('surface.eg');
-    let old = was ? { pts: was.pts, faces: was.faces, from: was.from } : null;
-    if (!old) { const g = this.eg().surface; if (g) old = { ...g.toFaces(), from: undefined }; }
+    const sf0 = this.state.surface, was = sf0.tin, fromPts = !was, wasName = sf0.name || t('surface.eg');
+    let old = was ? { pts: was.pts, faces: was.faces, from: was.from, sourceVertical: was.sourceVertical } : null;
+    if (!old && g.surface) old = g.surface.toFaces();
+    const kept = !!(old && cleanTin(old));
+    const families = (this.state.gradingFamilies || []).filter((f) => f.run?.recipe.targetId === 'eg').length;
+    const lines = fromPts && !!(meta.breaklines?.length || meta.boundary);
     const xt0 = this.xtins;
-    const next = { pts: tin.pts, faces: tin.faces, ...(meta.from === 'grid' || meta.from === 'ifc' ? { from: meta.from } : {}) };
+    const next = { pts: tin.pts, faces: tin.faces, ...(meta.from === 'grid' || meta.from === 'ifc' ? { from: meta.from } : {}), ...(tin.sourceVertical ? { sourceVertical: tin.sourceVertical } : {}) };
     this.setTin(t('xs.undo.ground', { name: meta.name }), next, (st) => {
-      const map = new Map(xt0);
+      const map = new Map(xt0), sf = st.surface;
       map.delete(id);
-      let list = (st.surfaces || []).filter((m) => m.id !== id);
-      if (old && cleanTin(old)) {
+      const list = (st.surfaces || []).filter((m) => m.id !== id);
+      if (kept) {
         const nid = this.nextId('sf');
-        list.push({ id: nid, name: wasName, ...(FROMS.includes(old.from) ? { from: old.from } : {}), show: true, nPts: old.pts.length, nTris: old.faces.length });
-        map.set(nid, { pts: old.pts, faces: old.faces });
+        list.push({ id: nid, name: wasName, ...(FROMS.includes(old.from) ? { from: old.from } : {}), show: true, nPts: old.pts.length, nTris: old.faces.length,
+          ...(sf.desc ? { desc: sf.desc } : {}), ...(sf.breaklines?.length ? { breaklines: structuredClone(sf.breaklines) } : {}), ...(sf.boundary ? { boundary: structuredClone(sf.boundary) } : {}) });
+        map.set(nid, cleanTin(old));
       }
       if (list.length) st.surfaces = list; else delete st.surfaces;
-      st.surface.name = meta.name;
+      sf.name = meta.name;
+      if (meta.desc) sf.desc = meta.desc; else delete sf.desc;
+      if (!fromPts) { sf.breaklines = meta.breaklines || []; sf.boundary = meta.boundary || null; }
+      for (const f of st.gradingFamilies || []) if (f.recipe.targetId === id) f.recipe = { ...f.recipe, targetId: 'eg' };
       this.setExtraTins(map);
     });
-    return true;
+    return { name: meta.name, was: kept ? wasName : null, families, lines };
   };
 
   P.extraBuilt = function (id) {
@@ -199,9 +227,12 @@ export function installExtraSurfaces(Project) {
       .map((x) => ({ ...x, contours: this.memo('xscontours:' + x.id, this.xtins.get(x.id).pts.length + '|' + d.interval + '|' + (d.smooth || ''), () => this.contoursOf(x.surface)) }));
   };
   P.extraForExport = function () {
-    return this.extraList().map((m) => ({ id: m.id, name: m.name, from: m.from, surface: this.extraBuilt(m.id).surface })).filter((x) => x.surface).map((x) => ({ ...x, ...x.surface.toFaces() }));
+    return this.otherSurfaces().filter((x) => x.surface).map((x) => ({ ...x, ...x.surface.toFaces() }));
+  };
+  P.otherSurfaces = function (id = null) {
+    return this.extraList().filter((m) => id === null || m.id === id).map((m) => ({ id: m.id, name: m.name, from: m.from, desc: m.desc || '', surface: this.extraBuilt(m.id).surface, breaklines: m.breaklines || [], boundary: m.boundary || null }));
   };
   P.extraJSON = function () {
-    return this.extraList().filter((m) => this.xtins.has(m.id)).map((m) => ({ id: m.id, name: m.name, ...(m.from ? { from: m.from } : {}), ...(m.ref ? { ref: m.ref } : {}), ...(m.show === false ? { show: false } : {}), tin: this.xtins.get(m.id) }));
+    return this.extraList().filter((m) => this.xtins.has(m.id)).map(({ show, nPts, nTris, ...m }) => ({ ...m, ...(show === false ? { show: false } : {}), tin: this.xtins.get(m.id) }));
   };
 }

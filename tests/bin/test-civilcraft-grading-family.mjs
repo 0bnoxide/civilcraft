@@ -38,7 +38,7 @@ const recipe = {
 const file = (opts = {}) => ({
   format: 'civilcraft-project', version: 1, units: 'm',
   surface: { name: 'Primary EG', tin: ground() },
-  moreSurfaces: [{ id: 'ts7', name: 'Independent EG', tin: ground(undefined, undefined, () => 106) }],
+  surfaces: [{ id: 'sf7', name: 'Independent EG', tin: ground(undefined, undefined, () => 106) }],
   features: [
     { id: 'f1', name: 'Crest', use: 'off', pts: [xyz(0, 0, 104), xyz(20, 0, 104)] },
     { id: 'f2', name: 'Manual line', use: 'off', pts: [xyz(4, 4, 101), xyz(16, 4, 101)] },
@@ -74,7 +74,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   const lineIds = family.run.offsets.map((output) => output.id);
   assert.equal(p.undoStack.length, 1);
   assert.equal(p.state.features.length, 5);
-  assert.equal(p.state.moreSurfaces.length, 2);
+  assert.equal(p.extraList().length, 2);
   assert.equal(p.otherSurfaces().filter((s) => s.id === surfaceId)[0].name, recipe.name);
   near(p.otherSurfaces().find((s) => s.id === surfaceId).surface.elevationAt(10, -7), 104.8);
   assert.deepEqual(p.state.surface, before.surface);
@@ -96,12 +96,12 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   const reopened = open(saved(p));
   assert.deepEqual(reopened.gradingFamily('f1').recipe, updated);
   assert.deepEqual(reopened.gradingFamily('f1').run.recipe, recipe);
-  assert.equal(reopened.state.moreSurfaces.length, 2, 'save recipe leaves last run outputs alone');
+  assert.equal(reopened.extraList().length, 2, 'save recipe leaves last run outputs alone');
   const updatePreview = reopened.previewGradingFamily('f1', updated);
   assert.equal(reopened.applyGradingFamily(updatePreview).problem, null);
   const newRun = reopened.gradingFamily('f1').run;
   assert.deepEqual(newRun.offsets.map((output) => output.id), lineIds);
-  assert.equal(reopened.state.moreSurfaces.length, 2);
+  assert.equal(reopened.extraList().length, 2);
   const z = () => reopened.otherSurfaces().find((s) => s.name === recipe.name).surface.elevationAt(10, -7);
   near(z(), 104.6);
   reopened.undo();
@@ -122,7 +122,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(edited.applyGradingFamily(conflict).problem, 'owned');
   assert.equal(edited.state.features.find((x) => x.id === lineIds[0]).pts[0].z, 104.6);
   const editedTin = open(saved(p));
-  editedTin.change('Edit proposal mesh', (s) => { s.moreSurfaces.find((x) => x.id === surfaceId).tin.pts[0].z += 1; });
+  editedTin.change('Edit proposal mesh', () => { const tin = editedTin.xtins.get(surfaceId); editedTin.setExtraTins(new Map(editedTin.xtins).set(surfaceId, { ...tin, pts: tin.pts.map((q, i) => (i ? q : { ...q, z: q.z + 1 })) })); });
   const retainedTin = stateOf(editedTin);
   assert.equal(editedTin.applyGradingFamily(editedTin.previewGradingFamily('f1', recipe)).problem, 'owned');
   assert.deepEqual(stateOf(editedTin), retainedTin);
@@ -132,7 +132,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
 
 {
   const p = open();
-  const other = p.previewGradingFamily('f1', { ...recipe, side: -1, targetId: 'ts7', cut: 3 });
+  const other = p.previewGradingFamily('f1', { ...recipe, side: -1, targetId: 'sf7', cut: 3 });
   assert.equal(other.problem, null);
   near(other.offsets[0][0].y, 4);
   near(other.offsets[0][0].z, 103.8);
@@ -211,8 +211,8 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
 }
 
 {
-  const surfaces = Array.from({ length: 10 }, (_, i) => ({ id: 'ts' + (i + 10), name: 'Named TIN ' + i, tin: ground() }));
-  const p = open(file({ moreSurfaces: surfaces }));
+  const surfaces = Array.from({ length: 24 }, (_, i) => ({ id: 'sf' + (i + 10), name: 'Named TIN ' + i, tin: ground() }));
+  const p = open(file({ surfaces: surfaces }));
   const before = stateOf(p);
   assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', recipe)).problem, 'limit');
   assert.deepEqual(stateOf(p), before, 'no partial apply when native save cannot hold another TIN');
@@ -255,16 +255,16 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(vertical.problem, 'ties', 'a non-flat tie cannot collapse to the same XY at a different height');
   assert.equal(projected.applyGradingFamily(vertical).problem, 'ties');
   assert.equal(projected.gradingFamily('f1'), null);
-  assert.equal(projected.state.moreSurfaces.length, 1);
+  assert.equal(projected.extraList().length, 1);
 
   const x = 10.1;
   const adjoining = { pts: [xyz(-15, -30), xyz(x, -30), xyz(x, 30), xyz(-15, 30), xyz(x, -10), xyz(45, -30), xyz(45, -10), xyz(45, 30)],
     faces: [[0, 1, 2], [0, 2, 3], [1, 5, 6], [1, 6, 4], [4, 6, 7], [4, 7, 2]] };
-  const continuous = open(file({ moreSurfaces: [{ id: 'ts00000000000000001', name: 'Ground at a split edge', tin: adjoining }] }));
-  const edge = continuous.previewGradingFamily('f1', { ...recipe, targetId: 'ts00000000000000001' });
+  const continuous = open(file({ surfaces: [{ id: 'sf0000000000000001', name: 'Ground at a split edge', tin: adjoining }] }));
+  const edge = continuous.previewGradingFamily('f1', { ...recipe, targetId: 'sf0000000000000001' });
   assert.equal(edge.problem, null, 'a coincident split edge does not make NoData and native TIN IDs remain selectable');
   assert.equal(continuous.applyGradingFamily(edge).problem, null);
-  assert.equal(open(saved(continuous)).gradingFamily('f1').recipe.targetId, 'ts00000000000000001');
+  assert.equal(open(saved(continuous)).gradingFamily('f1').recipe.targetId, 'sf0000000000000001');
 }
 
 {
@@ -277,7 +277,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(p.applyGradingFamily(prepared).problem, 'live');
   assert.equal(p.gradingFamily('f1'), null);
   assert.equal(p.state.features.length, 2);
-  assert.equal(p.state.moreSurfaces.length, 1);
+  assert.equal(p.extraList().length, 1);
   assert.equal(submitted, 0, 'Studio Live cannot submit partial family edits');
   live.unbind();
   assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', recipe)).problem, null);
@@ -331,7 +331,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.deepEqual(p.gradingFamily('f1').run, run);
   assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', limited)).changed, false, 'reopening and rerunning keeps the same outputs');
   assert.equal(p.state.features.length, 5);
-  assert.equal(p.state.moreSurfaces.length, 2);
+  assert.equal(p.extraList().length, 2);
 
   const beforeInvalid = stateOf(p);
   for (const bounds of [{ from: -1 }, { to: 0 }, { from: 15, to: 5 }, { from: 10, to: 10 }, { to: 20.01 }, { from: 20 }, { to: NaN }]) {

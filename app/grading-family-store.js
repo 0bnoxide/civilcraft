@@ -8,7 +8,7 @@ import { buildGradingFamily, cleanGradingRecipe, gradingParentProblem, MAX_GRADI
 const featureId = (id) => typeof id === 'string' && /^f\d{1,16}$/.test(id);
 // A parent can carry an older feature ID accepted by the native reader. Generated lines use f-prefixed IDs.
 const parentId = (id) => typeof id === 'string' && /^[a-z]+\d+$/.test(id);
-const tinId = (id) => typeof id === 'string' && /^ts\d{1,16}$/.test(id);
+const tinId = (id) => typeof id === 'string' && /^sf\d{1,16}$/.test(id);   // an extra surface (extra-surfaces.js)
 const cleanClaim = (x, accepts) => x && accepts(x.id) && typeof x.digest === 'string' && /^[0-9a-f]{64}$/.test(x.digest)
   ? { id: x.id, digest: x.digest } : null;
 const lineClaims = (run) => run ? [...run.offsets, ...(run.daylight ? [run.daylight] : [])] : [];
@@ -55,6 +55,8 @@ function outputDigest({ id, ...output }) {
 }
 
 const claim = (x) => ({ id: x.id, digest: outputDigest(x) });
+// the proposal surface's claim: over the fields the fork's own list held (name, flag, TIN), so a family saved before the 0.13 merge still matches
+const surfaceOutput = (project, m) => ({ id: m.id, name: m.name, gradingFamily: true, tin: project.xtins.get(m.id) });
 const nameKey = (name) => name.trim().normalize('NFC').toLowerCase();
 const proposalPreviews = new WeakMap();
 const failedPreview = (problem) => ({ problem, offsets: [], ties: [], tin: null });
@@ -70,13 +72,13 @@ export function previewGradingFamily(project, id, input, maxSurfaces, maxFeature
   if (!recipe || parentProblem) preview = failedPreview(parentProblem || 'numbers');
   else {
     const ground = recipe.targetId === 'eg' ? project.eg()
-      : !state.moreSurfaces?.find((x) => x.id === recipe.targetId)?.gradingFamily
+      : !project.extraList().find((x) => x.id === recipe.targetId)?.gradingFamily
         ? project.otherSurfaces(recipe.targetId)[0] : null;
     preview = buildGradingFamily(parent, recipe, ground?.rebuilding ? null : ground?.surface);
     if (!preview.problem) {
       const old = project.gradingFamily(id)?.run;
       const daylight = preview.ties.some((tie) => tie.kind !== 'flat');
-      plan = checkOutputs(state, id, recipe, old, daylight, maxSurfaces, maxFeatures);
+      plan = checkOutputs(project, id, recipe, old, daylight, maxSurfaces, maxFeatures);
       if (plan.problem) preview.problem = plan.problem;
     }
   }
@@ -92,8 +94,8 @@ function freezePreview(value) {
   return value;
 }
 
-function checkOutputs(state, parentId, recipe, run, daylight, maxSurfaces, maxFeatures) {
-  const surfaces = state.moreSurfaces || [], lines = state.features;
+function checkOutputs(project, parentId, recipe, run, daylight, maxSurfaces, maxFeatures) {
+  const state = project.state, surfaces = project.extraList(), lines = state.features;
   const claims = lineClaims(run);
   const ids = new Set(claims.map((line) => line.id));
   if (ids.has(parentId) || ids.size !== claims.length) return { problem: 'owned' };
@@ -105,7 +107,7 @@ function checkOutputs(state, parentId, recipe, run, daylight, maxSurfaces, maxFe
     if (outputDigest(line) !== claims.find((x) => x.id === line.id).digest) return { problem: 'owned' };
   }
   const surface = surfaces.find((x) => x.id === run?.surface.id);
-  if (surface && (!surface.gradingFamily || outputDigest(surface) !== run.surface.digest
+  if (surface && (!surface.gradingFamily || outputDigest(surfaceOutput(project, surface)) !== run.surface.digest
     || surfaces.filter((x) => x.id === surface.id).length !== 1)) return { problem: 'owned' };
   const name = nameKey(recipe.name);
   if (nameKey(state.surface.name) === name || surfaces.some((x) => x !== surface && nameKey(x.name) === name)) return { problem: 'name' };
@@ -125,7 +127,7 @@ export function applyGradingFamily(project, preview) {
   const { id, recipe, plan } = token;
   const { run, ids, surface, daylight } = plan;
   const changed = project.change(t('fl.family.apply.undo'), (state) => {
-    const taken = new Set([...state.features, ...(state.moreSurfaces || [])].map((x) => x.id));
+    const taken = new Set([...state.features, ...(state.surfaces || [])].map((x) => x.id));
     for (const family of state.gradingFamilies || []) {
       if (!family.run) continue;
       taken.add(family.run.surface.id);
@@ -148,7 +150,8 @@ export function applyGradingFamily(project, preview) {
     });
     const last = daylight ? feature(run?.daylight, previousName(run?.daylight)
       || t('fl.family.daylight.name', { name: recipe.name.slice(0, 90) }), preview.ties.map((tie) => tie.point)) : null;
-    const proposal = { id: run?.surface.id || fresh('ts'), name: recipe.name, gradingFamily: true, tin: structuredClone(preview.tin) };
+    const proposal = { id: run?.surface.id || fresh('sf'), name: recipe.name, gradingFamily: true, tin: structuredClone(preview.tin) };
+    const meta = { id: proposal.id, name: proposal.name, show: true, nPts: proposal.tin.pts.length, nTris: proposal.tin.faces.length, gradingFamily: true };
     const replacements = new Map([...offsets, ...(last ? [last] : [])].map((line) => [line.id, line]));
     state.features = state.features.flatMap((line) => {
       if (!ids.has(line.id)) return [line];
@@ -157,7 +160,9 @@ export function applyGradingFamily(project, preview) {
       return updated ? [updated] : [];
     });
     state.features.push(...replacements.values());
-    state.moreSurfaces = surface ? state.moreSurfaces.map((x) => x === surface ? proposal : x) : [...(state.moreSurfaces || []), proposal];
+    state.surfaces = surface ? state.surfaces.map((x) => x.id === surface.id ? meta : x) : [...(state.surfaces || []), meta];
+    const oldTin = surface ? project.xtins.get(proposal.id) : null;
+    if (!oldTin || JSON.stringify(oldTin) !== JSON.stringify(proposal.tin)) project.setExtraTins(new Map(project.xtins).set(proposal.id, proposal.tin));   // a new Map: change() keeps the old one for the undo; the same TIN adds no step
     replaceGradingFamily(state, { v: 1, id, recipe, run: { recipe, surface: claim(proposal), offsets: offsets.map(claim), daylight: last ? claim(last) : null } });
   });
   return { problem: null, changed };

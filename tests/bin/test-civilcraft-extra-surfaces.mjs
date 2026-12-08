@@ -69,7 +69,7 @@ section('switching the existing ground');
   const [b] = p.addExtraSurfaces('add', [{ name: 'Stripped', ...B }]);
   const z0 = p.eg().surface.elevationAt(1010, 2010);
   const n0 = p.undoStack.length;
-  ok(p.useExtraAsGround(b) && p.undoStack.length === n0 + 1, 'Use as existing ground is one undo step');
+  ok(p.useExtraAsGround(b)?.name && p.undoStack.length === n0 + 1, 'Use as existing ground is one undo step');
   ok(p.state.surface.name === 'Stripped' && Math.abs(p.eg().surface.elevationAt(1010, 2010) - (z0 - 5)) < 1e-9, 'the chosen surface is the existing ground (5 m lower)');
   ok(p.extraList().length === 1 && p.extraList()[0].name === 'Existing' && p.extraList()[0].id !== b, 'the old ground is kept as an extra surface');
   p.undo();
@@ -128,6 +128,7 @@ section('LandXML: open, save and reopen, export');
   ok(b2.surfaces.length === 3 && b2.surfaces[0].name === 'Stripped' && b2.surfaces.map((s) => s.name).includes('Existing ground'), 'after switching: three surfaces, the new ground first', b2.surfaces.map((s) => s.name));
   // a file with a surface that has no triangles
   const flat = landxml([lx('Ground', A), '<Surface name="Grid"><Definition surfType="GRID"><Pnts><P id="1">1 2 3</P></Pnts></Definition></Surface>']);
+  ctx.project = new Project();   // fork #33: LandXML into a project with work goes through the import dialog; this one opens as a new project
   await files.openText(flat, 'flat.xml');
   ok(ctx.project.extraList().length === 0, 'a surface with no triangles is not made an extra');
 }

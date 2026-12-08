@@ -17,8 +17,8 @@
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
  *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, egDiff, graded, live,
  *     families, alMoved, alProfiles, alSame, alFull }   one undo step (setTin when a TIN becomes the existing ground); `eg` = the index in r.surfaces to use as the existing
- *     ground, or -1 (none); the other surfaces are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are:
- *     named, saved and exported, not used for design; up to MAX_MORE_SURFACES in the project) unless `keep` is false. One whose name
+ *     ground, or -1 (none); the other surfaces are kept as the project's extra surfaces (extra-surfaces.js, as a LandXML file's are:
+ *     named, saved and exported, not used for design; up to MAX_EXTRA in the project) unless `keep` is false. One whose name
  *     the project already has is compared by geometry (sameTin): unchanged (`same`) it is skipped; changed, the project's surface
  *     takes its TIN and description (`updated`, a new id; grading families aimed at it follow, `families` = those run on the old
  *     version), except the existing ground (`egDiff`: never updated here), a grading family's output (`graded`) and in Studio Live
@@ -52,7 +52,7 @@ import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
 import { cleanTinVerticalSource } from './landxml.js';
-import { MAX_MORE_SURFACES } from './project.js';
+import { MAX_EXTRA, cleanTin, cleanSurfaceExtras } from './extra-surfaces.js';
 import { hash64Parts } from './ifc-native.js';
 import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
@@ -400,7 +400,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   // name the project already has (the same file opened again) is compared, not added twice
   const ground = eg >= 0 ? r.surfaces[eg]?.name.slice(0, 120) : s.surface.tin || project.eg().surface ? s.surface.name : null;   // the ground after the import
   const mine = new Map();
-  for (const x of s.moreSurfaces || []) if (!mine.has(x.name)) mine.set(x.name, x);
+  for (const x of project.extraList()) if (!x.ref && !mine.has(x.name)) mine.set(x.name, x);   // 0.13: a surface referenced from another file is left alone
   const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), fresh = [], updates = [], same = [], graded = [], live = [], seen = new Set();
   let egDiff = null, dup = 0;
   for (const x of keep ? others : []) {
@@ -408,7 +408,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (nm !== ground && !old) { fresh.push(x); continue; }
     if (seen.has(nm) || (nm === ground && eg >= 0)) { dup++; continue; }
     seen.add(nm);
-    if (sameTin(x, nm === ground ? groundTin(project) : old.tin)) same.push(nm);
+    if (sameTin(x, nm === ground ? groundTin(project) : project.xtins.get(old.id))) same.push(nm);
     else if (nm === ground) egDiff = nm;   // the existing ground never changes here: the import dialog offers the file's
     else if (old.gradingFamily) graded.push(nm);
     else if (project.studioLiveBound) live.push(nm);   // shortcut: Studio Live never sends a TIN, so other windows could not follow
@@ -438,16 +438,20 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (moved || prof || extra.length) alChanged.push({ a, old, moved, prof, extra }); else alSame.push(nm);
   }
   const families = (s.gradingFamilies || []).filter((f) => updates.some(({ old }) => f.run?.recipe.targetId === old.id)).length;
-  const kept = keep ? fresh.slice(0, Math.max(0, MAX_MORE_SURFACES - (s.moreSurfaces || []).length)) : [];
+  const kept = keep ? fresh.slice(0, Math.max(0, MAX_EXTRA - project.extraList().length)) : [];
   const change = (st) => {
-    for (const { x, old } of updates) {   // a new id: undo finds TINs by id; the old breaklines and boundary went with the old TIN
-      const id = project.nextId('ts');
-      st.moreSurfaces = st.moreSurfaces.map((y) => y.id === old.id ? { id, name: y.name, ...rest(x), tin: tinOf(x) } : y);
-      for (const f of st.gradingFamilies || []) if (f.recipe.targetId === old.id) f.recipe = { ...f.recipe, targetId: id };
+    if (updates.length) {   // in its place under a new id (a family run on the old version still says so); the old breaklines and boundary go with the old TIN
+      const map = new Map(project.xtins);
+      for (const { x, old } of updates) {
+        const tin = cleanTin(tinOf(x)), id = project.nextId('sf');
+        if (!tin) continue;
+        map.delete(old.id); map.set(id, tin);
+        st.surfaces = st.surfaces.map((y) => y.id === old.id ? { id, name: y.name, ...(y.from ? { from: y.from } : {}), show: y.show, nPts: tin.pts.length, nTris: tin.faces.length, ...cleanSurfaceExtras(x) } : y);
+        for (const f of st.gradingFamilies || []) if (f.recipe.targetId === old.id) f.recipe = { ...f.recipe, targetId: id };
+      }
+      project.setExtraTins(map);
     }
-    if (kept.length) {
-      st.moreSurfaces = [...(st.moreSurfaces || []), ...kept.map((x) => ({ id: project.nextId('ts'), name: x.name.slice(0, 120), ...rest(x), tin: tinOf(x) }))];
-    }
+    if (kept.length) project.stageExtras(st, kept.map((x) => ({ name: x.name, pts: x.pts, faces: x.faces, sourceVertical, from, desc: x.desc, breaklines: x.breaklines, boundary: x.boundary })));
     addAlignments(st);
   };
   const addAlignments = (st) => {
@@ -478,14 +482,12 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (!s.alignments.length && !project.points.length && st.name === t('project.untitled')) st.name = file.replace(/\.[^.]+$/, '').slice(0, 120);
   };
   const surf = eg >= 0 ? r.surfaces[eg] : null;
-  if (updates.length) project.keepSurfTins();   // the old TINs, for an undo
   if (surf) project.setTin(label, { ...tinOf(surf), ...(from ? { from } : {}) }, (st) => {
     st.surface.name = surf.name.slice(0, 120); if (surf.desc) st.surface.desc = surf.desc.slice(0, 200); else delete st.surface.desc;
     if (surf.breaklines) { st.surface.breaklines = rest(surf).breaklines || []; st.surface.boundary = surf.boundary || null; }
     change(st);
   });
   else if (alNew.length || alChanged.length || kept.length || updates.length) project.change(label, change);
-  if (kept.length || updates.length) project.keepSurfTins();   // TINs stay out of the history: a redo after an undo takes them from here
   // the rest is shown as reference (outside the undo snapshots: meshes can be large; kept while the project is open)
   const list = [];
   if (refs) {
