@@ -187,6 +187,11 @@ section('Feet: which foot comes with the unit; design points do not hide the ref
   ok(!N.egHasOwn() && near(N.eg().surface?.elevationAt(500, 0), 90, 1e-6), 'no ground of its own: the referenced ground stands in (90)');
   N.editPointTable('design', (ed) => ed.add([{ n: 'D1', x: 500, y: 10, z: 95, d: 'FG', blk: { src: 'design' } }]));
   ok(N.points.length === 1 && !N.egHasOwn() && near(N.eg().surface?.elevationAt(500, 0), 90, 1e-6), 'a design point placed: still no ground of its own, the referenced ground stays', N.eg().surface?.elevationAt(500, 0));
+  // a survey whose points are all in a breakline group: no ground point, but ground breaklines: it is a ground of its own
+  const BL = new Project();
+  BL.setPoints([[0, 0, 10], [100, 0, 12], [50, 80, 14]].map(([x, y, z], i) => ({ n: String(i + 1), x, y, z, d: 'TOE' })), 'toe');
+  BL.change('grp', (s) => { s.surface.groups = { ...s.surface.groups, TOE: 'breakline' }; });
+  ok(!BL.hasEgPoints() && BL.egHasOwn() && BL.eg().surface && near(BL.eg().surface.elevationAt(50, 20), 11.75, 1e-6), 'points only in a breakline group: the ground is built from that line (the plane through them: 10 + 0.02 x + 0.0375 y)', BL.eg().surface?.elevationAt(50, 20));
   // a grading family aimed at the referenced ground: Reload keeps that surface's id, so the family still finds it
   const gid = N.refGroundId();
   N.change('fam', (s) => { s.gradingFamilies = [{ v: 1, id: 'f1', recipe: { targetId: gid }, run: null }]; });
