@@ -741,6 +741,7 @@ export class Project {
     const out = [];
     for (const c of s.merge?.clips || []) {
       if (!c.grid) continue;
+      if (c.shape.kind === 'group' && this.groupNeedsGround(c.shape.id)) continue;   // its outline is worked out from the ground: it cannot say where the ground is built (it would recurse)
       const poly = this.mergeShape(c.shape);
       if (poly && poly.length >= 3) out.push({ id: c.id, name: c.name, poly, ...c.grid });
     }
