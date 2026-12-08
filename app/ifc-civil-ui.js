@@ -112,7 +112,7 @@ export function installIfc(ctx) {
     $(inDlg, '[data-ifc-in-refsbox]').hidden = !!r.lx;   // a LandXML file has no other elements
     // the project's existing ground never updates from a file of the same name: said here, where it can be chosen
     const p = ctx.project(), egName = p.state.surface.name, egKey = cleanGroundSurfaceName(egName);
-    const egFile = hasEg ? r.surfaces.find((s) => cleanGroundSurfaceName(s.name) === egKey) : null;
+    const egFile = hasEg ? r.surfaces.find((s) => s.faces.length && cleanGroundSurfaceName(s.name) === egKey) : null;
     const notes = [...(block ? [block] : []), ...(egFile && !sameTin(egFile, groundTin(p)) ? [t('ifc.in.eg.differs', { name: egName })] : []), ...more, ...r.notes];
     $(inDlg, '[data-ifc-in-notes]').replaceChildren(...notes.slice(0, 12).map((n) => Object.assign(document.createElement('li'), { textContent: n })));
     $(inDlg, '[data-ifc-in-ok]').disabled = !!block;
