@@ -148,7 +148,7 @@ export function createPointGroups(ctx) {
     w.append(el('div', { className: 'cv-dlg' },
       el('div', { className: 'cv-dlg-head' }, el('h2', { className: 'cv-h', id: 'cv-pgr-h' }, t('pg.report.head', { name: g.name })), x),
       el('div', { className: 'cv-dlg-body' },
-        el('p', { className: 'cv-note', 'data-pg-report-count': '' }, t('pg.report.count', { n: rows.length }) + (zs.length ? ' ' + t('pg.report.range', { a: fixed(Math.min(...zs), 2), b: fixed(Math.max(...zs), 2) }) : '')),
+        el('p', { className: 'cv-note', 'data-pg-report-count': '' }, t('pg.report.count', { n: rows.length }) + (zs.length ? ' ' + t('pg.report.range', { a: fixed(zs.reduce((m, z) => Math.min(m, z)), 2), b: fixed(zs.reduce((m, z) => Math.max(m, z)), 2) }) : '')),
         rows.length ? el('div', { className: 'cv-table-wrap' }, el('table', { className: 'cv-table', 'data-pg-report-table': '' },
           el('thead', {}, el('tr', {}, ...[t('pg.c.n'), t('pg.c.y'), t('pg.c.x'), t('pg.c.z'), t('pg.c.d'), t('pg.c.source')].map((h) => el('th', { scope: 'col' }, h)))),
           el('tbody', {}, ...first.map((r) => el('tr', {}, el('td', {}, r.n), el('td', { className: 'num' }, fixed(r.y, 3)), el('td', { className: 'num' }, fixed(r.x, 3)), el('td', { className: 'num' }, r.z === null ? '—' : fixed(r.z, 3)), el('td', {}, r.d), el('td', {}, t('pg.source.' + r.source))))))) : el('p', { className: 'cv-note' }, t('pg.empty', { name: g.name })),

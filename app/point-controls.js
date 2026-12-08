@@ -153,10 +153,15 @@ class SelfSource {
 }
 /** An offset alignment whose parent is the corridor's alignment: asked by the corridor's station (exact). */
 class ParentOffsetSource {
-  constructor(oa, name) { this.kind = 'offset'; this.oa = oa; this.name = name; }
-  at(sec) {
+  constructor(oa, name) { this.kind = 'offset'; this.oa = oa; this.name = name; this.chord = null; }
+  at(sec, natSigned) {
     const oa = this.oa;
     if (!oa?.ok) return { why: 'gone' };
+    const g = oa._seg(sec.sta);
+    if (g.tr === 'straight' && !g.flat) {   // a straight run is a chord, off the section line over a curve: cut the section with it
+      this.chord ||= new LineSource('offset', this.name, { start: oa.start, end: oa.end, pointAt: (x) => oa.pointAt(x), elevationAt: (x) => oa.elevationAt(x) });
+      return this.chord.at(sec, natSigned);
+    }
     const r = oa.atParentStation(sec.sta);
     if (!r || r.outside) return { why: 'range' };
     return { t: r.off, z: fin(r.z) ? r.z : null, sta: r.sta };
