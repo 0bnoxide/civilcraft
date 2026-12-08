@@ -207,7 +207,17 @@ section('Templates the corridor names come along; a file with its own ground kee
   const other = { alignments: [{ id: 'a9', name: 'X', start: 0, pis: [{ x: 0, y: 0 }, { x: 100, y: 0 }], pvis: [], corridor: { on: true, regions: [{ from: 0, L: { uses: [{ tpl: 'tp1' }], end: null }, R: { uses: [{ tpl: 'tp1' }], end: null } }] }, sampling: null }], templates: [tplA] };
   const T = new Project(); let id = null;
   T.change('r', (s) => { id = CO.referenceAlignment(s, other, 'a9', 'x.civilcraft', (x) => T.nextId(x), undefined, { corridor: true }); }, { refOk: true });
-  ok(T.state.templates?.length === 1 && T.state.templates[0].id === 'tp1' && T.state.alignments[0].corridor.regions[0].L.uses[0].tpl === 'tp1', 'the named template is copied with the corridor');
+  const tid = T.state.templates?.[0]?.id;
+  ok(T.state.templates?.length === 1 && T.state.templates[0].name === 'Ditch' && T.state.alignments[0].corridor.regions[0].L.uses[0].tpl === tid && T.state.alignments[0].corridor.regions[0].R.uses[0].tpl === tid, 'the named template is copied with the corridor, under an id this file hands out (' + tid + ')');
+  // the source's template is tp2, the very id a new file hands out next after a1: the copy must not keep it
+  const other2 = { ...other, alignments: [{ ...other.alignments[0], corridor: { on: true, regions: [{ from: 0, L: { uses: [{ tpl: 'tp2' }], end: null }, R: { uses: [], end: null } }] } }], templates: [{ ...tplA, id: 'tp2' }] };
+  const T5 = new Project(); let id5 = null;
+  T5.change('r', (s) => { id5 = CO.referenceAlignment(s, other2, 'a9', 'x.civilcraft', (x) => T5.nextId(x), undefined, { corridor: true }); }, { refOk: true });
+  const tid5 = T5.state.templates[0].id;
+  let own = null; T5.change('own', (s) => { own = 'tp' + String(T5.nextId('tp')).replace(/^\D+/, ''); s.templates.push({ id: own, name: 'Mine', kind: 'corridor', points: [] }); });
+  ok(own !== tid5 && new Set(T5.state.templates.map((x) => x.id)).size === 2, 'a template made here afterwards gets another id than the copy (no two templates share one)', [tid5, own]);
+  T5.change('reload', (s) => { CO.reloadReference(s, id5, other2, undefined, (x) => T5.nextId(x)); }, { refOk: true });
+  ok(T5.state.templates.length === 2 && T5.state.alignments.find((a) => a.id === id5).corridor.regions[0].L.uses[0].tpl === tid5, 'Reload finds its copy again (same content): no second copy', T5.state.templates.map((x) => x.id));
   const T2 = new Project(); T2.change('t', (s) => { s.templates = [{ id: 'tp1', name: 'Other', kind: 'corridor', points: [{ x: 1 }] }]; });
   T2.change('r', (s) => { CO.referenceAlignment(s, other, 'a9', 'x.civilcraft', (x) => T2.nextId(x), undefined, { corridor: true }); }, { refOk: true });
   const u = T2.state.alignments[0].corridor.regions[0].L.uses[0].tpl;

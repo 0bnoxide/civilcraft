@@ -208,9 +208,11 @@ function bringCorridors(state, other, src, nextId) {
         const t0 = tpls.get(u.tpl);
         if (!t0) remap.set(u.tpl, u.tpl);
         else {
-          const same = mine.find((x) => x.id === t0.id);
-          if (!same) { mine.push(clone(t0)); remap.set(u.tpl, t0.id); }
-          else if (JSON.stringify({ ...same, id: 0, source: 0 }) === JSON.stringify({ ...t0, id: 0, source: 0 })) remap.set(u.tpl, t0.id);
+          // this file's copy: one with the same content (the same id first, as older files hold it), else a new copy under an id this
+          // file hands out (the source's id would not move this file's counter: its next own template would get the same id)
+          const eq = (x) => JSON.stringify({ ...x, id: 0, source: 0 }) === JSON.stringify({ ...t0, id: 0, source: 0 });
+          const have = mine.find((x) => x.id === t0.id && eq(x)) || mine.find(eq);
+          if (have) remap.set(u.tpl, have.id);
           else { const id = 'tp' + String(nextId('tp')).replace(/^\D+/, ''); mine.push({ ...clone(t0), id }); remap.set(u.tpl, id); }
         }
       }
