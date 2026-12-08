@@ -62,25 +62,28 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     });
     const preview = btn('data-fl-family-preview', t('fl.family.preview'), async () => {
       if (!current(project(), e)) { say(t('fl.family.err.stale')); return; }
-      const result = e.preview = p.previewGradingFamily(parent.id, getRecipe());
+      const draft = getRecipe();
+      const slopeNote = draft.startTaper > 0 || draft.endTaper > 0 ? ' ' + t('fl.family.taper.slope.note') : '';
+      const result = e.preview = p.previewGradingFamily(parent.id, draft);
       const failed = result.ties.filter((tie) => !tie.point);
       const examples = failed.slice(0, 5).map((tie) => formatStation(tie.station, units())).join(', ');
       const status = failed.length && result.problem !== 'taper-ground' ? t('fl.family.tie.status', { n: failed.length, stations: examples })
         : message(result) || t('fl.family.ready', { from: fixed(result.ties[0].station, 3), to: fixed(result.ties.at(-1).station, 3), unit,
           n: result.ties.length, faces: result.tin.faces.length });
       apply.disabled = !!result.problem;
-      report.textContent = status;
+      report.textContent = status + slopeNote;
       if (result.takeoff) {
         apply.disabled = true;
-        report.textContent = t('fl.family.err.measuring');
+        report.textContent = t('fl.family.err.measuring') + slopeNote;
         redraw();
         const active = () => editor === e && e.preview === result && current(project(), e);
         const quantity = await result.takeoff(active);
         if (!active()) return;
         const foot = footOf(units(), p.state.crs, p.state.foot);
-        report.textContent = message(quantity) || status + ' ' + t('fl.family.taper.volumes', {
+        const quantityStatus = message(quantity) || status + ' ' + t('fl.family.taper.volumes', {
           cut: volumeText(quantity.cut, units(), 3, foot), fill: volumeText(quantity.fill, units(), 3, foot),
         });
+        report.textContent = quantityStatus + slopeNote;
         apply.disabled = !!quantity.problem;
       }
       redraw();
