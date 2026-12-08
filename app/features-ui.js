@@ -25,6 +25,8 @@ import { createTeamLines } from './team-lines.js';   // 0.8 WL.26
 import { slopeToSurface, slopePolygon, longOffset, planLength } from './feature-grade.js';   // 0.10.1 #1970
 import { parseSlope } from './sides.js';
 import { createGradingFamilyEditor } from './grading-family-ui.js';
+import { nodesOf, movePi } from './featureline-pi.js';
+import { createFeatureExtras } from './features-edit-ui.js';   // 0.12 SU.2168 (tangent curves by PI) + SU.2115 (trim, extend, break, join)
 
 const okB = (b) => Number.isFinite(b) && b !== 0 && Math.abs(b) < 100;
 
@@ -33,7 +35,7 @@ export function createFeatures(ctx) {
   const P = () => ctx.project();
   const find = (id) => (P().state.features || []).find((f) => f.id === id) || null;
   const U = () => ctx.units();
-  const family = createGradingFamilyEditor(ctx);
+  const family = createGradingFamilyEditor({ ...ctx, redraw: () => ctx.draw.redraw() });
 
   /** Replace a feature line by fn(f) → f' as one undo step. */
   /** 0.13 FX.800: are construction elements shown on the plan right now (View attributes, saved with the project)? */
@@ -445,27 +447,11 @@ export function createFeatures(ctx) {
         ctx.say(t('fl.surface.done') + (r.missing.length ? ' ' + t('fl.surface.missing', { list: r.missing.map((k) => k + 1).join(', ') }) : ''));
       } }, t('fl.props.surface')),
       f.pts.length > 2 ? el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-fl-even': '', onclick: () => { edit(id, t('fl.undo.even'), (x) => evenGrade(x, 0, x.pts.length - 1)); ctx.say(t('fl.even.done')); } }, t('fl.props.even')) : null));
-    // stepped offset
-    out.push(el('h3', { className: 'cv-h3' }, t('fl.props.offset')));
-    const d0 = FEATURE_DEFAULTS(U());
-    const dist = el('input', { type: 'text', className: 'cv-input', id: 'cv-fl-odist', value: String(d0.offset), inputMode: 'decimal' });
-    const how = el('select', { className: 'cv-select', id: 'cv-fl-ohow' }, el('option', { value: 'dz' }, t('fl.offset.by.dz')), el('option', { value: 'slope' }, t('fl.offset.by.slope')));
-    const amt = el('input', { type: 'text', className: 'cv-input', id: 'cv-fl-oamt', value: '0', inputMode: 'decimal' });
-    out.push(el('div', { className: 'cv-props', 'data-fl-offset': '' }, ...ctx.row(t('fl.offset.dist'), el('div', { className: 'cv-row' }, dist, el('span', { className: 'cv-unit' }, u.short)), 'cv-fl-odist'),
-      ...ctx.row(t('fl.offset.how'), how, 'cv-fl-ohow'), ...ctx.row(t('fl.offset.amount'), amt, 'cv-fl-oamt')));
-    out.push(el('p', { className: 'cv-note' }, t('fl.offset.note')));
-    out.push(el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-fl-offset-go': '', onclick: () => {
-      const D = Number(dist.value), A = Number(String(amt.value).replace('%', ''));
-      if (!Number.isFinite(D) || !Number.isFinite(A)) { ctx.say(t('fl.offset.numbers')); return; }
-      const r = offsetFeature(find(id), D, how.value === 'dz' ? { dz: A } : { slope: A / 100 });
-      if (!r.f) { ctx.say(r.problem); return; }
-      const p = P(), nid = p.nextId('f'), name = t('fl.offset.name', { name: f.name, d: (D > 0 ? '+' : '') + D });
-      p.change(t('fl.undo.offset'), (s) => { s.features.push({ ...r.f, id: nid, name: name.slice(0, 120) }); });
-      ctx.select({ kind: 'feature', id: nid });
-      ctx.say(t('fl.offset.done', { name }));
-    } }, t('fl.offset.go')));
-    out.push(...family.block(f), ...slopeBlock(f), ...longBlock(f));   // 0.10.1 #1970
-    out.push(...teamBlock(f));   // 0.8 WL.26
+    // FX.802: the terrains, feature groups, trim / extend / break / join, stepped offset, slope, longitudinal and team tools are Feature lines commands now
+    // (feature-tools-ui.js); this page keeps one compact row of buttons that start them with this line picked.
+    out.push(...(ctx.toolsRow?.(f) || []));
+    out.push(...family.block(f));   // the saved grading family of this line
+    if (f.closed && f.use === 'design' && ctx.mergeBlock) out.push(...ctx.mergeBlock(id));   // 0.12 pass 163 (#2167): merge order and clip boundaries of a closed design line
     out.push(el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc cv-danger', onclick: () => ctx.command('delete') }, el('i', { className: 'bi bi-trash3', 'aria-hidden': 'true' }), ' ', t('fl.props.delete'))));
     return out;
   }
@@ -500,6 +486,7 @@ export function createFeatures(ctx) {
   }
   function overlay(c2d, toScreen, C, sel, font) {
     family.overlay(c2d, toScreen, C, sel);
+    ctx.terrainOverlay?.(c2d, toScreen, C);   // 0.12 SU.2115: the terrain the explorer is on (terrains-ui.js)
     const f = sel?.kind === 'feature' ? find(sel.id) : null;
     if (!f) return;
     const pts = flatten(f);   // 0.6 WL.24: arcs as pieces
