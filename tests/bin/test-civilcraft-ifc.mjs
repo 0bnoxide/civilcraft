@@ -121,7 +121,14 @@ try {
     const r = IW.writeCivilIfc(model, { schema, now: NOW, seed: 'ifc-demo' });
     out[schema] = r;
     const fixFile = path.join(FIX, 'demo-' + IW.SCHEMA_INFO[schema].file + '.ifc');
-    ok(r.text === fs.readFileSync(fixFile, 'utf8'), schema + ': byte for byte the fixture ' + path.basename(fixFile) + ' (stable ids, ordering, numbers)');
+    const want = fs.readFileSync(fixFile, 'utf8');
+    ok(r.text === want, schema + ': byte for byte the fixture ' + path.basename(fixFile) + ' (stable ids, ordering, numbers)');
+    if (r.text !== want) {   // which lines moved, so a change to the writer can be checked before the fixtures are made again
+      const a = r.text.split('\n'), b = want.split('\n');
+      const diff = [];
+      for (let i = 0; i < Math.max(a.length, b.length) && diff.length < 20; i++) if (a[i] !== b[i]) diff.push(`    line ${i + 1}\n      got  ${a[i]}\n      want ${b[i]}`);
+      console.log(`    ${a.length} lines written, ${b.length} in the fixture\n` + diff.join('\n'));
+    }
     ok(r.text.includes("FILE_SCHEMA(('" + schema + "'));") && r.unit === 'm', schema + ': FILE_SCHEMA and metres');
     ok(IW.writeCivilIfc(model, { schema, now: NOW, seed: 'ifc-demo' }).text === r.text, schema + ': written twice, the same text');
     for (const k of IW.SCHEMA_INFO[schema].losses) ok(typeof EN[k] === 'string' && EN[k].length > 20, schema + ': the dialog says what it loses (' + k + ')');
