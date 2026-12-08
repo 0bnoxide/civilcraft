@@ -96,6 +96,9 @@ try {
     const q = reopen(p), live = LV.createLive(() => q), sent = [];
     live.bind({ on() {}, undoStack: [], redoStack: [], localChange(x) { sent.push(x); } });
     ok(q.removeExtraSurface(q.extraList()[0].id) && sent.length === 1 && JSON.stringify(sent[0].ops).includes('surfaces') && !JSON.stringify(sent[0].ops).includes('3104'), 'sent once, without the TIN', sent.length);
+    const n = q.extraList().length + 1;
+    live.apply(sent[0].inverse);
+    ok(q.extraList().length === n && q.extraList().every((m) => q.xtins.has(m.id)) && reopen(q).extraList().length === n, 'its Live undo brings the TIN back, and saving keeps it', q.extraList().length);
     live.unbind();
   }
 

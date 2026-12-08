@@ -452,6 +452,8 @@ export class Project {
     for (const m of Array.isArray(s.surfaces) ? s.surfaces : []) {
       const tin = m?.gradingFamily === true && Object.hasOwn(fam, m.id) ? cleanTin(fam[m.id], MAX_GRADING_TIN_POINTS) : null;
       if (tin && tin.faces.length <= MAX_GRADING_TIN_FACES && JSON.stringify(tin) !== JSON.stringify(this.xtins.get(m.id))) this.setExtraTins(new Map(this.xtins).set(m.id, tin));
+      const gone = !tin && m && !this.xtins.has(m.id) ? this._goneTins?.get(m.id) : null;   // a removed surface back by Studio Live's undo
+      if (gone && gone.nPts === m.nPts && gone.nTris === m.nTris) this.setExtraTins(new Map(this.xtins).set(m.id, gone.tin));
     }
     s.display = this.state.display;
     this.state = s;
