@@ -180,9 +180,26 @@ export function mountFiles(ctx) {
       surfaces: d.surfaces.filter((x) => x.faces.length).map((x, i) => ({ ...x, id: i, kind: x === d.surfaces[0] ? 'eg' : 'terrain' })),   // the first is the existing ground, as when opened
       alignments: d.alignments.map((a) => ({ ...lxAlignment(a, s.units), ...(a.profiles.length > 1 ? { moreProfiles: a.profiles.slice(1, 1 + MAX_MORE_PROFILES).map((x) => ({ name: x.name.slice(0, 120), pvis: x.pvis })) } : {}) })),
     };
+    let stationBlock = '';
+    if (!block) {
+      const existing = new Map();
+      for (const a of s.alignments) if (!existing.has(a.name)) existing.set(a.name, a);
+      for (const a of r.alignments) {
+        const old = existing.get(a.name);
+        existing.delete(a.name);   // the merge only compares the first incoming alignment of each existing name
+        const before = old?.start ?? 0;
+        if (!old || Math.abs(a.start - before) <= 1e-9) continue;
+        if (old.pvis?.length || old.moreProfiles?.length || old.corridor || old.corridors?.length || old.sampling
+          || s.geo?.turnouts?.some((x) => x.alignment === old.id)) {
+          stationBlock = t('lx.in.station.start', { name: old.name, before, after: a.start, unit: projectUnitName(s) });
+          break;
+        }
+      }
+    }
     const ui = await ifcUi();
     if (ctx.project !== p || p.version !== version) return;
-    return ui ? ui.showImport(r, name, { notes, block, asNew: () => newLandXml(d0, name) }) : newLandXml(d0, name);
+    if (!ui && stationBlock) return say(stationBlock);
+    return ui ? ui.showImport(r, name, { notes, block: block || stationBlock, asNew: () => newLandXml(d0, name) }) : newLandXml(d0, name);
   }
   /** A LandXML alignment as the project keeps it (no id). */
   function lxAlignment(a, units) {

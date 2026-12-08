@@ -27,10 +27,10 @@ setCatalog(JSON.parse(fs.readFileSync(path.join(app, 'crs-db.json'), 'utf8')));
 
 const M = 0.3048;   // metres per international foot: EPSG:2256's, so the project's
 /** A LandXML file in metres: FG (a 2-triangle TIN at height z, a breakline), alignment CL from (0,0) to (endX, 0), design profile. */
-function lx({ z = 10, endX = 100, prof = [[0, 5], [100, 6]], profName = 'CL FG', ramp = false, crs = '<CoordinateSystem epsgCode="2256"/>', unit = '<Metric linearUnit="meter"/>' } = {}) {
+function lx({ start = 0, equation = '', z = 10, endX = 100, prof = [[0, 5], [100, 6]], profName = 'CL FG', ramp = false, crs = '<CoordinateSystem epsgCode="2256"/>', unit = '<Metric linearUnit="meter"/>' } = {}) {
   const ne = (x, y, h) => `${y} ${x}${h === undefined ? '' : ' ' + h}`;
-  const al = (name, x1) => `<Alignment name="${name}" staStart="0" length="${x1}"><CoordGeom><Line><Start>${ne(0, 0)}</Start><End>${ne(x1, 0)}</End></Line></CoordGeom>
-      <Profile name="${name}"><ProfAlign name="${profName}">${prof.map(([s, h]) => `<PVI>${s} ${h}</PVI>`).join('')}</ProfAlign></Profile></Alignment>`;
+  const al = (name, x1) => `<Alignment name="${name}" staStart="${start}" length="${x1}"><CoordGeom><Line><Start>${ne(0, 0)}</Start><End>${ne(x1, 0)}</End></Line></CoordGeom>
+      ${equation}<Profile name="${name}"><ProfAlign name="${profName}">${prof.map(([s, h]) => `<PVI>${s} ${h}</PVI>`).join('')}</ProfAlign></Profile></Alignment>`;
   return `<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
   <Units>${unit}</Units>${crs}<Project name="Rev"/>
   <CgPoints><CgPoint name="9">${ne(5, 5, 1)}</CgPoint></CgPoints>
@@ -111,6 +111,59 @@ test('a revised file updates changed surfaces and alignments in place, in one un
   assert.equal(p.state.alignments.length, 1);
   assert.ok(near(back.pis[1].x, 100 / M) && !back.moreProfiles?.length && back.corridor);
   assert.ok(near(maxZ(p.state.moreSurfaces[0].tin.pts), 11 / M), 'FG back');
+});
+
+test('a measured-start revision leaves the active design and the undo history intact', async () => {
+  const { ctx, open } = harness({ crs: null });
+  const p = ctx.project;
+  p.state.units = 'm';
+  p.setPoints([[-20, -80], [120, -80], [120, 80], [-20, 80]].map(([x, y], i) => ({ n: String(i + 1), x, y, z: 95 })), 'EG');
+  await open(lx({ crs: '', prof: [[0, 100], [100, 110]] }));
+  p.change('Corridor', (s) => { s.alignments[0].corridor = { on: true }; });
+
+  const id = p.state.alignments[0].id, steps = p.undoStack.length, version = p.version;
+  const before = structuredClone(p.state);
+  const checkRoad = () => {
+    const a = p.state.alignments[0], al = p.alignment(a), profile = p.designProfile(a);
+    assert.equal(a.id, id);
+    assert.deepEqual([al.start, al.end], [0, 100]);
+    assert.deepEqual(a.pvis.map(({ sta, z }) => [sta, z]), [[0, 100], [100, 110]]);
+    assert.equal(profile.gradeAt(50), 0.1);
+    const { sections, lines } = p.graded().items.find((x) => x.kind === 'corridor' && x.id === id);
+    assert.deepEqual([sections[0].sta, sections.at(-1).sta], [0, 100]);
+    assert.deepEqual([lines.CL[0], lines.CL.at(-1)], [{ x: 0, y: 0, z: 100 }, { x: 100, y: 0, z: 110 }]);
+  };
+  checkRoad();
+
+  const refused = await open(lx({ crs: '', start: 80, prof: [], z: 20, ramp: true }));
+  assert.match(refused.d.block, /\bCL\b/);
+  assert.match(refused.d.block, /measured start.*\b0\b.*\b80\b/);
+  assert.match(refused.d.block, /Open as a new project/);
+  assert.equal(typeof refused.d.asNew, 'function');
+  assert.equal(refused.res, null);
+  assert.deepEqual(p.state, before, 'no part of the revision is applied');
+  assert.equal(p.version, version);
+  assert.equal(p.undoStack.length, steps);
+  checkRoad();
+
+  const revised = await open(lx({ crs: '', prof: [], equation: '<StaEquation staInternal="40" staBack="40" staAhead="1040"/>' }));
+  assert.equal(revised.d.block, '');
+  assert.equal(p.alignment(p.state.alignments[0]).display(50), 1050);
+  assert.equal(p.undoStack.length, steps + 1);
+  checkRoad();
+});
+
+test('a measured-start revision can update an alignment without station-dependent design', async () => {
+  const { ctx, open } = harness({ crs: null });
+  const p = ctx.project;
+  p.state.units = 'm';
+  await open(lx({ crs: '', prof: [] }));
+  const id = p.state.alignments[0].id;
+  const revised = await open(lx({ crs: '', start: 80, prof: [] }));
+  assert.equal(revised.d.block, '');
+  assert.equal(p.state.alignments[0].id, id);
+  const al = p.alignment(p.state.alignments[0]);
+  assert.deepEqual([al.start, al.end], [80, 180]);
 });
 
 test('coordinate systems: another system, ground against grid and Studio Live are refused; none in the file is said', async () => {
