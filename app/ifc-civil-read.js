@@ -54,9 +54,11 @@ import { FOOT_M } from './units.js';
 import { cleanTinVerticalSource } from './landxml.js';
 import { MAX_EXTRA, MAX_EXTRA_POINTS, MAX_TOTAL_POINTS, cleanTin, cleanSurfaceExtras } from './extra-surfaces.js';
 import { hash64Parts } from './ifc-native.js';
-import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
+import { buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
 import { MAX_MORE_PROFILES } from './project.js';   // Slice 4
+import { buildProfile } from './profile.js';
+import { readFrame, readAlignments, segEnd, KIND_OF, layoutToPis as layoutToPisX, layoutToPvis as layoutToPvisX } from './ifc/align-read.js';   // 2026-11: the alignment reader is shared (lib/ifc)
 
 export { segEnd, KIND_OF };
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -87,14 +89,14 @@ const HOOKS = {
  * (as IFC4 / IFC2x3 do); when that table gives the same profile as the layout over the stretch the layout covers (within 1 cm), the table
  * is the profile that comes back. An edited file (the layout and the table disagree) keeps what the layout says.
  */
-function fullProfiles(fr, list) {
-  const { g, P, k } = fr, byGid = new Map();
+function fullProfiles(fr, list, rowAt) {   // rowAt(start) → a table row (file units) → project units
+  const { g, P } = fr, byGid = new Map();
   for (const [id, sets] of P) if (typeof sets.CadCraft_Alignment?.PVIs === 'string') byGid.set(g.str(g.a(id, 'GlobalId')), sets.CadCraft_Alignment.PVIs);
   for (const a of list) {
     const txt = a.from === 'layout' && a.gid ? byGid.get(a.gid) : null;
     if (!txt) continue;
     const num = (q) => q.split(',').map(Number);
-    const tab = txt.split(';').filter(Boolean).map(num).map(([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k }));
+    const tab = txt.split(';').filter(Boolean).map(num).map(rowAt(a.start));
     if (tab.length < 2 || tab.some((q) => !fin(q.sta) || !fin(q.z) || !fin(q.L))) continue;
     const full = buildProfile(tab);
     if (!full.ok) continue;
@@ -113,17 +115,14 @@ function fullProfiles(fr, list) {
 
 export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles = 2_000_000 } = {}) {
   const f = IfcFile.open(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
-  const g = new GeoCtx(f), notes = [];
-  const fileUnit = g.lengthUnit, pu = units || (Math.abs(fileUnit - 1) < 1e-9 ? 'm' : 'ft');
+  const fr = readFrame(f, units), { g, P, N, raw, geo, fileUnit, pu } = fr, notes = [];
   // Slice 2: which foot. A feet project's own (foot: units.js footOf); a fresh one takes the file's, international or US survey
   const fileFoot = Math.abs(fileUnit - FOOT_M.ft) < 1e-12 ? 'ft' : Math.abs(fileUnit - FOOT_M.ftUS) < 1e-12 ? 'ftUS' : null;
   const pf = pu === 'm' ? null : units ? (foot === 'ft' ? 'ft' : 'ftUS') : fileFoot || 'ftUS';
-  const projectUnit = pf ? FOOT_M[pf] : M_PER[pu];
+  const projectUnit = pf ? FOOT_M[pf] : 1;
   const k = fileUnit / projectUnit;   // file units → CivilCraft project units
   if (pf && fileFoot && fileFoot !== pf) notes.push(t('ifc.in.foot', { file: t('units.foot.' + fileFoot), project: t('units.foot.' + pf) }));
-  const P = props(f, g), N = nests(f, g), raw = String(f.fileSchema || '').toUpperCase();
   // the file's local coordinates → project coordinates
-  const geo = g.georef();
   // The map conversion matrix already applies the model-to-map scale. Its result is in the target map unit.
   const mapToProject = (geo?.mapUnit ?? fileUnit) / projectUnit;
   let toProject, rot = 0, sc = 1, zs = 1, siteCrs = null;
@@ -170,38 +169,10 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   const out = { schema: raw.startsWith('IFC4X1') ? 'IFC4X1' : f.schemaName, fileUnit, units: pu, foot: pf, georef: geo ? { crs: geo.crs?.name || '', geodeticDatum: geo.crs?.geodeticDatum || '', verticalDatum: geo.crs?.verticalDatum || '', projection: geo.crs?.projection || '', zone: geo.crs?.zone || '', eastings: geo.eastings, northings: geo.northings, height: geo.height, rotation: fileRot, scale: fileSc, local } : siteCrs ? { crs: String(siteCrs), local } : null, alignments: [], surfaces: [], refs: [], counts: { alignments: 0, surfaces: 0, refs: 0, triangles: 0 }, notes };
   const LEN = sc * mapToProject;   // a map-scaled local length → project units
   const GR = zs / sc;   // a grade on the map: heights and lengths may scale apart
-  const used = new Set();   // products read as alignments or surfaces (not repeated as reference elements)
 
-  // 0.7.1 71.24: the design speed and class CivilCraft wrote (CadCraft_Alignment)
-  const designOf = (id) => {
-    const c = P.get(id)?.CadCraft_Alignment;
-    if (!c) return null;
-    const speed = fin(c.DesignSpeedValue) ? c.DesignSpeedValue : null, unit = c.DesignSpeedUnit === 'mph' ? 'mph' : 'km/h', cls = typeof c.DesignClass === 'string' ? c.DesignClass : '';
-    return speed !== null || cls ? { ...(speed !== null ? { speed } : {}), unit, ...(cls ? { cls } : {}) } : null;
-  };
-  const fromSegs = (name, h, v, start, from, id, cant = null, eqs = [], extra = {}) => {
-    const r = layoutToPis(h);
-    if (!r.pis) { notes.push(t('ifc.in.al.skip', { name, why: r.notes.join(' ') })); return; }
-    const pv = layoutToPvis(v, start);
-    // 0.7.1 71.26 / B: a railway — each curve's applied cant from the constant cant over its middle (the outer rail's height over the
-    // inner one, mm), the rail settings CivilCraft wrote (CadCraft_Alignment.RailSettings), else the defaults with the file's rail head distance
-    let rail = null;
-    if (cant) {
-      const al = buildAlignment({ pis: r.pis, start });
-      for (const c of al.curves || []) {
-        const mid = (c.sc + c.cs) / 2 - start, sg = cant.segs.find((q) => q.type === 'CONSTANTCANT' && q.d0 <= mid + 1e-6 && mid <= q.d0 + q.len + 1e-6);
-        if (sg) { const E = c.ccw ? sg.sr - sg.sl : sg.sl - sg.sr; if (Math.abs(E) > 1e-6) r.pis[c.piIndex].cant = Math.round(E * 1000) / 1000; }
-      }
-      let own = null;
-      try { own = JSON.parse(P.get(id)?.CadCraft_Alignment?.RailSettings || 'null'); } catch { own = null; }
-      rail = cleanRail(own || { ...railDefaults(pu), base: Math.round(cant.base * 1000) / 1000 }, pu);
-      if (!own) notes.push(t('ifc.in.al.rail', { name }));
-    }
-    out.alignments.push({ name, start, pis: r.pis, pvis: pv.pvis.length >= 2 ? pv.pvis : [], from, notes: [...r.notes, ...pv.notes], design: designOf(id), gid: g.str(g.a(id, 'GlobalId')), ...(rail ? { rail } : {}), ...(eqs.length ? { eqs: cleanEquations(eqs) } : {}), ...extra });
-    used.add(id);
-  };
-
-  // ---- IFC 4.3: layouts
+  // ---- alignments: the shared reader (IFC 4.3 layouts, IFC 4x1 curves, CivilCraft's PI / PVI tables) in this frame (Slice 2: the
+  // project's foot, the map's unit, heights scaled apart, a CivilCraft file's ground system), and CivilCraft's own fields on each
+  Object.assign(fr, { k, LEN, rot, sc, toProject, zs, kz: mapToProject, gr: GR });
   const segsOf = (layout) => (N.get(layout) || []).map((s) => g.ref(g.a(s, 'DesignParameters'))).filter((x) => x !== null);
   const vSegsOf = (lay) => segsOf(lay).map((dp) => ({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * zs + (geo?.height || 0)) * mapToProject, g0: g.num(g.a(dp, 'StartGradient'), 0) * GR, g1: g.num(g.a(dp, 'EndGradient'), 0) * GR }));
   // Slice 4: child alignments (IFC 4.3 "reusing horizontal layout": an IfcAlignment aggregated to another, nesting only a vertical
@@ -215,10 +186,11 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
       childrenOf.get(o).push(c);
     }
   }
-  const isChild = new Set([...childrenOf.values()].flat());
   // Slice 4: the other design profiles CivilCraft wrote in CadCraft_Alignment.MoreProfiles (whole PVI tables, in project units of the file)
   const byK = ([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k });   // a PVI table row (file units) → project units
-  const morePset = (c, row = byK) => {
+  // an IFC 4.3 file's PVI tables in its layout's terms: stations along the map-scaled alignment, heights as vSegsOf reads them
+  const onMap = (start) => ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * zs + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
+  const morePset = (c, row) => {
     try {
       const mp = JSON.parse(typeof c?.MoreProfiles === 'string' ? c.MoreProfiles : '[]');
       return (Array.isArray(mp) ? mp : []).map((x) => ({ name: (typeof x?.name === 'string' ? x.name.trim().slice(0, 120) : '') || t('lx.def.profile'),
@@ -226,108 +198,49 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
         .filter((x) => x.pvis.length >= 2).slice(0, MAX_MORE_PROFILES);
     } catch { return []; }
   };
-  const pviTable = (c, row = byK) => (typeof c?.PVIs === 'string' ? c.PVIs : '').split(';').filter(Boolean).map((s) => row(s.split(',').map(Number)));
-  if (f.schemaName === 'IFC4X3') for (const al of f.ofType('IFCALIGNMENT')) {
-    const name = g.str(g.a(al, 'Name')) || t('ifc.in.al.name', { n: out.alignments.length + 1 });
-    const kids = N.get(al) || [];
-    if (!kids.some((x) => g.t(x) === 'IFCALIGNMENTHORIZONTAL')) {   // a child alignment (its own vertical) or an empty one
-      if (kids.some((x) => g.t(x) === 'IFCALIGNMENTVERTICAL') && !isChild.has(al)) notes.push(t('ifc.in.al.child', { name }));
-      continue;
+  const referentAt = (r) => { const lp = g.ref(g.a(r, 'ObjectPlacement')), rp = lp !== null ? g.ref(g.a(lp, 'RelativePlacement')) : null, loc = rp !== null ? g.ref(g.a(rp, 'Location')) : null; return loc !== null ? g.num(g.a(loc, 'DistanceAlong'), null) : null; };
+  const civil = (a, id) => {
+    const c = P.get(id)?.CadCraft_Alignment;
+    if (a.from === 'pset') {
+      const more = morePset(c, byK);
+      if (a.pvis.length >= 2 && typeof c.ProfileName === 'string' && c.ProfileName.trim()) a.profName = c.ProfileName.trim().slice(0, 120);
+      if (more.length) a.moreProfiles = more;
+      return;
     }
-    let start = 0;
-    for (const r of kids.filter((x) => g.t(x) === 'IFCREFERENT')) {
-      const ps = P.get(r)?.Pset_Stationing, d = (() => { const lp = g.ref(g.a(r, 'ObjectPlacement')); const rp = lp !== null ? g.ref(g.a(lp, 'RelativePlacement')) : null; const loc = rp !== null ? g.ref(g.a(rp, 'Location')) : null; return loc !== null ? g.num(g.a(loc, 'DistanceAlong'), null) : null; })();
-      if (ps && fin(ps.Station) && (d === null || Math.abs(d) < 1e-9)) { start = ps.Station * k; break; }
-    }
+    if (a.from !== 'layout') return;
+    const kids = N.get(id) || [], start = a.start;
     // Slice 1: station equations — a later STATION referent whose station isn't the one the stationing so far gives there
-    const eqs = [];
-    {
-      const cand = [];
-      for (const r of kids.filter((x) => g.t(x) === 'IFCREFERENT' && g.enm(g.a(x, 'PredefinedType')) === 'STATION')) {
-        const ps = P.get(r)?.Pset_Stationing, lp = g.ref(g.a(r, 'ObjectPlacement')), rp = lp !== null ? g.ref(g.a(lp, 'RelativePlacement')) : null, loc = rp !== null ? g.ref(g.a(rp, 'Location')) : null, d = loc !== null ? g.num(g.a(loc, 'DistanceAlong'), null) : null;
-        if (ps && fin(ps.Station) && fin(d) && d > 1e-9) cand.push({ internal: start + d * LEN, ahead: ps.Station * k, back: fin(ps.IncomingStation) ? ps.IncomingStation * k : undefined });
-      }
-      cand.sort((x, y) => x.internal - y.internal);
-      for (const q of cand) {
-        const last = eqs[eqs.length - 1], shown = last ? q.internal - last.internal + last.ahead : q.internal;
-        if (Math.abs(q.ahead - shown) > 1e-6) eqs.push(q);
-      }
+    const cand = [], eqs = [];
+    for (const r of kids.filter((x) => g.t(x) === 'IFCREFERENT' && g.enm(g.a(x, 'PredefinedType')) === 'STATION')) {
+      const ps = P.get(r)?.Pset_Stationing, d = referentAt(r);
+      if (ps && fin(ps.Station) && fin(d) && d > 1e-9) cand.push({ internal: start + d * LEN, ahead: ps.Station * k, back: fin(ps.IncomingStation) ? ps.IncomingStation * k : undefined });
     }
-    const h = [], v = [];
-    let cant = null, profName = '';
-    for (const lay of kids) {
-      if (g.t(lay) === 'IFCALIGNMENTHORIZONTAL') for (const dp of segsOf(lay)) {
-        const sp = g.point(g.ref(g.a(dp, 'StartPoint'))), [x, y] = toProject(sp[0], sp[1], 0);
-        const rr = (a) => { const r = g.num(g.a(dp, a), 0); return r * LEN; };
-        h.push({ type: g.enm(g.a(dp, 'PredefinedType')), x, y, dir: g.num(g.a(dp, 'StartDirection'), 0) * g.angleUnit + rot, r0: rr('StartRadiusOfCurvature'), r1: rr('EndRadiusOfCurvature'), len: g.num(g.a(dp, 'SegmentLength'), 0) * LEN });
-      }
-      if (g.t(lay) === 'IFCALIGNMENTVERTICAL' && !v.length) { v.push(...vSegsOf(lay)); profName = g.str(g.a(lay, 'Name')) || ''; }
-      if (g.t(lay) === 'IFCALIGNMENTCANT') {
-        // 0.7.1 71.26 / B: the cant layout (rails' heights in the file's unit → mm) and the rail head distance (rail.js base, mm)
-        const mm = fileUnit * 1000;
-        cant = { base: g.num(g.a(lay, 'RailHeadDistance'), 0) * mm, segs: segsOf(lay).map((dp) => ({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN,
-          sl: g.num(g.a(dp, 'StartCantLeft'), 0) * mm, sr: g.num(g.a(dp, 'StartCantRight'), 0) * mm, el: g.num(g.a(dp, 'EndCantLeft'), g.num(g.a(dp, 'StartCantLeft'), 0)) * mm, er: g.num(g.a(dp, 'EndCantRight'), g.num(g.a(dp, 'StartCantRight'), 0)) * mm })) };
-      }
+    cand.sort((x, y) => x.internal - y.internal);
+    for (const q of cand) {
+      const last = eqs[eqs.length - 1], shown = last ? q.internal - last.internal + last.ahead : q.internal;
+      if (Math.abs(q.ahead - shown) > 1e-6) eqs.push(q);
     }
-    // Slice 4: the other design profiles. A CivilCraft file's whole tables (its child layouts are clipped to the alignment, and a
-    // profile wholly off it has none), else the child alignments, each under its vertical's name (else the child's)
-    // CivilCraft's PVI tables in the layout's terms: stations along the map-scaled alignment, heights as vSegsOf reads them
-    const onMap = ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * zs + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
-    const cc = P.get(al)?.CadCraft_Alignment, own = morePset(cc, onMap), moreProfiles = own.length ? own : [];
-    for (const c of childrenOf.get(al) || []) {
-      const lay = (N.get(c) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL'), pv = layoutToPvis(vSegsOf(lay), start);
-      const pn = (g.str(g.a(lay, 'Name')) || g.str(g.a(c, 'Name')) || t('lx.def.profile')).slice(0, 120);
-      if (!own.length && pv.pvis.length >= 2 && moreProfiles.length < MAX_MORE_PROFILES) moreProfiles.push({ name: pn, pvis: pv.pvis });
-      used.add(c);
+    if (eqs.length) a.eqs = cleanEquations(eqs);
+    // Slice 4: the design profile's name (its vertical layout's, else the one CivilCraft wrote) and the other design profiles: a
+    // CivilCraft file's whole tables (its child layouts are clipped to the alignment), else the child alignments under their names
+    const vert = kids.find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL');
+    const pn = ((vert !== undefined && g.str(g.a(vert, 'Name'))) || (typeof c?.ProfileName === 'string' ? c.ProfileName.trim() : '')).slice(0, 120);
+    if (pn && (vert !== undefined || typeof c?.PVIs === 'string')) a.profName = pn;
+    const own = morePset(c, onMap(start)), more = own.length ? own : [];
+    for (const ch of childrenOf.get(id) || []) {
+      const lay = (N.get(ch) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL'), pv = layoutToPvis(vSegsOf(lay), start);
+      const name = (g.str(g.a(lay, 'Name')) || g.str(g.a(ch, 'Name')) || t('lx.def.profile')).slice(0, 120);
+      if (!own.length && pv.pvis.length >= 2 && more.length < MAX_MORE_PROFILES) more.push({ name, pvis: pv.pvis });
     }
-    // a CivilCraft file's whole design profile too: its vertical layout is clipped to the alignment
-    const pvis = pviTable(cc, onMap), whole = pvis.length >= 2 && pvis.every((q) => fin(q.sta) && fin(q.z) && fin(q.L));
-    profName = (profName || (whole && typeof cc.ProfileName === 'string' ? cc.ProfileName.trim() : '')).slice(0, 120);
-    fromSegs(name, h, v, start, 'layout', al, cant, eqs, { ...(whole ? { pvis } : {}), ...((v.length || whole) && profName ? { profName } : {}), ...(moreProfiles.length ? { moreProfiles } : {}) });
-  }
-
-  // ---- IFC 4x1: IfcAlignmentCurve (read by position: cc-ifc has no 4x1 table)
-  if (raw.startsWith('IFC4X1')) for (const al of f.ofType('IFCALIGNMENT')) {
-    const pa = f.params(al), name = (typeof pa[2] === 'string' && pa[2]) || t('ifc.in.al.name', { n: out.alignments.length + 1 });
-    const curve = g.ref(pa[7]);
-    if (curve === null || f.type(curve) !== 'IFCALIGNMENTCURVE') continue;
-    const pc = f.params(curve), hz = g.ref(pc[0]), vt = g.ref(pc[1]);
-    if (hz === null) continue;
-    const ph = f.params(hz), start = (g.num(ph[0], 0) || 0) * k, h = [], v = [];
-    for (const segId of g.refs(ph[1])) {
-      const geomId = g.ref(f.params(segId)[3]), tp = f.type(geomId), q = f.params(geomId);
-      const sp = g.point(g.ref(q[0])), [x, y] = toProject(sp[0], sp[1], 0), dir = g.num(q[1], 0) * g.angleUnit + rot, len = g.num(q[2], 0) * LEN;
-      if (tp === 'IFCLINESEGMENT2D') h.push({ type: 'LINE', x, y, dir, r0: 0, r1: 0, len });
-      else if (tp === 'IFCCIRCULARARCSEGMENT2D') { const r = g.num(q[3], 0) * LEN * (g.bool(q[4], true) ? 1 : -1); h.push({ type: 'CIRCULARARC', x, y, dir, r0: r, r1: r, len }); }
-      else if (tp === 'IFCTRANSITIONCURVESEGMENT2D') {
-        const kind = g.enm(q[7]), r0 = q[3] == null ? 0 : g.num(q[3], 0) * LEN * (g.bool(q[5], true) ? 1 : -1), r1 = q[4] == null ? 0 : g.num(q[4], 0) * LEN * (g.bool(q[6], true) ? 1 : -1);
-        h.push({ type: kind === 'CLOTHOIDCURVE' ? 'CLOTHOID' : 'OTHER', x, y, dir, r0, r1, len });
-      }
-    }
-    if (vt !== null) for (const segId of g.refs(f.params(vt)[0])) {
-      const tp = f.type(segId), q = f.params(segId);
-      const d0 = g.num(q[3], 0) * LEN - start, len = g.num(q[4], 0) * LEN, z0 = (g.num(q[5], 0) * sc + (geo?.height || 0)) * mapToProject, g0 = g.num(q[6], 0);
-      if (tp === 'IFCALIGNMENT2DVERSEGLINE') v.push({ type: 'CONSTANTGRADIENT', d0, len, z0, g0, g1: g0 });
-      else { const conv = g.bool(q[8], false), Rv = g.num(q[7], 1) * LEN; v.push({ type: tp === 'IFCALIGNMENT2DVERSEGPARABOLICARC' ? 'PARABOLICARC' : 'CIRCULARARC', d0, len, z0, g0, g1: g0 + (conv ? -1 : 1) * (len / Rv) }); }
-    }
-    fromSegs(name, h, v, start, 'layout-4x1', al);
-  }
-
-  // ---- CivilCraft's own IFC4 / IFC2x3: the PI / PVI tables
-  for (const [id, sets] of P) {
-    const c = sets.CadCraft_Alignment;
-    if (!c || typeof c.PIs !== 'string' || used.has(id) || f.schemaName === 'IFC4X3') continue;
-    const pis = c.PIs.split(';').filter(Boolean).map((row) => row.split(',')).map(([x, y, r, a, b, tr, ca]) => ({ x: +x * k, y: +y * k, r: (+r || 0) * k, ...(+a ? { ls1: +a * k } : {}), ...(+b ? { ls2: +b * k } : {}), ...(tr && tr !== 'clothoid' ? { tr } : {}), ...(+ca ? { cant: +ca } : {}) }));   // tr, cant: 71.26 / B
-    const pvis = pviTable(c);
-    if (pis.length < 2 || pis.some((p) => !fin(p.x) || !fin(p.y))) continue;
-    let rail = null;
-    try { rail = c.RailSettings ? cleanRail(JSON.parse(c.RailSettings), pu) : null; } catch { rail = null; }
-    // Slice 4: the design profile's name and the other design profiles CivilCraft wrote
-    const profName = typeof c.ProfileName === 'string' && pvis.length >= 2 ? c.ProfileName.trim().slice(0, 120) : '';
-    const moreProfiles = morePset(c);
-    out.alignments.push({ name: g.str(g.a(id, 'Name')) || t('ifc.in.al.name', { n: out.alignments.length + 1 }), start: (fin(c.StartStation) ? c.StartStation : 0) * k, pis, pvis: pvis.length >= 2 ? pvis : [], from: 'pset', notes: [], design: designOf(id), ...(rail ? { rail } : {}), ...(profName ? { profName } : {}), ...(moreProfiles.length ? { moreProfiles } : {}) });
-    used.add(id);
-  }
+    if (more.length) a.moreProfiles = more;
+  };
+  const al = readAlignments(f, { t, frame: fr, hooks: { ...HOOKS, alignment: civil } });
+  const children = [...childrenOf.values()].flat(), used = al.used;   // used: products read as alignments or surfaces (not repeated as reference elements)
+  const childNotes = new Set(children.map((c) => t('ifc.in.al.child', { name: g.str(g.a(c, 'Name')) || '' })));
+  for (const c of children) used.add(c);
+  out.alignments = al.alignments; notes.push(...al.notes.filter((n) => !childNotes.has(n)));
+  fullProfiles(fr, out.alignments, onMap);
+  for (const a of out.alignments) if (a.profName && a.pvis.length < 2) delete a.profName;
   out.counts.alignments = out.alignments.length;
 
   // ---- surfaces and reference elements (geometry through cc-ifc)
@@ -362,7 +275,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
       const at = new Map(), pts = [], faces = [];
       const vid = (i) => { const key = pos[i * 3].toFixed(6) + ',' + pos[i * 3 + 1].toFixed(6) + ',' + pos[i * 3 + 2].toFixed(6); let j = at.get(key); if (j === undefined) { j = pts.length; pts.push({ x: pos[i * 3], y: pos[i * 3 + 1], z: pos[i * 3 + 2] }); at.set(key, j); } return j; };
       for (let i = 0; i < idx.length; i += 3) { const a = vid(idx[i]), b = vid(idx[i + 1]), c = vid(idx[i + 2]); if (a !== b && b !== c && a !== c) faces.push([a, b, c]); }
-      const kind = /exist/i.test(ot) || /exist|eg\b|ground/i.test(name) ? 'eg' : /design|graded|proposed/i.test(ot + ' ' + name) ? 'design' : 'terrain';
+      const kind = ot === 'Extra surface' ? 'terrain' : /exist/i.test(ot) || /exist|eg\b|ground/i.test(name) ? 'eg' : /design|graded|proposed/i.test(ot + ' ' + name) ? 'design' : 'terrain';   // i18n-ignore: IFC object type read from the file
       const desc = String(g.str(g.a(pid, 'Description')) || '').trim();   // the description CivilCraft writes for an other surface
       out.surfaces.push({ id: pid, name, kind, pts, faces, ...(desc ? { desc } : {}) });
       continue;

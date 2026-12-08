@@ -29,7 +29,7 @@
  *                sections, IfcEarthworksCut / IfcEarthworksFill (the daylight slopes, the corridor's cut and fill volumes); the
  *                alignment is referenced in the road and positions its elements (IfcRelPositions); Pset_RoadDesignCriteriaCommon.
  *                Surfaces (the existing ground, the graded surface and, Slice 3, every other surface the project keeps, ObjectType
- *                'Other surface', each under its own name): IfcGeographicElement TERRAIN with IfcTriangulatedIrregularNetwork. Pads: TERRAIN top + earthworks + IfcWall
+ *                'Extra surface', each under its own name): IfcGeographicElement TERRAIN with IfcTriangulatedIrregularNetwork. Pads: TERRAIN top + earthworks + IfcWall
  *                RETAININGWALL. IfcPipeSegment / IfcDistributionChamberElement in an IfcDistributionSystem. Parcels: IfcGeographicElement
  *                'Parcel' footprints. Landscape (IfcGeographicElement VEGETATION, IfcPavement, IfcKerb, walls, ramps, steps) and the
  *                building masses (IfcBuilding > IfcBuildingStorey + IfcBuildingElementProxy) in the same IfcSite.

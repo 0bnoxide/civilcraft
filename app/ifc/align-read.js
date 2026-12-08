@@ -27,6 +27,7 @@
  *     alignments: [{ name, start, pis, pvis, from 'layout'|'layout-4x1'|'pset', notes, design, gid, rail?, layout?: { h, v, cant } }]
  *     t(key, vars) → text (default: the English ones below); hooks.cant({ pis, start, cant, own, pu, name }) → rail | null (rail settings of a railway, and
  *     it may set pis[i].cant), hooks.rail(raw, pu) → cleaned rail settings; without hooks a railway's cant is left out and said in the notes.
+ *     hooks.alignment(entry, id) is called with each alignment read and its IFC entity (a host adds its own fields).
  *     layout: true adds each entry's raw layout ({ h, v (d0 relative), cant }) so modelFromLayout can turn it into the model above.
  *   modelFromLayout({ name, start, h, v, pis?, pvis?, design? }, { fileUnit?: 1 }) → the neutral model (h gets dir1 / sta / kind / Lp, v gets absolute sta)
  *   layoutToPis(h, t?) → { pis, notes } · layoutToPvis(v, start, t?) → { pvis, notes } · segEnd(s) · segPoint(s, l) · KIND_OF · cubicParamFor(R, len)
@@ -239,7 +240,8 @@ export function readFrame(f, units = null) {
 
 export function readAlignments(f, { units = null, t = enT, layout = false, frame = null, hooks = {} } = {}) {
   const fr = frame || readFrame(f, units);
-  const { g, P, N, raw, geo, rot, sc, k, LEN, fileUnit, pu, toProject } = fr;
+  // a host's frame may scale heights apart from lengths (zs), convert map heights with their own factor (kz) and scale grades (gr)
+  const { g, P, N, raw, geo, rot, sc, k, LEN, fileUnit, pu, toProject, zs = sc, kz = k, gr = 1 } = fr;
   const notes = [], used = new Set();   // used: products read as alignments (not repeated as reference elements)
   const out = { alignments: [] };
   // 0.7.1 71.24: the design speed and class CivilCraft wrote (CadCraft_Alignment)
@@ -271,6 +273,7 @@ export function readAlignments(f, { units = null, t = enT, layout = false, frame
     }
     out.alignments.push({ name, start, pis: r.pis, pvis: pv.pvis.length >= 2 ? pv.pvis : [], from, notes: [...r.notes, ...pv.notes], design: designOf(id), gid: g.str(g.a(id, 'GlobalId')), ...(rail ? { rail } : {}), ...lay });
     used.add(id);
+    hooks.alignment?.(out.alignments[out.alignments.length - 1], id);   // the host's own fields for this alignment
   };
 
   // ---- IFC 4.3: layouts
@@ -296,7 +299,7 @@ export function readAlignments(f, { units = null, t = enT, layout = false, frame
         h.push({ type: g.enm(g.a(dp, 'PredefinedType')), x, y, dir: g.num(g.a(dp, 'StartDirection'), 0) * g.angleUnit + rot, r0: rr('StartRadiusOfCurvature'), r1: rr('EndRadiusOfCurvature'), len: g.num(g.a(dp, 'SegmentLength'), 0) * LEN });
       }
       if (g.t(lay) === 'IFCALIGNMENTVERTICAL') for (const dp of segsOf(lay)) {
-        v.push({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * sc + (geo?.height || 0)) * k, g0: g.num(g.a(dp, 'StartGradient'), 0), g1: g.num(g.a(dp, 'EndGradient'), 0) });
+        v.push({ type: g.enm(g.a(dp, 'PredefinedType')), d0: g.num(g.a(dp, 'StartDistAlong'), 0) * LEN, len: g.num(g.a(dp, 'HorizontalLength'), 0) * LEN, z0: (g.num(g.a(dp, 'StartHeight'), 0) * zs + (geo?.height || 0)) * kz, g0: g.num(g.a(dp, 'StartGradient'), 0) * gr, g1: g.num(g.a(dp, 'EndGradient'), 0) * gr });
       }
       if (g.t(lay) === 'IFCALIGNMENTCANT') {
         // 0.7.1 71.26 / B: the cant layout (rails' heights in the file's unit → mm) and the rail head distance (rail.js base, mm)
@@ -328,7 +331,7 @@ export function readAlignments(f, { units = null, t = enT, layout = false, frame
     }
     if (vt !== null) for (const segId of g.refs(f.params(vt)[0])) {
       const tp = f.type(segId), q = f.params(segId);
-      const d0 = g.num(q[3], 0) * LEN - start, len = g.num(q[4], 0) * LEN, z0 = (g.num(q[5], 0) * sc + (geo?.height || 0)) * k, g0 = g.num(q[6], 0);
+      const d0 = g.num(q[3], 0) * LEN - start, len = g.num(q[4], 0) * LEN, z0 = (g.num(q[5], 0) * sc + (geo?.height || 0)) * kz, g0 = g.num(q[6], 0);
       if (tp === 'IFCALIGNMENT2DVERSEGLINE') v.push({ type: 'CONSTANTGRADIENT', d0, len, z0, g0, g1: g0 });
       else { const conv = g.bool(q[8], false), Rv = g.num(q[7], 1) * LEN; v.push({ type: tp === 'IFCALIGNMENT2DVERSEGPARABOLICARC' ? 'PARABOLICARC' : 'CIRCULARARC', d0, len, z0, g0, g1: g0 + (conv ? -1 : 1) * (len / Rv) }); }
     }
@@ -347,6 +350,7 @@ export function readAlignments(f, { units = null, t = enT, layout = false, frame
     try { rail = c.RailSettings && hooks.rail ? hooks.rail(JSON.parse(c.RailSettings), pu) : null; } catch { rail = null; }
     out.alignments.push({ name: g.str(g.a(id, 'Name')) || t('ifc.in.al.name', { n: out.alignments.length + 1 }), start: (fin(c.StartStation) ? c.StartStation : 0) * k, pis, pvis: pvis.length >= 2 ? pvis : [], from: 'pset', notes: [], design: designOf(id), ...(rail ? { rail } : {}) });
     used.add(id);
+    hooks.alignment?.(out.alignments[out.alignments.length - 1], id);
   }
   return { alignments: out.alignments, notes, used, frame: fr };
 }
