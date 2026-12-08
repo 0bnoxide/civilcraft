@@ -116,7 +116,7 @@ export function pointsFromBlocks(refs, { blocks = [], layers = [], desc = 'block
 
 /** A point's `blk` from a project file (untrusted), or undefined. */
 export function cleanBlk(raw) {
-  if (raw && typeof raw === 'object' && raw.src === 'design' && typeof raw.name !== 'string') return { src: 'design' };   // 0.12 CV.7: a design point's mark (design-points.js)
+  if (raw && typeof raw === 'object' && raw.src === 'design' && typeof raw.name !== 'string') return { src: 'design', ...(typeof raw.v === 'number' && Number.isFinite(raw.v) && Math.abs(raw.v) < 1e12 ? { v: raw.v } : {}) };   // 0.12 CV.7: a design point's mark (design-points.js), with its second reading
   if (raw && typeof raw === 'object' && typeof raw.name !== 'string' && typeof raw.v === 'number' && Number.isFinite(raw.v) && Math.abs(raw.v) < 1e12) return { v: raw.v };   // 0.13 D9.6: a second reading typed or read from a column (no block behind it)
   if (!raw || typeof raw !== 'object' || typeof raw.name !== 'string') return undefined;
   const out = { name: str(raw.name, 255), layer: str(raw.layer, 255), handle: str(raw.handle, 40) };

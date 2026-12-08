@@ -170,7 +170,9 @@ function bringCorridors(state, other, src, nextId) {
   const tpls = new Map((other?.templates || []).map((x) => [x.id, x]));
   const mine = (state.templates ||= []), remap = new Map();
   const take = (c) => {
+    if (c) delete c.targets;   // targets stay in the source (bundleNotes counts them): their ids would name unrelated objects here
     for (const r of c?.regions || []) for (const side of [r.L, r.R]) for (const u of [...(side?.uses || []), side?.end]) {
+      if (u) delete u.targets;
       if (!u || !u.tpl) continue;
       if (!remap.has(u.tpl)) {
         const t0 = tpls.get(u.tpl);
