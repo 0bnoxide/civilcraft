@@ -94,8 +94,14 @@ function readFixture(name) {
   return fs.readFileSync(new URL('../fixtures/formats/civilcraft/landxml/' + name + '.landxml', import.meta.url), 'utf8');
 }
 
-const exactSpiral = readFixture('spiral-arc-spiral-exact');
-const roundedSpiral = readFixture('spiral-arc-spiral-rounded');
+// fork: station equations ride along with the spiral fixtures and must survive the fit, Save and export
+const equations = [
+  { internal: 1080, back: 1080, ahead: 1120 },
+  { internal: 1240, back: 1280, ahead: 1265 },
+];
+const withEquations = (xml) => xml.replace('</CoordGeom>', '</CoordGeom>' + equations.map(({ internal, back, ahead }) => `<StaEquation staInternal="${internal}" staBack="${back}" staAhead="${ahead}" staIncrement="increasing"/>`).join(''));
+const exactSpiral = withEquations(readFixture('spiral-arc-spiral-exact'));
+const roundedSpiral = withEquations(readFixture('spiral-arc-spiral-rounded'));
 const corner = readFixture('right-angle-corner');
 const alignmentBlock = (xml) => xml.match(/<Alignment\b[\s\S]*?<\/Alignment>/)[0];
 const cornerAlignment = alignmentBlock(corner);

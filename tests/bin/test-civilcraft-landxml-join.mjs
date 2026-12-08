@@ -51,7 +51,8 @@ for (const unit of ['m', 'ft']) {
   const pis = r.alignments[0]?.pis;
   ok(r.alignments.length === 1 && pis?.length === 3 && pis[0].x === 0 && pis[0].y === 0 && pis[1].x === 100 && pis[1].y === 0.004
     && pis[2].x === 200 && pis[2].y === 0, unit + ': the 0.004 gap fits both written cells with exact outer endpoints', r.notes);
-  ok(r.notes.length === 1 && /was adjusted.*kept its supplied endpoints/.test(r.notes[0]), unit + ': an adjustment is reported', r.notes);
+  const own = r.notes.filter((n) => !/international feet/.test(n));   // fork: a foot file also says which foot
+  ok(own.length === 1 && /was adjusted.*kept its supplied endpoints/.test(own[0]), unit + ': an adjustment is reported', r.notes);
 }
 r = run(file('m', al('Adjusted join, bad length', ...roundedLines).replace('length="200"', 'length="200.250000"')));
 ok(r.alignments.length === 0 && /skipped.*coordinate precision/.test(r.notes.join(' ')), 'a compatible rounded join cannot excuse a 250 mm total contradiction', r.notes);
