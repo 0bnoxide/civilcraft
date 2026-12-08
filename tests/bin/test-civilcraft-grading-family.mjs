@@ -216,6 +216,9 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   const before = stateOf(p);
   assert.equal(p.applyGradingFamily(p.previewGradingFamily('f1', recipe)).problem, 'limit');
   assert.deepEqual(stateOf(p), before, 'no partial apply when native save cannot hold another TIN');
+  const full = open(file({ surfaces: [surfaces[0]] }));
+  full.state.surfaces[0].nPts = 1e7;   // stands in for extras already at the total point limit
+  assert.equal(full.previewGradingFamily('f1', recipe).problem, 'limit', 'a proposal reopening would drop is refused');
 
   const legacy = open(file({ features: [{ ...file().features[0], id: 'line42' }] }));
   assert.equal(legacy.applyGradingFamily(legacy.previewGradingFamily('line42', recipe)).problem, null);

@@ -4,6 +4,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { t } from './i18n.js';
 import { FEATURE_DEFAULTS } from './featureline.js';
 import { buildGradingFamily, cleanGradingRecipe, gradingParentProblem, MAX_GRADING_STEPS } from './grading-family.js';
+import { MAX_TOTAL_POINTS } from './extra-surfaces.js';
 
 const featureId = (id) => typeof id === 'string' && /^f\d{1,16}$/.test(id);
 // A parent can carry an older feature ID accepted by the native reader. Generated lines use f-prefixed IDs.
@@ -78,7 +79,7 @@ export function previewGradingFamily(project, id, input, maxSurfaces, maxFeature
     if (!preview.problem) {
       const old = project.gradingFamily(id)?.run;
       const daylight = preview.ties.some((tie) => tie.kind !== 'flat');
-      plan = checkOutputs(project, id, recipe, old, daylight, maxSurfaces, maxFeatures);
+      plan = checkOutputs(project, id, recipe, old, daylight, maxSurfaces, maxFeatures, preview.tin.pts.length);
       if (plan.problem) preview.problem = plan.problem;
     }
   }
@@ -94,7 +95,7 @@ function freezePreview(value) {
   return value;
 }
 
-function checkOutputs(project, parentId, recipe, run, daylight, maxSurfaces, maxFeatures) {
+function checkOutputs(project, parentId, recipe, run, daylight, maxSurfaces, maxFeatures, nPts) {
   const state = project.state, surfaces = project.extraList(), lines = state.features;
   const claims = lineClaims(run);
   const ids = new Set(claims.map((line) => line.id));
@@ -114,6 +115,7 @@ function checkOutputs(project, parentId, recipe, run, daylight, maxSurfaces, max
   const families = state.gradingFamilies || [];
   if ((families.length >= maxFeatures && !families.some((f) => f.id === parentId))
     || surfaces.length + (surface ? 0 : 1) > maxSurfaces
+    || surfaces.reduce((n, x) => n + x.nPts, 0) - (surface?.nPts || 0) + nPts > MAX_TOTAL_POINTS   // what reopening would keep (cleanExtraList)
     || lines.length - existingLines.length + recipe.steps.length + (daylight ? 1 : 0) > maxFeatures) return { problem: 'limit' };
   return { problem: null, run, ids, surface, daylight };
 }
