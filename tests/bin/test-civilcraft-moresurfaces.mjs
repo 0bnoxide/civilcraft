@@ -184,6 +184,9 @@ try {
     lf.unbind();
     ok(sent.length === 1 && !JSON.stringify(sent[0].ops).includes('familyTins'), 'an unrelated edit in Live does not resend the proposal TIN', sent.map((x) => JSON.stringify(x.ops).slice(0, 200)));
     ok(f.nextId('sf') !== 'sf7' && f.nextId('sf') !== 'sf10', 'new ids do not collide with the migrated ones');
+    const bare = JSON.parse(JSON.stringify(raw)); delete bare.moreSurfaces;   // the fork removed its last surface: no list saved, the family kept
+    const kept = PJ.Project.fromJSON(bare).project.gradingFamily('f1');
+    ok(kept?.recipe.targetId === 'sf7' && kept.run?.surface.id === 'sf10', 'with no surfaces left, the family is still kept under the new ids', kept?.recipe);
   }
 } catch (e) {
   fail++;

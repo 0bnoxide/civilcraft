@@ -1544,8 +1544,8 @@ export class Project {
       if (sf.tin.from === 'grid' || sf.tin.from === 'ifc') s.surface.tin.from = sf.tin.from;   // 'ifc': 0.7.1 71.24 (ifc-civil-read.js)   // GIS: a grid TIN made from an elevation grid (gis-terrain-ui.js)
     }
     // civilcraft#6 extra surfaces. A file saved by the fork before the 0.13 merge has them as moreSurfaces (ids ts<n>): read as surfaces, ids sf<n>
-    const legacy = !Array.isArray(obj.surfaces) && Array.isArray(obj.moreSurfaces), sfId = (v) => (legacy && typeof v === 'string' ? v.replace(/^ts(\d{1,16})$/, 'sf$1') : v);
-    { const xs = cleanExtraList(legacy ? obj.moreSurfaces.map((x) => (x && typeof x === 'object' ? { ...x, id: sfId(x.id) } : x)) : obj.surfaces, () => p.nextId('sf'));   // (untrusted)
+    const legacy = !Array.isArray(obj.surfaces), sfId = (v) => (legacy && typeof v === 'string' ? v.replace(/^ts(\d{1,16})$/, 'sf$1') : v);   // legacy also when its last surface was removed (no list saved): its families' ids still need the rename
+    { const xs = cleanExtraList(!legacy ? obj.surfaces : Array.isArray(obj.moreSurfaces) ? obj.moreSurfaces.map((x) => (x && typeof x === 'object' ? { ...x, id: sfId(x.id) } : x)) : [], () => p.nextId('sf'));   // (untrusted)
       if (xs.items.length) { s.surfaces = xs.items.map((x) => x.meta); p.setExtraTins(new Map(xs.items.map((x) => [x.meta.id, x.tin]))); }
       if (xs.dropped) notes.push(t('xs.open.dropped', { n: xs.dropped })); }
     if (obj.display && typeof obj.display === 'object') for (const k of Object.keys(DISPLAY_DEFAULTS)) { const v = obj.display[k]; if (typeof v === typeof DISPLAY_DEFAULTS[k] && (typeof v !== 'number' || (fin(v) && v > 0)) && (k !== 'surface' || v === 'eg' || v === 'fg')) s.display[k] = v; }
