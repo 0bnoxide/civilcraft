@@ -148,7 +148,7 @@ section('IFC: export the extra surfaces, import them back');
     ok(r.surfaces.find((s) => s.name === 'Proposed stockpile').kind === 'terrain', schema + ': an extra named "Proposed…" still reads as a terrain surface');
     const q = new Project(); q.state.units = 'm';
     const res = RD.applyIfcImport(q, r, { eg: r.surfaces.findIndex((s) => s.kind === 'eg'), refs: true, file: 'x.ifc' });
-    ok(res.extra === 2 && q.extraList().length === 2 && q.undoStack.length === 1, schema + ': import keeps two extra surfaces in ONE undo step', { res, undo: q.undoStack.length });
+    ok(res.kept === 2 && q.extraList().length === 2 && q.undoStack.length === 1, schema + ': import keeps two extra surfaces in ONE undo step', { res, undo: q.undoStack.length });
     ok(q.extraList().every((m) => m.from === 'ifc') && q.extraBuilt(q.extraList()[0].id).surface, schema + ': built and marked as from IFC');
     ok((q.ifcRefs || []).every((x) => x.cls !== 'surface'), schema + ': they are no longer reference-only');
     const re = Project.fromJSON(JSON.parse(JSON.stringify(q.toJSON()))).project;
@@ -167,8 +167,8 @@ section('IFC: export the extra surfaces, import them back');
   ok(q.state.surface.name === 'Mine' && q.extraList().length === 3, 'no ground chosen: the project\'s ground stays, all three come in as extras', q.extraList().map((m) => m.name));
   // refs off for surfaces: the old behaviour is still there
   const q2 = new Project(); q2.state.units = 'm';
-  const rr = RD.applyIfcImport(q2, r, { eg: 0, refs: true, surfaces: false, file: 'z.ifc' });
-  ok(rr.extra === 0 && q2.extraList().length === 0 && q2.ifcRefs.some((x) => x.cls === 'surface'), 'surfaces: false keeps the other surfaces as reference only');
+  const rr = RD.applyIfcImport(q2, r, { eg: 0, refs: true, keep: false, file: 'z.ifc' });
+  ok(rr.kept === 0 && q2.extraList().length === 0 && q2.ifcRefs.some((x) => x.cls === 'surface'), 'keep: false keeps the other surfaces as reference only');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
