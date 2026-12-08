@@ -120,6 +120,7 @@ export function setCorridorRange(state, key, from, to) {
 export function moveCorridor(state, key, aid, nextId) {
   const f = find(state, key), to = (state.alignments || []).find((x) => x.id === aid);
   if (!f || !to || to.id === f.a.id) return null;
+  if (f.a.ref?.corridor || to.ref?.corridor) return null;   // corridors brought with a reference are read-only on both sides (project.change would put them back)
   if ([to.corridor, ...(to.corridors || [])].filter(Boolean).length >= MAX_CORRIDORS) return null;
   if (!f.main) {
     f.a.corridors.splice(f.i, 1); if (!f.a.corridors.length) delete f.a.corridors;
@@ -133,6 +134,14 @@ export function moveCorridor(state, key, aid, nextId) {
   const m = state.merge;
   if (m?.order && key in m.order) { m.order[id] = m.order[key]; delete m.order[key]; }
   for (const k of m?.clips || []) if (k.targets) k.targets = k.targets.map((x) => (x === key ? id : x));
+  // terrains made of it, and the saved filters that picked it (terrain-filters.js match.object: id, ids 'kind:id')
+  for (const tn of state.terrains || []) for (const o of tn.objects || []) if (o.kind === 'corridor' && o.id === key) o.id = id;
+  for (const tf of state.terrainFilters || []) {
+    const ob = tf.match?.object;
+    if (!ob) continue;
+    if (ob.kind === 'corridor' && ob.id === key) ob.id = id;
+    if (ob.ids) ob.ids = ob.ids.map((x) => (x === 'corridor:' + key ? 'corridor:' + id : x));
+  }
   return id;
 }
 

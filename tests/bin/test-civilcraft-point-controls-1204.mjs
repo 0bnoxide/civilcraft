@@ -259,5 +259,12 @@ section('the project file: round trip, an old file, untrusted, undo');
   ok(near(y0, 17) && near(y1, 30), 'editing the offset alignment moves the controlled point (17 -> 30)', [y0, y1]);
 }
 
+// an offset alignment on the corridor's own alignment: every station its tables name becomes a section, not only its two ends
+{
+  const oa = { ok: true, parent: 'a1', S0: 0, S1: 100, keyStations: () => [0, 44, 45, 46, 100].map((psta) => ({ psta, sta: psta })) };
+  const r = PC.resolveCtl({ EOP: { a: { src: 'oa1', hz: true } } }, { alignmentId: 'a1', offsetOf: () => ({ oa, name: 'Widening' }) });
+  ok(JSON.stringify(r.EOP.src.stations()) === JSON.stringify([0, 44, 45, 46, 100]), 'a parent-offset control gives the corridor its table\'s breakpoints (44, 45, 46), so a widening between two sections is not missed', r.EOP.src.stations());
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
