@@ -102,22 +102,32 @@ async function findValidityMask(tiff, image, fileSize) {
     maskOffset = offset;
   };
 
-  // A TIFF can attach masks and overviews directly to their image (SubIFDs) or in the main directory chain.
-  for (const value of (await parent.loadValue('SubIFDs')) ?? []) {
-    const offset = Number(value);
-    if (offset === 0) continue;
-    const directory = await readDirectory(offset);
-    considerMask(directory, offset, tagNum(directory, 'NewSubfileType', 0));
-  }
+  // A later full image in the main chain owns its own mask.
   const seen = new Set();
-  for (let offset = parent.nextIFDByteOffset; offset;) {
-    if (seen.has(offset)) throw new Error('Repeated TIFF image directory');
-    seen.add(offset);
-    const directory = await readDirectory(offset);
+  let nextPage = parent.nextIFDByteOffset;
+  while (nextPage) {
+    if (seen.has(nextPage)) throw new Error('Repeated TIFF image directory');
+    seen.add(nextPage);
+    const directory = await readDirectory(nextPage);
     const type = tagNum(directory, 'NewSubfileType', 0);
-    if (!(type & (TIFF_OVERVIEW | TIFF_MASK))) break;   // a later full image owns its own mask
-    considerMask(directory, offset, type);
-    offset = directory.nextIFDByteOffset;
+    if (!(type & (TIFF_OVERVIEW | TIFF_MASK))) break;
+    considerMask(directory, nextPage, type);
+    nextPage = directory.nextIFDByteOffset;
+  }
+
+  // SubIFDs can be listed by offset, linked to siblings, or both.
+  const finishedChildren = new Set();
+  for (const value of (await parent.loadValue('SubIFDs')) ?? []) {
+    const chain = new Set();
+    let offset = Number(value);
+    while (offset !== 0 && offset !== nextPage && !finishedChildren.has(offset)) {
+      if (chain.has(offset)) throw new Error('Repeated TIFF child image directory');
+      chain.add(offset);
+      const directory = await readDirectory(offset);
+      considerMask(directory, offset, tagNum(directory, 'NewSubfileType', 0));
+      offset = directory.nextIFDByteOffset;
+    }
+    for (const child of chain) finishedChildren.add(child);
   }
   if (!mask) return null;
 

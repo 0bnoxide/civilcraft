@@ -95,16 +95,18 @@ function maskIFD(base, width, height, holes, { tiled = false, subtype = 4, fillO
 }
 
 /** Use the space freed by GDAL_NODATA to attach the appended directories as SubIFDs. */
-function asSubIFDs(bytes) {
+function asSubIFDs(bytes, layout) {
   const ifd = bytes.readUInt32LE(4), count = bytes.readUInt16LE(ifd);
   const end = ifd + 2 + count * 12, children = [];
-  let link = end;
-  while (bytes.readUInt32LE(link)) {
-    const child = bytes.readUInt32LE(link);
+  let child = bytes.readUInt32LE(end);
+  bytes.writeUInt32LE(0, end);
+  while (child) {
     children.push(child);
-    bytes.writeUInt32LE(0, link);
-    link = child + 2 + bytes.readUInt16LE(child) * 12;
+    const link = child + 2 + bytes.readUInt16LE(child) * 12;
+    child = bytes.readUInt32LE(link);
+    if (layout === 'array') bytes.writeUInt32LE(0, link);
   }
+  if (layout === 'chain') children.length = 1;
   let tag = ifd + 2;
   while (tag < end && bytes.readUInt16LE(tag) < 330) tag += 12;
   bytes.copy(bytes, tag + 12, tag, end + 4);
@@ -182,17 +184,17 @@ test('a reduced mask and a following image’s mask cannot replace the selected 
   assert.equal(unpaired.z[12], 100);
 });
 
-test('the selected image can reference a full-resolution mask through SubIFDs', async () => {
+test('the selected image can reference a mask through SubIFD arrays and chains', async () => {
   const values = flat(5, 5);
   values[6] = values[12] = 0;
-  for (const overview of [false, true]) {
+  for (const layout of ['single', 'array', 'chain', 'both']) {
     const primary = await dem(5, 5, values);
-    const base = overview ? maskIFD(primary, 3, 3, new Set([0]), { subtype: 5 }) : primary;
-    const src = await open(asSubIFDs(maskIFD(base, 5, 5, new Set([12]))));
+    const base = layout === 'single' ? primary : maskIFD(primary, 3, 3, new Set([0]), { subtype: 5 });
+    const src = await open(asSubIFDs(maskIFD(base, 5, 5, new Set([12])), layout));
     const { z } = await readWindow(src);
     assert.equal(z[0], 100);
     assert.equal(z[6], 0);
-    assert.equal(z[12], NaN);
+    assert.equal(z[12], NaN, layout);
   }
 });
 
