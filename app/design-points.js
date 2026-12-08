@@ -125,8 +125,10 @@ export function setSource(project, names, source, { label } = {}) {
       const p = T.get(i);
       if (sourceOf(p) === source) continue;
       const q = { ...p };
-      if (source === 'design') q.blk = designBlk();
-      else if (p.blk && (p.blk.name !== undefined || p.blk.v !== undefined)) { /* a block point keeps its block, a point with a second reading keeps it */ } else delete q.blk;
+      if (source === 'design') q.blk = designBlk();   // the design mark replaces a reading (0.13, test-civilcraft-area-method)
+      else if (p.blk && p.blk.name !== undefined) { /* a block point keeps its block */ }
+      else if (Number.isFinite(p.blk?.v)) q.blk = { v: p.blk.v };   // a reading typed on a design point stays; the mark goes
+      else delete q.blk;
       ed.set(i, q); n++;
     }
     if (!n) return false;

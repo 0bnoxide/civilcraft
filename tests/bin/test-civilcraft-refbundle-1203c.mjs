@@ -180,6 +180,18 @@ section('Templates the corridor names come along; a file with its own ground kee
   ok(T2.state.templates.length === 2 && u !== 'tp1' && T2.state.templates.find((x) => x.id === u).name === 'Ditch' && T2.state.templates[0].name === 'Other', 'a different template with the same id here is kept; the copy gets a new id');
   const notes = CO.bundleNotes({ ...other, alignments: [{ ...other.alignments[0], corridor: { ...other.alignments[0].corridor, targets: [{}, {}] } }] }, 'a9');
   ok(notes.targets === 2, 'targets that stay in the source file are counted for the panel', notes);
+  // alignment controls: on the source alignment itself → this one (src absent); on another alignment → left in the source
+  const ctl = () => ({ EOP: { a: { src: 'a9', hz: true } }, SH: { a: { src: 'a1', vt: true }, s: { rate: 'r1' } }, X: { a: { src: 'oa2', hz: true } } });
+  const withCtl = { ...other, alignments: [{ ...other.alignments[0], corridor: { on: true, regions: [{ from: 0, L: { uses: [{ tpl: 'tp1', ctl: ctl() }], end: null }, R: { uses: [{ tpl: 'tp1' }], end: null } }] } }] };
+  const T3 = new Project(); let id3 = null;
+  T3.change('own', (s) => { s.alignments.push({ id: 'a1', name: 'Local', start: 0, pis: [{ x: 0, y: 50 }, { x: 100, y: 50 }], pvis: [], corridor: null, sampling: null }); });
+  T3.change('r', (s) => { id3 = CO.referenceAlignment(s, withCtl, 'a9', 'x.civilcraft', (x) => T3.nextId(x), undefined, { corridor: true }); }, { refOk: true });
+  const got = () => T3.state.alignments.find((a) => a.ref).corridor.regions[0].L.uses[0].ctl;
+  const want = JSON.stringify({ EOP: { a: { hz: true } }, SH: { s: { rate: 'r1' } } });
+  ok(id3 && id3 !== 'a9' && JSON.stringify(got()) === want, 'a self-control follows the copy; controls on other alignments do not bind to this file\'s a1 / oa2', got());
+  T3.change('reload', (s) => { CO.reloadReference(s, id3, withCtl); }, { refOk: true });
+  ok(JSON.stringify(got()) === want, 'and the same after Reload', got());
+  ok(CO.bundleNotes(withCtl, 'a9').targets === 2, 'the two controls left in the source are counted with the targets');
   // own ground wins
   const O = flat(100); RB.referenceWithBundle(O, flat(90), 'none', 'x', { ground: true });
   const P2 = flat(100); const A9 = flat(90); A9.change('a', (s) => { s.alignments.push(road('a1', 'Main St', 105)); });

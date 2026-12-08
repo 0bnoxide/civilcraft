@@ -105,6 +105,9 @@ section('CV.7 design points: edit, move, delete, undo, save');
   ok(JSON.stringify(reload(p).state.designRange) === '{"from":100,"to":200}', 'design range saved in the file');
   ok(reload(new PJ.Project()).state.designRange === undefined && !('designRange' in new PJ.Project().toJSON()), 'a project without one writes nothing (older files stay as they were)');
   ok(DP.setSource(p, [n], 'survey') === 1 && !DP.isDesign(p.points[1]) && DP.setSource(p, [n], 'design') === 1 && DP.isDesign(p.points[1]), 'setSource flips survey/design');
+  p.editPointTable('reading', (ed) => ed.set(1, { ...p.points[1], blk: { src: 'design', v: 42 } }));
+  ok(DP.setSource(p, [n], 'survey') === 1 && !DP.isDesign(p.points[1]) && JSON.stringify(p.points[1].blk) === '{"v":42}', 'a design point with a second reading turns survey: the mark goes, the reading stays', p.points[1].blk);
+  ok(DP.setSource(p, [n], 'design') === 1 && JSON.stringify(p.points[1].blk) === '{"src":"design"}', 'and back to design: the design mark replaces it, as Make design always has', p.points[1].blk);
 }
 
 section('CV.7 design points: used like survey points');

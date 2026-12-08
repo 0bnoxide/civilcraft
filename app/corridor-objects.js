@@ -173,6 +173,14 @@ function bringCorridors(state, other, src, nextId) {
     if (c) delete c.targets;   // targets stay in the source (bundleNotes counts them): their ids would name unrelated objects here
     for (const r of c?.regions || []) for (const side of [r.L, r.R]) for (const u of [...(side?.uses || []), side?.end]) {
       if (u) delete u.targets;
+      if (u?.ctl) {   // alignment controls: the source alignment itself becomes this one (src absent = the corridor's own); any other stays in the source (bundleNotes counts it)
+        for (const [code, spec] of Object.entries(u.ctl)) {
+          if (!spec?.a?.src) continue;
+          if (spec.a.src === src.id) delete spec.a.src;
+          else { delete spec.a; if (!Object.keys(spec).length) delete u.ctl[code]; }
+        }
+        if (!Object.keys(u.ctl).length) delete u.ctl;
+      }
       if (!u || !u.tpl) continue;
       if (!remap.has(u.tpl)) {
         const t0 = tpls.get(u.tpl);
@@ -196,7 +204,7 @@ export function bundleNotes(other, srcId) {
   const src = (other?.alignments || []).find((a) => a.id === srcId);
   const cs = src ? [src.corridor, ...(src.corridors || [])].filter(Boolean) : [];
   let targets = 0;
-  for (const c of cs) { targets += (c.targets || []).length; for (const r of c.regions || []) for (const side of [r.L, r.R]) for (const u of [...(side?.uses || []), side?.end]) targets += Object.keys(u?.targets || {}).length; }
+  for (const c of cs) { targets += (c.targets || []).length; for (const r of c.regions || []) for (const side of [r.L, r.R]) for (const u of [...(side?.uses || []), side?.end]) targets += Object.keys(u?.targets || {}).length + Object.values(u?.ctl || {}).filter((s) => s?.a?.src && s.a.src !== src.id).length; }   // a control on another alignment stays too
   const clips = (other?.merge?.clips || []).filter((k) => (k.targets || []).some((x) => cs.some((c) => c === src.corridor ? x === src.id : x === c.id))).length;
   return { targets, clips };
 }
