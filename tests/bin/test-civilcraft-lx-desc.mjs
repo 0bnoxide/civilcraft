@@ -70,8 +70,8 @@ try {
 
   section('a swapped ground takes its description along');
   const sw = reopen(open(d));
-  sw.change('add', (s) => { s.moreSurfaces = [{ id: sw.nextId('ts'), name: 'Design', desc: 'Proposed grade', tin: { ...structuredClone(s.surface.tin) } }]; });
-  sw.useOtherSurface(sw.state.moreSurfaces[0].id);
+  sw.addExtraSurfaces('add', [{ name: 'Design', desc: 'Proposed grade', ...structuredClone(sw.state.surface.tin) }]);
+  sw.useExtraAsGround(sw.extraList()[0].id);
   const sd = LX.readLandXml(AG.landXmlOf(sw)).surfaces.map((x) => [x.name, x.desc]);
   ok(JSON.stringify(sd) === JSON.stringify([['Design', 'Proposed grade'], ['Survey 2024', 'Topo from the 2024 drone flight']]), 'Design made the ground: each surface keeps its own description', sd);
 

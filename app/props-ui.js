@@ -108,14 +108,7 @@ export function mountProps(ctx) {
       out.push(el('h3', { className: 'cv-h3' }, t('cv.props.pads')));
       out.push(el('ul', { className: 'cv-plainlist' }, ...s.pads.map((d) => el('li', {}, el('button', { type: 'button', className: 'cv-linkbtn', onclick: () => { ctx.sel = { kind: 'pad', id: d.id }; refresh(); } }, d.name), ' · ', t('cv.pad.el', { z: fixed(Number(d.z), 2) })))));
     }
-    if ((s.moreSurfaces || []).length) {   // Slice 3: the other surfaces a file brought (kept and exported; not used for design)
-      out.push(el('h3', { className: 'cv-h3' }, t('cv.props.moresurf')), el('p', { className: 'cv-note' },
-        t(s.moreSurfaces.some((x) => x.gradingFamily) ? 'fl.family.surfaces.note' : 'cv.props.moresurf.note')));
-      out.push(el('ul', { className: 'cv-plainlist', 'data-more-surfaces': '' }, ...s.moreSurfaces.map((x) => el('li', {}, x.name, ' · ', t('cv.props.moresurf.row', { n: x.tin?.faces?.length || 0, count: num(x.tin?.faces?.length || 0) }), ' ',
-        ...(x.gradingFamily ? [] : [el('button', { type: 'button', className: 'cv-linkbtn', 'data-use-surface': x.id, 'aria-label': t('cv.props.moresurf.use.of', { name: x.name }), onclick: () => useSurface(x.id) }, t('cv.props.moresurf.use')), ' ']),
-        el('button', { type: 'button', className: 'cv-x', 'data-remove-surface': x.id, 'aria-label': t('cv.props.moresurf.remove.of', { name: x.name }), onclick: () => ctx.project.removeOtherSurface(x.id) }, el('i', { className: 'bi bi-x', 'aria-hidden': 'true' }))))));
-      out.push(el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-compare-tins': '', onclick: compareSurfaces }, t('cv.tin.title'))));
-    }
+    if (ctx.project.extraList().length) out.push(el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-compare-tins': '', onclick: compareSurfaces }, t('cv.tin.title'))));   // fork #24: cut and fill between two surfaces (the list: extra-surfaces-ui.js)
     if (s.pads.length || s.alignments.some((a) => a.corridor?.on || (a.corridors || []).some((c) => c.on)) || (s.terrainTemplates || []).length) out.push(volumeBlock());
     out.push(...tpUi.terrainBlock());   // 0.9 WB.6: terrain templates
     out.push(...ctx.mgUi.block());   // 0.12 #2167: merge order and clip boundaries
@@ -130,19 +123,12 @@ export function mountProps(ctx) {
     ui.props.replaceChildren(...out);
   }
 
-  function useSurface(id) {
-    const r = ctx.project.useOtherSurface(id);
-    if (r.problem) { if (r.problem !== 'none') say(t('cv.surf.use.' + r.problem)); return; }
-    say([t(r.was ? 'cv.surf.use.done' : 'cv.surf.use.done.new', { name: r.name, was: r.was }), r.families ? t('cv.surf.use.families', { n: r.families, count: num(r.families) }) : '',
-      r.lines ? t('cv.surf.use.lines', { name: r.name }) : ''].filter(Boolean).join(' '));
-  }
-
   function compareSurfaces() {
     const project = ctx.project, version = project.version;
-    const { surface, moreSurfaces = [] } = project.state;
+    const { surface } = project.state;
     const choices = [
       ...(surface.tin ? [{ id: 'eg', name: surface.name || t('surface.eg') }] : []),
-      ...moreSurfaces.filter((x) => x.tin),
+      ...project.extraList().filter((x) => project.xtins.has(x.id)),
     ];
     const outcome = el('div', { role: 'status', 'data-tin-result': '' });
     let generation = 0;
@@ -166,7 +152,7 @@ export function mountProps(ctx) {
       outcome.textContent = t('cv.tin.calculating');
       if (!await pause()) return;
       const s = project.state;
-      const tinAt = (id) => id === 'eg' ? s.surface.tin : s.moreSurfaces?.find((x) => x.id === id)?.tin;
+      const tinAt = (id) => id === 'eg' ? s.surface.tin : project.xtins.get(id);
       const tins = [tinAt(base.value), tinAt(comparison.value)];
       const issue = await tinComparisonProblem(project, tins);
       if (!current()) return;

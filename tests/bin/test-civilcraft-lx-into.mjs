@@ -69,7 +69,7 @@ test('a revised file updates changed surfaces and alignments in place, in one un
   assert.ok(v1.d.notes.some((n) => /points \(1\)/.test(n)), 'points left out, counted');
   assert.equal(v1.res.kept, 1);
   assert.deepEqual(v1.res.alignments.length, 1);
-  const fg = p.state.moreSurfaces[0];
+  const fg = { ...p.extraList()[0], tin: p.xtins.get(p.extraList()[0].id) };
   assert.ok(near(maxX(fg.tin.pts), 30 / M), 'FG converted to feet');
   assert.equal(fg.breaklines[0].name, 'ridge', 'breaklines kept');
   const cl = p.state.alignments[0], id = cl.id;
@@ -96,7 +96,7 @@ test('a revised file updates changed surfaces and alignments in place, in one un
   assert.ok(near(cl2.pvis[1].z, 6 / M), 'design profile unchanged');
   assert.equal(cl2.moreProfiles[0].name, 'CL FG');
   assert.ok(near(cl2.moreProfiles[0].pvis[1].z, 7 / M), "the file's profile as another profile");
-  assert.ok(near(maxZ(p.state.moreSurfaces[0].tin.pts), 13 / M) && p.state.moreSurfaces[0].breaklines.length === 1);
+  assert.ok(near(maxZ(p.xtins.get(p.extraList()[0].id).pts), 13 / M) && p.extraList()[0].breaklines.length === 1);
   assert.equal(p.undoStack.length, steps + 1, 'one undo step');
 
   // a revision of the same profile replaces the other profile imported before
@@ -110,7 +110,7 @@ test('a revised file updates changed surfaces and alignments in place, in one un
   const back = p.state.alignments.find((a) => a.name === 'CL');
   assert.equal(p.state.alignments.length, 1);
   assert.ok(near(back.pis[1].x, 100 / M) && !back.moreProfiles?.length && back.corridor);
-  assert.ok(near(maxZ(p.state.moreSurfaces[0].tin.pts), 11 / M), 'FG back');
+  assert.ok(near(maxZ(p.xtins.get(p.extraList()[0].id).pts), 11 / M), 'FG back');
 });
 
 test('coordinate systems: another system, ground against grid and Studio Live are refused; none in the file is said', async () => {

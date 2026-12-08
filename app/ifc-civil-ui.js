@@ -18,7 +18,8 @@ import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
 import { readCivilIfc, applyIfcImport, sameTin, groundTin } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
-import { Project, MAX_MORE_SURFACES, MAX_MORE_PROFILES } from './project.js';
+import { Project, MAX_MORE_PROFILES } from './project.js';
+import { MAX_EXTRA } from './extra-surfaces.js';
 import { t } from './i18n.js';
 
 const KEY = 'civilcraft.ifcSchema';
@@ -82,7 +83,7 @@ export function installIfc(ctx) {
     ctx.busy(t('cad.ui.reading', { file: file.name }));
     let r, bytes, crs;
     try {
-      const p = ctx.project(), fresh = !p.points.length && !p.state.alignments.length && !p.state.surface.tin && !p.state.pads.length && !p.state.moreSurfaces?.length;
+      const p = ctx.project(), fresh = !p.points.length && !p.state.alignments.length && !p.state.surface.tin && !p.state.pads.length && !p.extraList().length;
       bytes = new Uint8Array(await file.arrayBuffer()); crs = fresh ? null : p.state.crs;
       r = readCivilIfc(bytes, fresh ? {} : { units: p.state.units, foot: footOf(p.state.units, p.state.crs, p.state.foot) });   // foot: Slice 2
       r.fresh = fresh;
@@ -133,7 +134,7 @@ export function installIfc(ctx) {
       ctx.setProject(np);
     }
     const p = ctx.project();
-    const previousTins = new Set([p.state.surface.tin, ...(p.state.moreSurfaces || []).map((x) => x.tin)]);
+    const previousTins = new Set([p.state.surface.tin, ...p.xtins.values()]);
     const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: !r.lx && $(inDlg, '[data-ifc-in-refs]').checked, file, ...(r.lx ? { label: t('lx.in.undo', { file }), from: null } : {}) });
     const crsName = r.georef?.crs?.trim();
     const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
@@ -148,15 +149,15 @@ export function installIfc(ctx) {
         coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
       };
       const sources = (p.tinVolumeSources ||= new WeakMap());
-      for (const { tin } of [p.state.surface, ...(p.state.moreSurfaces || [])]) if (tin && !previousTins.has(tin)) sources.set(tin, basis);
+      for (const tin of [p.state.surface.tin, ...p.xtins.values()]) if (tin && !previousTins.has(tin)) sources.set(tin, basis);
     }
     if (r.fresh) { p.undoStack = []; p.saved = p.version; }
     ctx.refresh(); ctx.fitAll();
     ctx.say((r.lx ? t('lx.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '' }) : t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs }))
-      + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
+      + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_EXTRA }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
       + (res.updated.length ? ' ' + t('ifc.in.updated', { names: quoted(res.updated) }) : '') + (res.families ? ' ' + t('ifc.in.families', { n: res.families, count: res.families }) : '')   // same name, other geometry
       + (res.same.length ? ' ' + t('ifc.in.same', { names: quoted(res.same) }) : '') + (res.egDiff ? ' ' + t('ifc.in.egdiff', { name: res.egDiff }) : '')
-      + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '')
+      + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '') + (res.big?.length ? ' ' + t('ifc.in.big', { names: quoted(res.big) }) : '')
       + (res.alMoved.length ? ' ' + t('in.al.moved', { names: quoted(res.alMoved) }) : '') + (res.alProfiles.length ? ' ' + t('in.al.profile', { names: quoted(res.alProfiles) }) : '')   // option B: same-name alignments
       + (res.alFull.length ? ' ' + t('in.al.full', { names: quoted(res.alFull), max: MAX_MORE_PROFILES }) : '') + (res.alSame.length ? ' ' + t('in.al.same', { names: quoted(res.alSame) }) : '')
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
