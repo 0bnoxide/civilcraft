@@ -22,6 +22,7 @@ import { fixed, unitOf, areaText } from './units.js';
 import { nearestOnFeature } from './featureline.js';
 import { floatPanel } from './float-panel.js';
 import { membersOf } from './feature-groups.js';
+import { dropClipTarget } from './surface-merge.js';
 
 export function createFeatureGroups(ctx) {
   const { el } = ctx;
@@ -109,7 +110,7 @@ export function createFeatureGroups(ctx) {
     delete: (g) => {
       P().change(t('fg.undo.delete'), (s) => {
         s.featureGroups = (s.featureGroups || []).filter((x) => x.id !== g.id); if (!s.featureGroups.length) delete s.featureGroups;
-        if (s.merge) { delete s.merge.order?.[g.id]; for (const c of s.merge.clips || []) if (c.targets) { c.targets = c.targets.filter((x) => x !== g.id); if (!c.targets.length) c.targets = null; } s.merge.clips = (s.merge.clips || []).filter((c) => !(c.shape.kind === 'group' && c.shape.id === g.id)); if (!Object.keys(s.merge.order || {}).length && !s.merge.clips.length) delete s.merge; }
+        if (s.merge) { delete s.merge.order?.[g.id]; dropClipTarget(s.merge, g.id); s.merge.clips = (s.merge.clips || []).filter((c) => !(c.shape.kind === 'group' && c.shape.id === g.id)); if (!Object.keys(s.merge.order || {}).length && !s.merge.clips.length) delete s.merge; }
         s.terrainTemplates = (s.terrainTemplates || []).map((x) => (x.clip?.kind === 'group' && x.clip.id === g.id ? { ...x, clip: null } : x)); if (!s.terrainTemplates.length) delete s.terrainTemplates;
       });
       if (curId === g.id) curId = null;

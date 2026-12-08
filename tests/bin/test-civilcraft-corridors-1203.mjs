@@ -87,7 +87,7 @@ section('Merge order, removing, re-linking');
   ok(nid && nid !== 'a1' && p.state.alignments[0].corridor === null && p.state.alignments[1].corridors.length === 2, 'the alignment\'s own corridor moved: new id', nid);
   ok(p.state.merge.order[nid] === 1 && !('a1' in p.state.merge.order), 'its place in the merge order moved with it');
   p.change('rm', (s) => { CO.removeCorridor(s, k2); });
-  ok(!('' + k2 in p.state.merge.order) && p.state.merge.clips[0].targets === null, 'removing it takes its order and clip target away');
+  ok(!('' + k2 in p.state.merge.order) && !p.state.merge.clips.length, 'removing it takes its order away, and the clip that was only for it (fork: it does not become a clip of every object)');
   ok(CO.corridorObjects(p.state).length === 2 && p.state.alignments[1].corridors.length === 1, 'the others stay');
   p.undo?.();
   ok(CO.corridorObjects(p.state).length === 3, 'undo brings it back (one step)');

@@ -35,6 +35,8 @@ export const GEOM_KEYS = ['start', 'pis', 'pvis', 'minR', 'design', 'roadStd', '
 export const MAX_CORRIDORS = 20;   // per alignment (the loader's own limit)
 
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+import { dropClipTarget } from './surface-merge.js';
+
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 
 /** Every corridor of the project as an object, alignment by alignment: the alignment's own corridor first, then the others. */
@@ -95,7 +97,7 @@ function dropMerge(state, key) {
   const m = state.merge;
   if (!m) return;
   if (m.order) delete m.order[key];
-  for (const c of m.clips || []) if (c.targets) { c.targets = c.targets.filter((x) => x !== key); if (!c.targets.length) c.targets = null; }
+  dropClipTarget(m, key);
 }
 export function renameCorridor(state, key, name) {
   const f = find(state, key), n = String(name || '').trim().slice(0, 80);
@@ -226,7 +228,7 @@ export function referenceAlignment(state, other, srcId, file, nextId, now = new 
   const id = 'a' + String(nextId('a')).replace(/^\D+/, '');
   const a = { id, name: src.name, ...clone(Object.fromEntries(GEOM_KEYS.filter((k) => src[k] !== undefined).map((k) => [k, src[k]]))), corridor: null, sampling: clone(src.sampling), ref: { file: String(file || '').slice(0, 200), id: src.id, name: src.name, at: now, ...(opts.corridor ? { corridor: true } : {}), ...(opts.ground ? { ground: true } : {}) } };
   if (a.start === undefined) a.start = 0;
-  if (opts.corridor) { const b = bringCorridors(state, other, src, nextId); a.corridor = b.corridor; if (b.more.length) a.corridors = b.more; }
+  if (opts.corridor) { const b = bringCorridors(state, other, src, nextId); a.corridor = b.corridor; if (b.more.length) { a.corridors = b.more; a.ref.cmap = corridorMap(src, b.more); } }
   (state.alignments ||= []).push(a);
   return id;
 }
@@ -246,8 +248,15 @@ export function reloadReference(state, aid, other, now = new Date().toISOString(
   for (const k of keysOf(a)) delete a[k];
   Object.assign(a, clone(Object.fromEntries(GEOM_KEYS.filter((k) => src[k] !== undefined).map((k) => [k, src[k]]))));
   if (a.start === undefined) a.start = 0;
-  if (a.ref.corridor) { const b = bringCorridors(state, other, src, nextId || (() => 9000 + Math.floor(Math.random() * 9e6))); a.corridor = b.corridor; b.more.forEach((c, i) => { if (oldIds[i]) c.id = oldIds[i]; }); if (b.more.length) a.corridors = b.more; }
+  let cmap = null;
+  if (a.ref.corridor) {
+    const b = bringCorridors(state, other, src, nextId || (() => 9000 + Math.floor(Math.random() * 9e6))), had = a.ref.cmap ? new Map(a.ref.cmap) : null;
+    // a corridor keeps its id here by its id in the source (a deleted one there takes no other's id); a reference saved before the map: by position
+    (src.corridors || []).forEach((sc, i) => { const mine = had ? had.get(sc.id) : oldIds[i]; if (mine && b.more[i]) b.more[i].id = mine; });
+    a.corridor = b.corridor; if (b.more.length) { a.corridors = b.more; cmap = corridorMap(src, b.more); }
+  }
   a.ref = { ...a.ref, id: src.id, name: src.name, at: now };
+  if (cmap) a.ref.cmap = cmap; else delete a.ref.cmap;
   return { ok: true, changed: before !== orderedGeometry(a), srcId: src.id };
 }
 /** The reference as read from a project file (untrusted). */
@@ -256,5 +265,8 @@ export function cleanRef(r) {
   const s = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, n) : '');
   const id = s(r.id, 40), name = s(r.name, 120);
   if (!id && !name) return null;
-  return { file: s(r.file, 200), id, name, at: s(r.at, 40), ...(r.corridor === true ? { corridor: true } : {}), ...(r.ground === true ? { ground: true } : {}) };
+  const cmap = Array.isArray(r.cmap) ? r.cmap.slice(0, 500).filter((e) => Array.isArray(e) && typeof e[0] === 'string' && e[0].length <= 40 && /^cr\d{1,16}$/.test(String(e[1]))).map(([x, y]) => [x, y]) : [];
+  return { file: s(r.file, 200), id, name, at: s(r.at, 40), ...(r.corridor === true ? { corridor: true } : {}), ...(r.ground === true ? { ground: true } : {}), ...(cmap.length ? { cmap } : {}) };
 }
+/** The source's secondary corridor ids → their ids here (ref.cmap: Reload matches corridors by it, not by position). */
+const corridorMap = (src, more) => (src.corridors || []).map((sc, i) => [sc.id, more[i]?.id]).filter(([x, y]) => typeof x === 'string' && y);

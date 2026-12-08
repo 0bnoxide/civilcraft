@@ -219,6 +219,13 @@ section('The project file, and what cannot be trusted');
   ok(JSON.stringify(c) === JSON.stringify({ order: { p4: 2 }, clips: [{ id: 'cl2', name: 'a b', shape: { kind: 'pad', id: 'p1' }, mode: 'out', targets: ['p2'] }] }), 'cleanMerge keeps only what is well formed', c);
   ok(M.cleanMerge(null) === null && M.cleanMerge({ order: {}, clips: [] }) === null && M.cleanMerge('x') === null, 'nothing useful → no merge key');
   ok(M.clipsFor({ clips: [{ id: 'cl1', shape: { kind: 'pad', id: 'p1' }, mode: 'out', targets: null }] }, 'p1', () => sq(0, 0, 1, 1)) === null, 'an object is never clipped by its own outline');
+  const mg = { clips: [{ id: 'cl1', targets: ['cr5'] }, { id: 'cl2', targets: ['cr5', 'p1'] }, { id: 'cl3', targets: null }] };
+  M.dropClipTarget(mg, 'cr5');
+  ok(JSON.stringify(mg.clips) === JSON.stringify([{ id: 'cl2', targets: ['p1'] }, { id: 'cl3', targets: null }]), 'an object deleted: a clip that named only it goes (it does not become a clip of every object); the others lose it', mg.clips);
+  const CO = await imp('corridor-objects.js');
+  const st = { alignments: [{ id: 'a1', name: 'A', corridor: { on: true }, corridors: [{ id: 'cr5', name: 'B', on: true }] }], merge: { order: {}, clips: [{ id: 'cl1', name: 'Only B', shape: { kind: 'pad', id: 'p9' }, mode: 'out', targets: ['cr5'] }] } };
+  CO.removeCorridor(st, 'cr5');
+  ok(!(st.merge?.clips || []).length, 'deleting the corridor a clip was for removes the clip', st.merge);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

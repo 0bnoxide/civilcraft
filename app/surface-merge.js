@@ -74,6 +74,12 @@ export function cleanMerge(obj) {
   return Object.keys(order).length || clips.length ? { order, clips } : null;
 }
 
+/** An object is deleted: it leaves the clips that name it; a clip that named only it goes (targets null would mean every object). */
+export function dropClipTarget(merge, id) {
+  if (!merge?.clips) return;
+  merge.clips = merge.clips.filter((c) => { if (!c.targets) return true; c.targets = c.targets.filter((x) => x !== id); return c.targets.length > 0; });
+}
+
 export const orderOf = (merge, id) => (fin(merge?.order?.[id]) ? merge.order[id] : 0);
 
 export function sortItems(items, merge) {
