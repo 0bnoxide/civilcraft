@@ -214,6 +214,18 @@ section('Templates the corridor names come along; a file with its own ground kee
   T3.change('reload', (s) => { CO.reloadReference(s, id3, withCtl); }, { refOk: true });
   ok(JSON.stringify(got()) === want, 'and the same after Reload', got());
   ok(CO.bundleNotes(withCtl, 'a9').targets === 2, 'the two controls left in the source are counted with the targets');
+  // corridors on it keep their ids here by their ids in the source: West deleted there, East keeps East's id
+  const two = (cs) => ({ ...other, alignments: [{ ...other.alignments[0], corridors: cs.map(([id, name]) => ({ id, name, on: true, from: 0, to: 100, regions: [] })) }] });
+  const T4 = new Project(); let id4 = null;
+  T4.change('r', (s) => { id4 = CO.referenceAlignment(s, two([['cr1', 'West'], ['cr2', 'East']]), 'a9', 'x.civilcraft', (x) => T4.nextId(x), undefined, { corridor: true }); }, { refOk: true });
+  const local = () => Object.fromEntries((T4.state.alignments.find((a) => a.id === id4).corridors || []).map((c) => [c.name, c.id]));
+  const before = local();
+  T4.change('reload', (s) => { CO.reloadReference(s, id4, two([['cr2', 'East']]), undefined, (x) => T4.nextId(x)); }, { refOk: true });
+  ok(before.West && before.East && JSON.stringify(local()) === JSON.stringify({ East: before.East }), 'West deleted in the source: East keeps its own id, not West\'s', [before, local()]);
+  const R4 = Project.fromJSON(JSON.parse(JSON.stringify(T4.toJSON()))).project;
+  R4.change('reload', (s) => { CO.reloadReference(s, R4.state.alignments[0].id, two([['cr3', 'North'], ['cr2', 'East']]), undefined, (x) => R4.nextId(x)); }, { refOk: true });
+  const after = Object.fromEntries(R4.state.alignments[0].corridors.map((c) => [c.name, c.id]));
+  ok(after.East === before.East && after.North && after.North !== before.East && after.North !== before.West, 'saved, reopened, a new corridor before it in the source: East still keeps its id', after);
   // own ground wins
   const O = flat(100); RB.referenceWithBundle(O, flat(90), 'none', 'x', { ground: true });
   const P2 = flat(100); const A9 = flat(90); A9.change('a', (s) => { s.alignments.push(road('a1', 'Main St', 105)); });
