@@ -91,6 +91,14 @@ try {
   const r = CP.reprojectProject(back.state, back.points, (x, y) => [x + 1, y + 1]);
   ok(r.refused === t('crs.reproject.tin') && r.moved === 0, 'converting coordinates is refused while the project holds TINs from the file', r);
 
+  section('a removal in Studio Live is sent to the others');
+  {
+    const q = reopen(p), live = LV.createLive(() => q), sent = [];
+    live.bind({ on() {}, undoStack: [], redoStack: [], localChange(x) { sent.push(x); } });
+    ok(q.removeExtraSurface(q.extraList()[0].id) && sent.length === 1 && JSON.stringify(sent[0].ops).includes('surfaces') && !JSON.stringify(sent[0].ops).includes('3104'), 'sent once, without the TIN', sent.length);
+    live.unbind();
+  }
+
   section('use another surface as the existing ground');
   {
     const u = reopen(p), at = (q) => q.eg().surface?.elevationAt(E0 + 100, N0 + 100);

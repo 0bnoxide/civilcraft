@@ -439,6 +439,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   }
   const families = (s.gradingFamilies || []).filter((f) => updates.some(({ old }) => f.run?.recipe.targetId === old.id)).length;
   const kept = keep ? fresh.slice(0, Math.max(0, MAX_EXTRA - project.extraList().length)) : [];
+  let taken = kept;   // what stageExtras took (the point limits can leave some out)
   const change = (st) => {
     if (updates.length) {   // in its place under a new id (a family run on the old version still says so); the old breaklines and boundary go with the old TIN
       const map = new Map(project.xtins);
@@ -451,7 +452,10 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
       }
       project.setExtraTins(map);
     }
-    if (kept.length) project.stageExtras(st, kept.map((x) => ({ name: x.name, pts: x.pts, faces: x.faces, sourceVertical, from, desc: x.desc, breaklines: x.breaklines, boundary: x.boundary })));
+    if (kept.length) {
+      const items = kept.map((x) => ({ name: x.name, pts: x.pts, faces: x.faces, sourceVertical, from, desc: x.desc, breaklines: x.breaklines, boundary: x.boundary }));
+      taken = project.stageExtras(st, items).taken.map((it) => kept[items.indexOf(it)]);
+    }
     addAlignments(st);
   };
   const addAlignments = (st) => {
@@ -492,7 +496,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   const list = [];
   if (refs) {
     r.surfaces.forEach((x, i) => {
-      if (i === eg || kept.includes(x) || (keep && !fresh.includes(x))) return;   // the 3D view draws the project's own surfaces itself
+      if (i === eg || taken.includes(x) || (keep && !fresh.includes(x))) return;   // the 3D view draws the project's own surfaces itself
       const pos = new Float64Array(x.pts.length * 3);
       x.pts.forEach((q, j) => { pos[j * 3] = q.x; pos[j * 3 + 1] = q.y; pos[j * 3 + 2] = q.z; });
       list.push({ id: 'ifc' + x.id, name: x.name, cls: 'surface', positions: pos, indices: Uint32Array.from(x.faces.flat()), file });
@@ -501,7 +505,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   }
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
-  return { alignments: added, eg: !!surf, kept: kept.length, left: fresh.length - kept.length, dup, refs: list.length,
+  return { alignments: added, eg: !!surf, kept: taken.length, left: fresh.length - taken.length, dup, refs: list.length,
     updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, families,
     alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof || x.extra.length).map(({ old }) => old.name), alSame, alFull };
 }

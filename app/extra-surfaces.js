@@ -163,8 +163,7 @@ export function installExtraSurfaces(Project) {
   P.removeExtraSurface = function (id) {
     if (!this.xtins.has(id)) return false;
     const name = this.extraList().find((m) => m.id === id)?.name || '';
-    step(this, t('xs.undo.remove', { name }), (st) => { st.surfaces = (st.surfaces || []).filter((m) => m.id !== id); if (!st.surfaces.length) delete st.surfaces; const map = new Map(this.xtins); map.delete(id); this.setExtraTins(map); });
-    return true;
+    return this.change(t('xs.undo.remove', { name }), (st) => { st.surfaces = (st.surfaces || []).filter((m) => m.id !== id); if (!st.surfaces.length) delete st.surfaces; const map = new Map(this.xtins); map.delete(id); this.setExtraTins(map); });   // change(): Studio Live sends it (fork Slice 3)
   };
   P.renameExtraSurface = function (id, name) {
     const nm = cleanText(name, 120).trim();
