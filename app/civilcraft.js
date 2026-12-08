@@ -382,7 +382,11 @@ function init(root) {
   // 0.4 V14: feature lines (features-ui.js)
   const flUi = createFeatures({ el, project: () => ST.project, units, say, numInput, row,
     select: (x) => { ST.sel = x; ST.selPvi = -1; ST.picked.clear(); refresh(); }, command, eg: () => eg().surface,
-    hot: setHot, pickBtn, armPick, graded: () => graded().surface, redraw: () => view.invalidate() });   // 0.10.1 #1970
+    hot: setHot, pickBtn, armPick, graded: () => graded().surface,   // 0.10.1 #1970
+    // 0.12 SU.2168: the Feature line tool's curve mode; SU.2115: the terrains a line is in (terrains-ui.js, made further down)
+    draw: { ST, redraw: () => view.invalidate(), focusPlan: () => ui.over.focus(), toggleArc: () => toggleFlArc() },
+    terrainsOf: (s) => s.terrains || [], drawInto: (s) => tnUi.drawInto(s), terrainBlock: (f) => tpUi.featureBlock(f), toolsRow: (f) => fltUi.toolsRow(f),   /* 0.13 FX.802: terrains and groups are Feature lines commands (feature-tools-ui.js); Properties keeps the feature templates and one Tools row */ terrainOverlay: (c2d, toScreen, C) => { tnUi.overlay(c2d, toScreen, C); fgUi.overlay(c2d, toScreen, C); fltUi.overlay(c2d, toScreen, C); },   // 0.13 FX.777: the groups a line is in; the group the dialog is on
+    mergeBlock: (id) => mgUi.objectBlock(id) });   // 0.12 pass 163 (#2167): a closed design line's Merge and clip block
   const drUi = createDrainage({ el, root, download, fileStem, project: () => ST.project, units, numInput, row, say,   // 0.4 V19/V20
     select: (x) => { ST.picked.clear(); ST.sel = x; ST.selPvi = -1; refresh(); }, refresh: () => refresh(), tool: (x) => { if (ST.tool !== x) setTool(x); } });
   const seUi = createSewer({ el, project: () => ST.project, units, numInput, row, say,   // 0.6 LC.16 S1
