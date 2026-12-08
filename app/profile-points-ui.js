@@ -29,7 +29,7 @@ export function createProfilePoints(ctx) {
     const p = P(), s = settingsFor(p.state, a.id);
     if (!s.on || !al || !al.ok) return { rows: [], outside: 0, beyond: 0, band: null };
     const groups = p.state.pointGroups || [];
-    const key = [p.pointsVersion, JSON.stringify([a.pis, a.start, s, groups]), p.state.units].join('|');
+    const key = [p.pointsVersion, JSON.stringify([a.pis, a.start, a.eqs, s, groups]), p.state.units].join('|');
     const r = p.memo('pprof:' + a.id, key, () => {
       const q = selectRows(al, p.pointTable, s, { groups, units: p.state.units, picked: ctx.picked?.() });
       return { ...q, rows: q.rows.map((x) => ({ ...x, label: labelText(x, p.state.units) })) };
@@ -123,7 +123,7 @@ export function createProfilePoints(ctx) {
     const shown = rows.slice(0, 200);
     els.table.replaceChildren(rows.length ? el('table', { className: 'cv-table' },
       el('thead', {}, el('tr', {}, ...[t('ppr.c.n'), t('ppr.c.sta'), t('ppr.c.off', { u }), t('ppr.c.z'), t('ppr.c.d'), t('ppr.c.source')].map((h) => el('th', { scope: 'col' }, h)))),
-      el('tbody', {}, ...shown.map((x) => el('tr', { 'data-pp-row': x.n }, el('td', {}, x.n), el('td', {}, formatStation(x.sta, ctx.units())), el('td', { className: 'num' }, offsetLabel(x.off)), el('td', { className: 'num' }, x.z === null ? '—' : fixed(x.z, 2)), el('td', {}, x.d), el('td', {}, t('pg.source.' + x.source)))))) : el('p', { className: 'cv-note' }, t('pp.none')));
+      el('tbody', {}, ...shown.map((x) => el('tr', { 'data-pp-row': x.n }, el('td', {}, x.n), el('td', {}, formatStation(x.dsta ?? x.sta, ctx.units())), el('td', { className: 'num' }, offsetLabel(x.off)), el('td', { className: 'num' }, x.z === null ? '—' : fixed(x.z, 2)), el('td', {}, x.d), el('td', {}, t('pg.source.' + x.source)))))) : el('p', { className: 'cv-note' }, t('pp.none')));
   }
 
   return { mount, rowsFor, sync };

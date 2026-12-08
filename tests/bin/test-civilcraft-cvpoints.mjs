@@ -219,6 +219,11 @@ section('CV.9 points on a profile: station and offset on a line + arc');
   ok(PP.defaultBand('ft') === 50 && PP.defaultBand('m') === 15, 'default band 50 ft / 15 m');
   const csv = PP.profileCsv(r.rows).split('\r\n');
   ok(csv.length === r.rows.length + 2 && csv[0].split(',').length === 6, 'CSV of the table');
+  // station equations: placed and sorted by the internal station, labelled and exported by the station people read
+  const ale = AL.buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], eqs: [{ internal: 500, ahead: 700 }] });
+  const re = PP.projectPoints(ale, [survey('Q', 600, 10, 50, 'X')], { band: 50 }), q = re.rows[0];
+  ok(Math.abs(q.sta - 600) < 1e-9 && Math.abs(q.dsta - 800) < 1e-9 && PP.labelText(q, 'ft') === 'Q  8+00.00  10.00 L  50.00', 'with 5+00 = 7+00, internal 600 is labelled 8+00.00 (' + PP.labelText(q, 'ft') + ')');
+  ok(PP.profileCsv(re.rows).split('\r\n')[1].split(',')[1] === '8+00.00', 'and exported as 8+00.00 in the CSV');
 }
 
 section('CV.9 points on a profile: modes, live, settings');
