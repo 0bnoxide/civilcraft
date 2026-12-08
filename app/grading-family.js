@@ -21,18 +21,27 @@ function validRange({ from, to }, length = Infinity) {
     && Math.min(to ?? length, length) - (from ?? 0) > XY_EPS;
 }
 
+function validTaperLengths({ startTaper, endTaper }) {
+  return [startTaper, endTaper].every((length) => length == null || length === 0 || (positive(length) && length > XY_EPS));
+}
+
+const tapersFit = ({ startTaper, endTaper }, from, to) =>
+  (startTaper ?? 0) + (endTaper ?? 0) <= (to - from) + planStationTolerance(to);
+
 export function cleanGradingRecipe(input) {
   if (!input || typeof input.name !== 'string') return null;
-  const { targetId, side, steps, cut, fill, from, to } = input;
+  const { targetId, side, steps, cut, fill, from, to, startTaper, endTaper } = input;
   const name = cleanText(input.name, 120).trim();
   if (!name || typeof targetId !== 'string' || !familyTargetId(targetId) || (side !== 1 && side !== -1)
-    || !positive(cut) || !positive(fill) || !Array.isArray(steps) || !steps.length || steps.length > MAX_GRADING_STEPS || !validRange(input)) return null;
+    || !positive(cut) || !positive(fill) || !Array.isArray(steps) || !steps.length || steps.length > MAX_GRADING_STEPS
+    || !validRange(input) || !validTaperLengths(input)) return null;
   for (const step of steps) {
     if (!step || !positive(step.width) || step.width <= XY_EPS
       || (step.mode !== 'slope' && step.mode !== 'delta') || !Number.isFinite(step.value)) return null;
   }
   return { name, targetId, side, steps: steps.map(({ width, mode, value }) => ({ width, mode, value })), cut, fill,
-    ...(from == null ? {} : { from }), ...(to == null ? {} : { to }) };
+    ...(from == null ? {} : { from }), ...(to == null ? {} : { to }),
+    ...(startTaper ? { startTaper } : {}), ...(endTaper ? { endTaper } : {}) };
 }
 
 export function gradingParentProblem(parent, input) {
@@ -40,7 +49,13 @@ export function gradingParentProblem(parent, input) {
   const hasRange = input?.from != null || input?.to != null;
   if (!hasRange && parent.pts.length > MAX_STATIONS) return 'stations';
   if (parent.pts.some((p, i, pts) => i && Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) <= XY_EPS)) return 'fold';
-  if (hasRange && !validRange(input, planLength(parent, { precise: true }))) return 'range';
+  if (!validTaperLengths(input ?? {})) return 'taper';
+  const tapered = input?.startTaper > 0 || input?.endTaper > 0;
+  if (hasRange || tapered) {
+    const length = planLength(parent, { precise: true });
+    if (hasRange && !validRange(input, length)) return 'range';
+    if (tapered && !tapersFit(input, input.from ?? 0, Math.min(input.to ?? length, length))) return 'taper';
+  }
   return null;
 }
 
@@ -49,44 +64,73 @@ const sameXY = (a, b) => a.x === b.x && a.y === b.y;
 const lerp = (a, b, t) => a + (b - a) * t;
 const sameElevation = (a, b, tolerance = Z_EPS) => Number.isFinite(a) && Math.abs(a - b) <= tolerance;
 
+const interpolateStation = (a, b, u) => ({ d: lerp(a.d, b.d, u), x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u),
+  z: lerp(a.z, b.z, u), dx: lerp(a.dx, b.dx, u), dy: lerp(a.dy, b.dy, u) });
+
+function insertShoulder(vertices, d) {
+  const index = vertices.findIndex((v) => v.d >= d);
+  const b = vertices[index], tol = planStationTolerance(d);
+  if (index === 0 || b.d - d <= tol) return b.d;
+  const a = vertices[index - 1];
+  if (d - a.d <= tol) return a.d;
+  vertices.splice(index, 0, { ...interpolateStation(a, b, (d - a.d) / (b.d - a.d)), d });
+  return d;
+}
+
 export function buildGradingFamily(parent, recipe, ground) {
   const result = { problem: gradingParentProblem(parent, recipe), offsets: [], ties: [], tin: null };
   if (result.problem) return result;
-  const { from, to } = recipe;
-  const hasRange = from != null || to != null;
-  const vertices = samples(parent, { from, to, precise: hasRange }).map(({ d, x, y, z, nx, ny, m, sharp }) =>
+  const { from, to, startTaper, endTaper } = recipe;
+  const hasRange = from != null || to != null, tapered = !!(startTaper || endTaper);
+  const vertices = samples(parent, { from, to, precise: hasRange || tapered }).map(({ d, x, y, z, nx, ny, m, sharp }) =>
     ({ d, x, y, z, dx: recipe.side * nx * m, dy: recipe.side * ny * m, sharp }));
   if (vertices.length < 2) return { ...result, problem: hasRange ? 'range' : 'fold' };
   if ((!hasRange && vertices.length !== parent.pts.length) || vertices.some((v) => v.sharp)) return { ...result, problem: 'fold' };
 
+  const start = vertices[0].d, end = vertices.at(-1).d;
+  let fullStart = start, fullEnd = end;
+  if (tapered) {
+    if (!tapersFit(recipe, start, end)) return { ...result, problem: 'taper' };
+    // Retain the full-width sections exactly, even between the ordinary stations.
+    if (startTaper) fullStart = insertShoulder(vertices, Math.min(end, start + startTaper));
+    if (endTaper) fullEnd = insertShoulder(vertices, Math.max(fullStart, end - endTaper));
+    if ((startTaper && fullStart === start) || (endTaper && fullEnd === end)) return { ...result, problem: 'taper' };
+  }
   const stations = [vertices[0]];
   // shortcut: fixed spacing at 1/40 of the modeled span. Add spacing controls when families need denser ties.
-  const spacing = (vertices.at(-1).d - vertices[0].d) / 40;
+  const spacing = (end - start) / 40;
   for (let i = 1; i < vertices.length; i++) {
     const a = vertices[i - 1], b = vertices[i];
     const count = Math.max(1, Math.ceil((b.d - a.d) / spacing - 1e-9));
     if (stations.length + count > MAX_STATIONS) return { ...result, problem: 'stations' };
     // Interpolate between mitres so the inner offsets follow the segment without doubling back at each sample.
-    for (let j = 1; j < count; j++) {
-      const u = j / count;
-      stations.push({ d: lerp(a.d, b.d, u), x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u),
-        z: lerp(a.z, b.z, u), dx: lerp(a.dx, b.dx, u), dy: lerp(a.dy, b.dy, u) });
-    }
+    for (let j = 1; j < count; j++) stations.push(interpolateStation(a, b, j / count));
     stations.push(b);
   }
   const parentLine = stations.map(({ x, y, z }) => ({ x, y, z }));
+  const scales = tapered ? stations.map(({ d }) => Math.min(1,
+    startTaper ? (d - start) / (fullStart - start) : 1, endTaper ? (end - d) / (end - fullEnd) : 1)) : [];
   let width = 0, rise = 0;
   for (const step of recipe.steps) {
     width += step.width;
     rise += step.mode === 'delta' ? step.value : step.width * (step.value / 100);
-    const offset = stations.map((s) => ({ x: s.x + s.dx * width, y: s.y + s.dy * width, z: s.z + rise }));
+    const offset = stations.map((s, i) => {
+      const scale = scales[i] ?? 1;
+      return scale === 0 ? parentLine[i] : { x: s.x + s.dx * width * scale, y: s.y + s.dy * width * scale, z: s.z + rise * scale };
+    });
     if (!offset.every(xyz)) return { ...result, problem: 'numbers' };
     result.offsets.push(offset);
   }
   if (!ground) return { ...result, problem: 'surface' };
 
   const outer = result.offsets.at(-1);
-  result.ties = stations.map((s, i) => tieAt(ground, outer[i], s, recipe));
+  result.ties = stations.map((s, i) => {
+    const origin = outer[i];
+    if (scales[i] !== 0) return tieAt(ground, origin, s, recipe);
+    const onGround = sameElevation(ground.elevationAt(origin.x, origin.y, planTolerance(origin)), origin.z);
+    return { station: s.d, origin, point: onGround ? origin : null, kind: onGround ? 'flat' : 'taper-ground' };
+  });
+  if (result.ties.some((tie) => tie.kind === 'taper-ground')) return { ...result, problem: 'taper-ground' };
   if (result.ties.some((tie) => !tie.point)) return { ...result, problem: 'ties' };
   const daylight = result.ties.map((tie) => tie.point);
   const mesh = stripTin([parentLine, ...result.offsets, daylight], recipe.side);
@@ -141,15 +185,14 @@ function tieAt(ground, origin, station, { cut, fill }) {
 
 function stripTin(lines, side) {
   const pts = [], faces = [];
-  const grid = lines.map((line, band) => line.map((p, i) => {
-    if (band === lines.length - 1 && p === lines[band - 1][i]) return -1;
+  const grid = [];
+  for (const [band, line] of lines.entries()) grid.push(line.map((p, i) => {
+    if (p === lines[band - 1]?.[i]) return grid[band - 1][i];
     pts.push(p);
     return pts.length - 1;
   }));
-  const tip = grid.at(-1);
-  for (let i = 0; i < tip.length; i++) if (tip[i] < 0) tip[i] = grid.at(-2)[i];
   const addFace = (a, b, c) => {
-    if (a === b || a === c || b === c) return true;   // an exact zero-width tie at this station
+    if (a === b || a === c || b === c) return true;   // a taper tip or an exact zero-width tie
     if (cross(pts[a], pts[b], pts[c]) * side >= 0) return false;
     faces.push(side === 1 ? [a, c, b] : [a, b, c]);
     return true;
@@ -161,7 +204,9 @@ function stripTin(lines, side) {
     }
   }
   // Consistent face winding plus a simple boundary prevents both local folds and overlaps across non-adjacent strips.
-  const boundary = [...lines[0], ...lines.at(-1).slice().reverse()];
+  const inner = lines[0], outer = lines.at(-1);
+  const first = inner[0] === outer[0] ? 1 : 0, last = inner.at(-1) === outer.at(-1) ? -1 : outer.length;
+  const boundary = [...inner, ...outer.slice(first, last).reverse()];
   return simpleRing(boundary) ? { pts, faces } : null;
 }
 

@@ -15,14 +15,14 @@
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
- *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, egDiff, graded, live,
+ *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, ambiguous, egDiff, graded, live,
  *     families, alMoved, alProfiles, alSame, alFull }   one undo step (setTin when a TIN becomes the existing ground); `eg` = the index in r.surfaces to use as the existing
  *     ground, or -1 (none); the other surfaces are kept as the project's other surfaces (state.moreSurfaces, as a LandXML file's are:
  *     named, saved and exported, not used for design; up to MAX_MORE_SURFACES in the project) unless `keep` is false. One whose name
- *     the project already has is compared by geometry (sameTin): unchanged (`same`) it is skipped; changed, the project's surface
- *     takes its TIN and description (`updated`, a new id; grading families aimed at it follow, `families` = those run on the old
- *     version), except the existing ground (`egDiff`: never updated here), a grading family's output (`graded`) and in Studio Live
- *     (`live`). `dup` = a name the file holds twice. With `refs`, the other surfaces not kept and the elements become project.ifcRefs
+ *     the project already has is compared by geometry (sameTin) when there is one match on each side. An unchanged surface is
+ *     skipped; a changed one takes the file's TIN and surface data. Grading targets follow that replacement. Ambiguous matches,
+ *     existing ground, grading output and Studio Live protections leave the saved TIN in place. With refs, surfaces not kept and
+ *     the other elements can become project.ifcRefs
  *     (shown in 3D as reference, kept while the project is open, not saved in the project file). An alignment whose name the project
  *     has is compared too (start, PIs, station equations, design profile): unchanged (`alSame`) it is skipped; changed, its plan is
  *     updated in place, same id, so its corridors, sample lines, rail and superelevation stay (`alMoved`: their stations may move),
@@ -53,7 +53,7 @@ import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
 import { cleanTinVerticalSource } from './landxml.js';
-import { MAX_MORE_SURFACES } from './project.js';
+import { cleanGroundSurfaceName, cleanOtherSurfaceName, MAX_MORE_SURFACES } from './project.js';
 import { hash64Parts } from './ifc-native.js';
 import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
@@ -470,18 +470,35 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   const rest = (x) => ({ ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), ...(x.breaklines?.length ? { breaklines: x.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts })) } : {}), ...(x.boundary ? { boundary: x.boundary } : {}) });
   // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for; one whose
   // name the project already has (the same file opened again) is compared, not added twice
-  const ground = eg >= 0 ? r.surfaces[eg]?.name.slice(0, 120) : s.surface.tin || project.eg().surface ? s.surface.name : null;   // the ground after the import
-  const mine = new Map();
-  for (const x of s.moreSurfaces || []) if (!mine.has(x.name)) mine.set(x.name, x);
-  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), fresh = [], updates = [], same = [], graded = [], live = [], seen = new Set();
-  let egDiff = null, dup = 0;
+  const groundName = eg >= 0 ? r.surfaces[eg]?.name : s.surface.tin || project.eg().surface ? s.surface.name : null;
+  const ground = groundName == null ? null : cleanGroundSurfaceName(groundName);
+  const matchesGround = (surface) => ground !== null && cleanGroundSurfaceName(surface.name) === ground;
+  const mine = new Map();   // saved name maps to its surface, or null for multiple matches
+  for (const x of s.moreSurfaces || []) {
+    const name = cleanOtherSurfaceName(x.name);
+    mine.set(name, mine.has(name) ? null : x);
+  }
+  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length);
+  const incomingCounts = new Map();
   for (const x of keep ? others : []) {
-    const nm = x.name.slice(0, 120), old = mine.get(nm);
-    if (nm !== ground && !old) { fresh.push(x); continue; }
-    if (seen.has(nm) || (nm === ground && eg >= 0)) { dup++; continue; }
-    seen.add(nm);
-    if (sameTin(x, nm === ground ? groundTin(project) : old.tin)) same.push(nm);
-    else if (nm === ground) egDiff = nm;   // the existing ground never changes here: the import dialog offers the file's
+    if (matchesGround(x)) continue;
+    const name = cleanOtherSurfaceName(x.name);
+    incomingCounts.set(name, (incomingCounts.get(name) || 0) + 1);
+  }
+  const fresh = [], updates = [], same = [], graded = [], live = [], ambiguous = new Set();
+  let egDiff = null, dup = 0, groundSeen = false;
+  for (const x of keep ? others : []) {
+    if (matchesGround(x)) {
+      if (groundSeen || eg >= 0) { dup++; continue; }
+      groundSeen = true;
+      if (sameTin(x, groundTin(project))) same.push(ground);
+      else egDiff = ground;   // the import dialog offers the file's ground for explicit selection
+      continue;
+    }
+    const nm = cleanOtherSurfaceName(x.name), old = mine.get(nm);
+    if (old === undefined) { fresh.push(x); continue; }
+    if (old === null || incomingCounts.get(nm) > 1) { ambiguous.add(nm); continue; }
+    if (sameTin(x, old.tin)) same.push(nm);
     else if (old.gradingFamily) graded.push(nm);
     else if (project.studioLiveBound) live.push(nm);   // shortcut: Studio Live never sends a TIN, so other windows could not follow
     else updates.push({ x, old });
@@ -572,6 +589,6 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
   return { alignments: added, eg: !!surf, kept: kept.length, left: fresh.length - kept.length, dup, refs: list.length,
-    updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, families,
+    updated: updates.map(({ old }) => old.name), same, ambiguous: [...ambiguous], egDiff, graded, live, families,
     alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof || x.extra.length).map(({ old }) => old.name), alSame, alFull };
 }

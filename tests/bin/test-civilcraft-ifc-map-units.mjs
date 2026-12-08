@@ -77,7 +77,7 @@ function dialog() {
     open: false,
     addEventListener: (name, callback) => listeners.set(name, callback),
     querySelector(selector) {
-      if (!controls.has(selector)) controls.set(selector, { replaceChildren() {}, focus() {} });
+      if (!controls.has(selector)) controls.set(selector, { replaceChildren(...children) { this.children = children; }, focus() {} });
       return controls.get(selector);
     },
     showModal() { this.open = true; },
@@ -208,3 +208,38 @@ for (const schema of ['IFC4', 'IFC4X3_ADD2']) {
     assert.equal(inDialog.querySelector('[data-ifc-in-new]').hidden, false, 'Open as a new project shows');
   });
 }
+
+test('the IFC preview ignores a matching ground name when the surface has no usable faces', async () => {
+  const project = new Project();
+  project.state.units = 'm';
+  project.state.surface.name = 'Ground Bench';
+  const live = project.state.surface.tin = {
+    pts: [{ x: 2000, y: 9000, z: 32 }, { x: 2010, y: 9000, z: 32 }, { x: 2000, y: 9010, z: 32 }],
+    faces: [[0, 1, 2]],
+  };
+  const model = civilIfcModel(project), [ground] = model.surfaces;
+  // The first two vertices weld together on import.
+  const thin = { ...ground, id: 'thin', name: 'Ground\tBench',
+    pts: [{ x: 2000, y: 9000, z: 34 }, { x: 2000.0000002, y: 9000, z: 34 }, { x: 2000, y: 9010, z: 34 }] };
+  const source = writeCivilIfc({ ...model, surfaces: [thin, ground] }, { schema: 'IFC4X3_ADD2' }).text;
+  const { readCivilIfc } = await load('ifc-civil-read.js');
+  const parsed = readCivilIfc(new TextEncoder().encode(source), { units: 'm' });
+  assert.deepEqual(parsed.surfaces.map((s) => [s.name, s.faces.length]), [['Ground\tBench', 0], ['Ground Bench', 1]]);
+  const inDialog = dialog(), noop = () => {};
+  let status;
+  const picker = installIfc({
+    root: { querySelector: (s) => s === '[data-ifc-in]' ? inDialog : dialog() },
+    project: () => project, setProject: noop, confirmDiscard: async () => true,
+    busy: noop, say: (text) => { status = text; }, refresh: noop, fitAll: noop, refocus: noop,
+  });
+  globalThis.document = { createElement: () => ({}) };
+  try {
+    await picker.importFile(new File([source], 'ground.ifc'));
+    assert(inDialog.open);
+    const notes = inDialog.querySelector('[data-ifc-in-notes]').children.map((item) => item.textContent);
+    inDialog.accept();
+    assert.equal(project.state.surface.tin, live);
+    assert.match(status, /Unchanged: "Ground Bench"/);
+    assert(!notes.some((note) => note.includes("differs from the project's existing ground")), notes.join('\n'));
+  } finally { delete globalThis.document; }
+});

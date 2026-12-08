@@ -131,18 +131,48 @@ export function crsFromEntry(e) {
  */
 export const axisNames = (crs) => (crs?.axes === 'ws' ? ['Y', 'X'] : ['E', 'N']);
 
+/** Parse the WKT definition independently of the outer EPSG identifier. Proj4 can replace the definition based on that identifier. */
+function wktWithoutEpsgAuthority(wkt) {
+  const body = wkt.indexOf('[') + 1, fields = [];
+  let depth = 0, start = body, claimed = null;
+  for (const token of wkt.matchAll(/"(?:[^"]|"")*"|[\[\],]/g)) {
+    if (token[0] === '[') depth++;
+    if (token[0] === ']') depth--;
+    const end = token[0] === ']' && depth === 0;
+    if (!end && !(token[0] === ',' && depth === 1)) continue;
+    const field = wkt.slice(start, token.index);
+    const authority = field.match(/^\s*(?:AUTHORITY|ID)\s*\[\s*"EPSG"\s*,/i);
+    if (authority) {
+      const code = field.slice(authority[0].length).match(/^\s*(?:"(\d+)"|(\d+))\s*(?=[,\]])/);
+      if (!code || claimed !== null) throw new Error(t('crs.prj.bad'));
+      claimed = Number(code[1] || code[2]);
+    } else fields.push(field);
+    if (end) {
+      const text = claimed === null ? wkt : wkt.slice(0, body) + fields.join(',') + wkt.slice(token.index);
+      return { text, claimed };
+    }
+    start = token.index + 1;
+  }
+  throw new Error(t('crs.prj.bad'));
+}
+
 /** A .prj (ESRI or OGC WKT 1). Matches it to a catalog system when one gives the same coordinates (to 1 mm). */
-export function crsFromPrj(wkt) {
+export function crsFromPrj(wkt, { verifyAuthority = false } = {}) {
   const notes = [];
   const text = String(wkt || '').trim();
   if (!text || text.length > 20000 || !/^(PROJCS|GEOGCS|PROJCRS|GEOGCRS|GEODCRS)\[/i.test(text)) throw new Error(t('crs.prj.not'));
-  // an EPSG authority on the outermost object wins
+  // LandXML Open checks the projection definition even when the WKT declares an authority.
   const auth = text.match(/AUTHORITY\["EPSG",\s*"?(\d+)"?\]\s*\]\s*$/i) || text.match(/ID\["EPSG",\s*(\d+)\]\s*\]\s*$/i);
-  if (auth && CATALOG && byCode(+auth[1])) return { crs: crsFromEntry(byCode(+auth[1])), matched: byCode(+auth[1]), notes };
+  const named = !verifyAuthority && auth && CATALOG ? byCode(+auth[1]) : null;
+  if (named) return { crs: crsFromEntry(named), matched: named, notes };
   // web Mercator: ESRI writes it as Mercator_Auxiliary_Sphere on the WGS 84 ellipsoid, which no maths test matches (builder C)
-  if (CATALOG && byCode(3857) && /^PROJCS\[/i.test(text) && /Mercator_Auxiliary_Sphere|Pseudo[_ -]?Mercator|Popular[_ ]Visuali[sz]ation/i.test(text)) return { crs: crsFromEntry(byCode(3857)), matched: byCode(3857), notes };
+  if (!verifyAuthority && CATALOG && byCode(3857) && /^PROJCS\[/i.test(text) && /Mercator_Auxiliary_Sphere|Pseudo[_ -]?Mercator|Popular[_ ]Visuali[sz]ation/i.test(text)) return { crs: crsFromEntry(byCode(3857)), matched: byCode(3857), notes };
+  const checked = verifyAuthority ? wktWithoutEpsgAuthority(text) : null;
   let def;
-  try { def = proj4.Proj(text); } catch { throw new Error(t('crs.prj.bad')); }
+  try { def = proj4.Proj(checked?.text ?? text); } catch { throw new Error(t('crs.prj.bad')); }
+  const claimed = checked?.claimed;
+  const authority = claimed != null && CATALOG ? byCode(claimed) : null;
+  if (claimed != null && !authority) throw new Error(t('crs.prj.bad'));
   const name = (text.match(/^\w+\["([^"]{1,200})"/) || [])[1] || t('crs.prj.name');
   const geographic = /^GEOG/i.test(text);
   const unit = geographic ? 'deg' : unitFromDef(def, text);
@@ -153,14 +183,16 @@ export function crsFromPrj(wkt) {
   let matched = null;
   if (CATALOG) {
     const pts = probePoints(def, geographic);
-    const sameEllipsoid = (P) => Math.abs(P.a - def.a) < 1e-3 && Math.abs((P.es || 0) - (def.es || 0)) < 1e-9; // a .prj rounds 1/f
+    // A spherical projection uses the radius even when its WKT lists the parent ellipsoid.
+    const sameEllipsoid = (P) => Math.abs(P.a - def.a) < 1e-3
+      && ((verifyAuthority && P.sphere && def.sphere) || Math.abs((P.es || 0) - (def.es || 0)) < 1e-9);
     // geographic: radians either way (a WKT's degree UNIT sets to_meter ≈ 111 km — builder C: GEOGCS .prj files never matched)
     const fwd = (P, [lon, lat]) => { const r = P.forward({ x: lon * Math.PI / 180, y: lat * Math.PI / 180 }), k = geographic ? 1 : (P.to_meter || 1); return [r.x / k, r.y / k]; };
     let want = null;
     try { want = pts.map((p) => fwd(def, p)); } catch { want = null; }
     if (want && want.every((w) => w.every(Number.isFinite))) {
       const tol = geographic ? 1e-9 : 1e-3;
-      for (const e of CATALOG) {
+      for (const e of verifyAuthority && authority ? [authority] : CATALOG) {
         if (e.unit !== unit || e.geographic !== geographic) continue;
         try {
           const P = proj4.Proj(e.proj4);
@@ -172,6 +204,7 @@ export function crsFromPrj(wkt) {
       }
     }
   }
+  if (verifyAuthority && authority && !matched) throw new Error(t('crs.prj.bad'));
   if (matched) return { crs: crsFromEntry(matched), matched, notes };
   notes.push(t('crs.prj.nomatch'));
   return { crs, matched: null, notes };
