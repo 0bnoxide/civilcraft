@@ -88,6 +88,7 @@ class Element {
   addEventListener(event, fn) { this.events.set(event, fn); }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
+  get options() { return this.children; }   // the second-reading select (0.13 D9.6)
   focus() {}
   remove() {}
   showModal() {

@@ -251,6 +251,7 @@ class Element {
   querySelectorAll() { return []; }
   append(...kids) { this.children.push(...kids); }
   replaceChildren(...kids) { this.children = kids; }
+  get options() { return this.children; }   // the second-reading select (0.13 D9.6)
   addEventListener(type, listener) { this.events.set(type, listener); }
   closest(tag) { return this.tag === tag ? this : null; }
   focus() {}
