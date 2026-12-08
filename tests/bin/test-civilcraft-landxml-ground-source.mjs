@@ -43,11 +43,11 @@ const warning = /could not confirm the original local ground frame/i;
 const labelWarning = /uses the original LandXML local ground declaration.+active project coordinate system/i;
 const withWkt = (xml, wkt) => xml.replace('<CoordinateSystem ', '<CoordinateSystem ogcWktCode="' + wkt.replaceAll('"', '&quot;') + '" ');
 
-function harness(project = new Project()) {
+function harness(project = new Project(), confirmDiscard = async () => true) {
   const downloads = [], statuses = [], dialogs = [];
   const ctx = {
     project, eg: () => ctx.project.eg(), view: { fit() {}, invalidateScene() {} }, busy() {}, rebind() {}, refresh() {},
-    say: (msg) => statuses.push(msg), confirmDiscard: async () => true,
+    say: (msg) => statuses.push(msg), confirmDiscard,
     gisLoad: async () => {}, gisReg: { extents: [], landxmlCrs: (cs, file, p) => { p.state.crs = crsFromEntry(byCode(cs.epsgCode)); } },
     fileHost: { kind: 'browser', download: (blob, name) => downloads.push(new File([blob], name)) },
     nativeUi: async () => native, ifcUi: async () => ({ showImport: (data, file, options) => dialogs.push({ data, options }) }),
@@ -108,6 +108,27 @@ test('ground declaration is source-only on Open, paired reopen, and both export 
     await existing.open(xml);
     assert.match(existing.dialogs.at(-1).options.block, /ground coordinates.+grid coordinates/i);
   }
+});
+
+test('an earlier ground open cannot replace a newer project', async () => {
+  const approval = Promise.withResolvers(), asked = Promise.withResolvers();
+  let firstRequest = true;
+  const h = harness(new Project(), () => {
+    if (!firstRequest) return true;
+    firstRequest = false;
+    asked.resolve();
+    return approval.promise;
+  });
+  const pending = h.open(fixture(ground));
+  await asked.promise;
+  await h.open(fixture(null));
+  const newer = h.ctx.project;
+  newer.change('Edit newer project', (s) => { s.surface.desc = 'Keep this edit'; });
+  approval.resolve(true);
+  await pending;
+  assert.equal(h.ctx.project, newer);
+  assert.equal(newer.state.surface.desc, 'Keep this edit');
+  assert.equal(newer.state.landXmlSource, undefined);
 });
 
 test('the first Undo after File Open keeps the original source declaration', async () => {

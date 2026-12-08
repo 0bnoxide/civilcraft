@@ -220,6 +220,7 @@ export function mountFiles(ctx) {
   }
 
   async function newLandXml(d, name) {
+    const before = ctx.project, version = before.version, generation = before.documentGeneration;
     if (!(await confirmDiscard())) return;
     const p = new Project(), notes = [...d.notes];
     const cs = d.coordinateSystem;
@@ -299,6 +300,7 @@ export function mountFiles(ctx) {
     { const tin = p.state.surface.tin, nPts = tin && Array.isArray(tin.pts) ? tin.pts.length : p.points.length; if (nPts >= ASYNC_FROM) await primeWithStatus(p, nPts); }   // 0.11 PERF.33
     if (cs?.ground) p.state.landXmlSource = await landXmlGroundSource(p, cs, d.linearUnit, name);
     p.undoStack = [];
+    if (ctx.project !== before || before.version !== version || before.documentGeneration !== generation) return;
     performance.mark?.('cv-open:surface');
     ctx.project = p; rebind(); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
     refresh(); fitAll();
