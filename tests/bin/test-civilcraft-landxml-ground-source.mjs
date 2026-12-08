@@ -70,7 +70,7 @@ function harness(project = new Project(), confirmDiscard = async () => true) {
     async reopenPair() {
       assert.equal(await files.saveProject(), true);
       const pair = downloads.slice(-2);
-      assert.match(pair[0].name, /\.civilcraft\.json$/);
+      assert.match(pair[0].name, /\.civilcraft$/);   // 0.13 DC.130: the project file is .civilcraft
       assert.match(pair[1].name, /\.ifc$/);
       const before = ctx.project;
       assert.equal(await native.openFiles(pair), true);

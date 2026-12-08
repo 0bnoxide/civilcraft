@@ -193,8 +193,8 @@ try {
   section('ambiguous IFC re-imports preserve saved surfaces and grading targets');
   {
     const frame = IM.civilIfcModel(site());
-    const fg = { key: 'other', id: 'ts1', name: 'FG', ...grid(100) };
-    const second = { ...fg, id: 'ts2', ...grid(101) };
+    const fg = { key: 'xs:sf1', id: 'sf1', name: 'FG', ...grid(100) };   // the writer's GlobalId comes from the key
+    const second = { ...fg, key: 'xs:sf2', id: 'sf2', ...grid(101) };
     const prefix = 'F'.repeat(120);
     const longA = { ...fg, name: prefix + 'A' }, longB = { ...second, name: prefix + 'B' };
     const padded = { ...fg, name: 'FG ' };

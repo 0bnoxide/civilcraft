@@ -175,7 +175,7 @@ test('an exported start rounded to file precision allows a display-equation revi
   await open(lx({ start: 80, prof: [[80, 100], [180, 110]] }));
   const [a] = p.state.alignments, steps = p.undoStack.length;
   const xml = writeLandXml({ units: 'ft', foot: 'ft', alignments: [{ ...a, alignment: p.alignment(a) }] });
-  assert.match(xml, /staStart="262\.467192"/);
+  assert.match(xml, /staStart="262\.46719\d*"/);   // rounded to the precision the writer uses for alignment geometry
   const same = await open(xml);
   assert.equal(same.d.block, '');
   assert.deepEqual(same.res.alSame, ['CL']);
