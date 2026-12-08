@@ -31,7 +31,7 @@
  *   bundleNotes(other, srcId)                   → { targets, joins } what the source corridors use that is NOT brought (counts)
  */
 
-export const GEOM_KEYS = ['start', 'pis', 'pvis', 'minR', 'design', 'roadStd', 'rail', 'profName'];
+export const GEOM_KEYS = ['start', 'pis', 'pvis', 'minR', 'design', 'roadStd', 'rail', 'profName', 'eqs'];   // eqs: the fork's station equations (Slice 1)
 export const MAX_CORRIDORS = 20;   // per alignment (the loader's own limit)
 
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
