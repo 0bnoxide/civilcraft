@@ -19,8 +19,14 @@
  */
 import * as CO from './corridor-objects.js';
 import { t } from './i18n.js';
+import { footOf } from './units.js';
 
 const items = (sourceProject, file, now) => CO.groundOfProject(sourceProject).map((g) => ({ ...g, ref: { file, name: g.name, at: now, role: g.role } }));
+
+/** The same length unit: metres, or feet of the same foot (international or US survey; units.js footOf). */
+export const sameUnits = (a, b) => a.units === b.units && footOf(a.units, a.crs, a.foot) === footOf(b.units, b.crs, b.foot);
+/** The unit as a person reads it in co.err.units: m, ft, or ftUS. */
+export const unitName = (s) => (s.units === 'm' ? 'm' : footOf(s.units, s.crs, s.foot));
 
 /** A file with nothing in it yet (a new file): the units of the first thing referenced may be taken over. */
 export function emptyFile(p) {
@@ -34,8 +40,11 @@ export function referenceWithBundle(p, sourceProject, srcId, file, opts = {}) {
   const grounds = opts.ground ? items(sourceProject, file, now) : [];
   const o = { corridor: !!opts.corridor, ground: grounds.length > 0 };
   let id = null;
+  // the unit and, in feet, which foot (international or US survey): the same "ft" is not the same length when the foot differs
+  const foot = (s) => footOf(s.units, s.crs, s.foot), sameFoot = foot(other) === foot(p.state);
   const adopt = !!opts.adoptUnits && emptyFile(p) && other.units !== p.state.units;
-  const fn = (st) => { if (adopt) st.units = other.units; id = CO.referenceAlignment(st, other, srcId, file, (x) => p.nextId(x), now, o); };
+  const adoptFoot = !!opts.adoptUnits && emptyFile(p) && other.units === 'ft' && !sameFoot;
+  const fn = (st) => { if (adopt) st.units = other.units; if (adoptFoot) st.foot = foot(other); id =CO.referenceAlignment(st, other, srcId, file, (x) => p.nextId(x), now, o); };
   if (grounds.length) p.replaceRefSurfaces(t('co.undo.ref'), file, grounds, fn);
   else p.change(t('co.undo.ref'), fn, { refOk: true });
   return id ? { id, ground: grounds.length, notes: CO.bundleNotes(other, srcId), unitsAdopted: adopt ? other.units : null } : null;
@@ -46,7 +55,7 @@ export function reloadWithBundle(p, aid, sourceProject, file, opts = {}) {
   const a = (p.state.alignments || []).find((x) => x.id === aid);
   if (!a?.ref) return { ok: false, why: 'notref' };
   if (!CO.sourceOf(a, other)) return { ok: false, why: 'missing' };
-  if (other.units !== p.state.units) return { ok: false, why: 'units', units: other.units };   // as the first import (corridors-ui takeOther): lengths are copied as they are
+  if (!sameUnits(other, p.state)) return { ok: false, why: 'units', units: unitName(other) };   // as the first import (corridors-ui takeOther): lengths are copied as they are
   const oldFile = a.ref.file, hadGround = !!a.ref.ground;
   const grounds = hadGround ? items(sourceProject, file, now) : [];
   let r = null;

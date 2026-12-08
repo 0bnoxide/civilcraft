@@ -95,7 +95,7 @@ export function createCorridors(ctx) {
   /** The other project's alignments → import one (or, when it has several and none is named, ask which). Returns { ok, id?|choose? }. */
   function takeOther(otherP, name, alignmentId = null, opts = bring) {
     const other = otherP.state;
-    if (other.units !== P().state.units && !RB.emptyFile(P())) { note(t('co.err.units', { file: name, units: other.units }), false); return { ok: false }; }
+    if (!RB.sameUnits(other, P().state) && !RB.emptyFile(P())) { note(t('co.err.units', { file: name, units: RB.unitName(other) }), false); return { ok: false }; }   // an empty file takes the source's unit and foot
     const list = CO.alignmentsOf(other);
     if (!list.length) { note(t('co.err.none', { file: name }), false); return { ok: false }; }
     if (alignmentId === null && list.length > 1) { pending = { other: otherP, name, list, opts: { ...opts } }; render(); return { ok: true, choose: true }; }

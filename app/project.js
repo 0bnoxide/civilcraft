@@ -748,7 +748,9 @@ export class Project {
   }
   surfaceDeps() { const A = this.groundAreas(), { tin, ...s } = this.state.surface; return (A.length ? JSON.stringify(A) + '#' : '') + this.pointsVersion + '|' + (tin ? tin.pts.length + ':' + tin.faces.length : '') + '|' + JSON.stringify(s) + '|' + JSON.stringify((this.state.features || []).filter((f) => f.use === 'eg')) + '|' + this.state.units + this.refGroundDeps(); }
   /** 0.13 FX.803: this file has ground of its own (points, breaklines, a TIN or ground feature lines), so a referenced ground does not stand in for it. */
-  egHasOwn() { const s = this.state.surface; return !!(s.tin || this._pts.length || s.breaklines.length || (this.state.features || []).some((f) => f.use === 'eg')); }
+  egHasOwn() { const s = this.state.surface; return !!(s.tin || this.hasEgPoints() || s.breaklines.length || (this.state.features || []).some((f) => f.use === 'eg')); }
+  /** Whether any point goes into the existing ground (egRows: a design point does not): stops at the first. */
+  hasEgPoints() { let any = false; this.egRows(() => (any = true)); return any; }
   /** 0.13 FX.803: the referenced ground's identity (it stands in for the ground when the file has none of its own); '' without one. */
   refGroundDeps() { const id = this.refGroundId(), m = id && this.extraList().find((x) => x.id === id); return m ? '|rg:' + id + ':' + m.nPts + ':' + m.nTris + ':' + (m.ref.at || '') : ''; }
   /** 0.13 FX.803: this file holds data from another file (an alignment, ground or corridor referenced from it): the file is written as version 2, so a build that does not know references refuses it instead of dropping them. */
@@ -783,12 +785,12 @@ export class Project {
     const g = this.state.surface.groups, keyOf = this.keyOf(), t = this._pts, use = new Int8Array(t.dict.length);   // per description: 1 points, -1 not
     for (const b of t.blocks) for (let k = 0; k < b.n; k++) {
       const o = b.irr && b.irr.get(k);
-      if (o) { if (o.z !== null && !(o.blk && o.blk.src === 'design') && (g[keyOf(o)] || 'points') === 'points') fn(t, b, k, o); continue; }
+      if (o) { if (o.z !== null && !(o.blk && o.blk.src === 'design') && (g[keyOf(o)] || 'points') === 'points' && fn(t, b, k, o) === true) return; continue; }   // fn returning true stops the walk
       if (b.z[k] !== b.z[k]) continue;
       if (b.bk && b.bk.size && b.bk.get(k)?.src === 'design') continue;   // 0.12 CV.7: design points are not existing ground
       const c = b.d[k]; let u = use[c];
       if (!u) u = use[c] = (g[keyOf({ d: t.dict[c] })] || 'points') === 'points' ? 1 : -1;
-      if (u > 0) fn(t, b, k);
+      if (u > 0 && fn(t, b, k) === true) return;
     }
   }
   /** egPoints() as three Float64Arrays (x, y, z), with no point object made: what the open Worker triangulates. */
@@ -809,7 +811,7 @@ export class Project {
     return this.memo('eg', deps, () => {
       const s = this.state.surface;
       if (s.tin) return surfaceFromFaces(s.tin);
-      if (!this._pts.length && !s.breaklines.length && !(this.state.features || []).some((f) => f.use === 'eg')) {
+      if (!this.hasEgPoints() && !s.breaklines.length && !(this.state.features || []).some((f) => f.use === 'eg')) {   // design points alone are no ground of its own
         const rg = this.refGroundId();   // 0.13 FX.803: a file with no ground of its own cuts the ground it brought from a source file (extra-surfaces.js)
         return rg ? this.extraBuilt(rg) : { surface: null, report: { notes: [], errors: [] } };
       }

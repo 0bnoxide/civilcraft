@@ -172,6 +172,23 @@ section('The real showcase road: same cut and fill at every station');
   ok(!rl3.ok && rl3.why === 'units' && JSON.stringify(N.state.alignments.find((a) => a.id === res.id).pis) === pis0 && N.undoStack.length === steps, 'source in another unit: Reload refused, the copy and the undo history unchanged', rl3);
 }
 
+section('Feet: which foot comes with the unit; design points do not hide the referenced ground');
+{
+  const UN = await imp('units.js');
+  const ftOf = (q) => UN.footOf(q.state.units, q.state.crs, q.state.foot);
+  const S = flat(90); S.change('src', (s) => { s.units = 'ft'; s.foot = 'ft'; s.alignments.push(road('a1', 'Main St', 95)); });
+  const N = new Project(); N.change('ft', (s) => { s.units = 'ft'; delete s.foot; });
+  ok(ftOf(N) === 'ftUS' && ftOf(S) === 'ft', 'an empty feet file reads US survey feet; the source is in international feet');
+  const r = RB.referenceWithBundle(N, S, 'a1', 'intl.civilcraft', { ground: true, corridor: true, adoptUnits: true });
+  ok(r && ftOf(N) === 'ft', 'the empty file takes the source\'s foot with its unit (both say "ft")', ftOf(N));
+  const S2 = Project.fromJSON({ ...JSON.parse(JSON.stringify(S.toJSON())), foot: 'ftUS' }).project;
+  const rl = RB.reloadWithBundle(N, r.id, S2, 'intl.civilcraft');
+  ok(!rl.ok && rl.why === 'units' && rl.units === 'ftUS', 'the source now in US survey feet: Reload refused', rl);
+  ok(!N.egHasOwn() && near(N.eg().surface?.elevationAt(500, 0), 90, 1e-6), 'no ground of its own: the referenced ground stands in (90)');
+  N.editPointTable('design', (ed) => ed.add([{ n: 'D1', x: 500, y: 10, z: 95, d: 'FG', blk: { src: 'design' } }]));
+  ok(N.points.length === 1 && !N.egHasOwn() && near(N.eg().surface?.elevationAt(500, 0), 90, 1e-6), 'a design point placed: still no ground of its own, the referenced ground stays', N.eg().surface?.elevationAt(500, 0));
+}
+
 section('Templates the corridor names come along; a file with its own ground keeps it');
 {
   const tplA = { id: 'tp1', name: 'Ditch', kind: 'corridor', points: [] };
