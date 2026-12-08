@@ -16,6 +16,7 @@ import { planScene } from './scene.js';
 import { writeLandXmlChunks } from './landxml.js';
 import { writeDxf } from './dxf.js';
 import { flatten } from './featureline.js';
+import { footOf } from './units.js';
 import { pointInPoly } from './tin.js';
 
 export function terrainContourItems(project, tn, mm) {
@@ -35,7 +36,7 @@ export function terrainLandXml(project, tn, { date = new Date(), name = null } =
   const breaklines = B.data.breaklines.map((b) => { const f = byId.get(b.feature); return { name: b.name, pts: f ? flatten(f).map((q) => ({ x: q.x, y: q.y, z: q.z })) : b.pts }; });   // the lines as drawn, not the hidden vertices
   const single = (tn.objects || []).length > 0 && (B.parts || []).length === 1 && !tn.features.length;   // 0.13 FX.778: one object = its daylight line is the boundary
   const surface = { name: tn.name, desc: 'Terrain ' + tn.name, surface: B.surface, breaklines, boundary: (tn.boundary || single) && B.outer ? B.outer.map((p) => ({ x: p.x, y: p.y })) : null };   // i18n-ignore: file content
-  return writeLandXmlChunks({ name: name || (s.name ? s.name + ' - ' + tn.name : tn.name), units: s.units, points: [], surfaces: [surface], alignments: [], features: [], crs: s.crs, date });
+  return writeLandXmlChunks({ name: name || (s.name ? s.name + ' - ' + tn.name : tn.name), units: s.units, foot: footOf(s.units, s.crs, s.foot), points: [], surfaces: [surface], alignments: [], features: [], crs: s.crs, date });   // the foot as the project export writes it
 }
 
 export function terrainVolume(project, from, to, { cells = 200000 } = {}) {

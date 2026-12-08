@@ -133,6 +133,7 @@ export function createCorridors(ctx) {
     if (!a?.ref) return { ok: false };
     const bundle = !!(a.ref.ground || a.ref.corridor), aname = a.ref.name;
     const r = RB.reloadWithBundle(p, aid, otherP, name);
+    if (r?.why === 'units') { note(t('co.err.units', { file: name, units: r.units }), false); return r; }
     if (!r?.ok) { note(t(bundle ? 'co.err.missing2' : 'co.err.missing', { name: aname, file: name }), false); return r; }
     const changed = r.changed || r.groundChanged;
     note(changed ? t('co.reload.changed', { name: a.name, file: name }) : t('co.reload.same', { name: a.name, file: name }), true);

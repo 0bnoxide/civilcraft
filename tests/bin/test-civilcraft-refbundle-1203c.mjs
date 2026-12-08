@@ -145,8 +145,8 @@ section('The real showcase road: same cut and fill at every station');
   const sS = S.sections(sa);
   ok(sS?.sections?.length > 20, 'source file: ' + sS?.sections?.length + ' sections');
   const N = new Project();
-  const res = RB.referenceWithBundle(N, S, sa.id, 'civilcraft-road-corridor.civilcraft.json', { ground: true, corridor: true });
-  ok(res && res.ground === 1 && N.points.length === 0, 'new empty file, ground brought, no survey point');
+  const res = RB.referenceWithBundle(N, S, sa.id, 'civilcraft-road-corridor.civilcraft.json', { ground: true, corridor: true, adoptUnits: true });   // as the panel imports (corridors-ui importOne): an empty file takes the source's unit
+  ok(res && res.ground === 1 && N.points.length === 0 && N.state.units === S.state.units, 'new empty file, ground brought, no survey point, the source\'s unit');
   const sN = setOf(N, res.id);
   ok(sameSections(sS, sN), 'every station: cut and fill equal the source file (' + sN.sections.length + ' sections)');
   const pick = [Math.round(sN.sections.length * 0.25), Math.round(sN.sections.length * 0.75)];
@@ -165,6 +165,11 @@ section('The real showcase road: same cut and fill at every station');
   ok(rl2.ok && sameSections(sS3, setOf(N, res.id)) && !sameSections(sS2, sS3), 'source corridor wider: after Reload the sections follow it');
   const Rn = roundTrip(N);
   ok(sameSections(sS3, setOf(Rn, Rn.state.alignments[0].id)) && Rn.toJSON().version === 2, 'save and reopen the referencing file: same sections, version 2');
+  // the source is now in another unit: Reload refuses, as the first import does, and nothing changes
+  const pis0 = JSON.stringify(N.state.alignments.find((a) => a.id === res.id).pis), steps = N.undoStack.length;
+  const S2 = Project.fromJSON({ ...JSON.parse(JSON.stringify(S.toJSON())), units: S.state.units === 'm' ? 'ft' : 'm' }).project;
+  const rl3 = RB.reloadWithBundle(N, res.id, S2, 'civilcraft-road-corridor.civilcraft.json');
+  ok(!rl3.ok && rl3.why === 'units' && JSON.stringify(N.state.alignments.find((a) => a.id === res.id).pis) === pis0 && N.undoStack.length === steps, 'source in another unit: Reload refused, the copy and the undo history unchanged', rl3);
 }
 
 section('Templates the corridor names come along; a file with its own ground keeps it');

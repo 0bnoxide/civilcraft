@@ -46,6 +46,7 @@ export function reloadWithBundle(p, aid, sourceProject, file, opts = {}) {
   const a = (p.state.alignments || []).find((x) => x.id === aid);
   if (!a?.ref) return { ok: false, why: 'notref' };
   if (!CO.sourceOf(a, other)) return { ok: false, why: 'missing' };
+  if (other.units !== p.state.units) return { ok: false, why: 'units', units: other.units };   // as the first import (corridors-ui takeOther): lengths are copied as they are
   const oldFile = a.ref.file, hadGround = !!a.ref.ground;
   const grounds = hadGround ? items(sourceProject, file, now) : [];
   let r = null;
