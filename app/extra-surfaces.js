@@ -161,10 +161,10 @@ export function installExtraSurfaces(Project) {
   P.refSurfaces = function () { return (this.state.surfaces || []).filter((m) => m.ref); };
 
   P.removeExtraSurface = function (id) {
-    if (!this.xtins.has(id)) return false;
-    const m = this.extraList().find((x) => x.id === id), name = m?.name || '';
-    if (m) (this._goneTins ||= new Map()).set(id, { tin: this.xtins.get(id), nPts: m.nPts, nTris: m.nTris });   // Studio Live's undo brings back only the metadata (restore() takes the TIN from here)
-    return this.change(t('xs.undo.remove', { name }), (st) => { st.surfaces = (st.surfaces || []).filter((m) => m.id !== id); if (!st.surfaces.length) delete st.surfaces; const map = new Map(this.xtins); map.delete(id); this.setExtraTins(map); });   // change(): Studio Live sends it (fork Slice 3)
+    const m = this.extraList().find((x) => x.id === id), name = m?.name || '', has = this.xtins.has(id);   // without its TIN here: a Studio Live participant's copy (the metadata alone)
+    if (!m) return false;
+    if (has) (this._goneTins ||= new Map()).set(id, { tin: this.xtins.get(id), nPts: m.nPts, nTris: m.nTris });   // Studio Live's undo brings back only the metadata (restore() takes the TIN from here)
+    return this.change(t('xs.undo.remove', { name }), (st) => { st.surfaces = (st.surfaces || []).filter((x) => x.id !== id); if (!st.surfaces.length) delete st.surfaces; if (has) { const map = new Map(this.xtins); map.delete(id); this.setExtraTins(map); } });   // change(): Studio Live sends it (fork Slice 3)
   };
   P.renameExtraSurface = function (id, name) {
     const nm = cleanText(name, 120).trim();

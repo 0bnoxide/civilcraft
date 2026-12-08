@@ -177,6 +177,7 @@ try {
     const shared = new PJ.Project();
     LV.createLive(() => shared).load(LV.createLive(() => f).snapshot());
     ok(shared.extraList().length === 2 && shared.xtins.get('sf10')?.faces.length === f.xtins.get('sf10').faces.length && !shared.xtins.has('sf7') && JSON.parse(f.snapshot()).familyTins && !('familyTins' in shared.state), 'Studio Live carries the grading family\'s proposal TIN, not the other TINs');
+    ok(shared.removeExtraSurface('sf7') && shared.extraList().map((x) => x.id).join() === 'sf10', 'a participant without that TIN can still remove the surface', shared.extraList().map((x) => x.id));
     const sent = [], lf = LV.createLive(() => f);
     lf.bind({ on() {}, undoStack: [], redoStack: [], localChange(x) { sent.push(x); } });
     f.change('rename', (s) => { s.name = 'Renamed'; });
