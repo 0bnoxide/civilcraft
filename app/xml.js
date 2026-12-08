@@ -30,7 +30,7 @@ function decode(s) {
 const ILLEGAL_XML_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u;
 
 /** Decodes a raw attribute only if its characters and references are valid. */
-export function decodeXmlAttribute(value) {
+export function decodeXmlAttribute(value, { normalizeSpace = true } = {}) {
   if (typeof value !== 'string' || value.includes('<') || ILLEGAL_XML_CHAR.test(value)) return null;
   for (const [, ref] of value.matchAll(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);|&/g)) {
     if (!ref) return null;
@@ -39,7 +39,7 @@ export function decodeXmlAttribute(value) {
     if (cp > 0x10ffff || ILLEGAL_XML_CHAR.test(String.fromCodePoint(cp))) return null;
   }
   // Normalize XML line endings and literal whitespace before expanding references.
-  return decode(value.replace(/\r\n|[\t\n\r]/g, ' '));
+  return decode(normalizeSpace ? value.replace(/\r\n|[\t\n\r]/g, ' ') : value);
 }
 
 const local = (n) => { const i = n.indexOf(':'); return i < 0 ? n : n.slice(i + 1); };

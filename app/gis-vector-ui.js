@@ -21,7 +21,7 @@
  * window.civilcraft.gis.vector = { importFiles, exportDialog, last } for tests.
  */
 
-import { readGisFiles, planImport, importInto, srcName, middleLonLat, resolveSrc, latLonPoints, crsFromLandXml } from './gis-read.js';
+import { readGisFiles, planImport, importInto, srcName, middleLonLat, resolveSrc, latLonPoints, crsFromLandXml, crsFromLandXmlForOpen } from './gis-read.js';
 import { gisOf, layerOf, featuresOf, gisExtents, gisScene, pickFeature, layerBounds, setLayer, removeLayer, reprojectLayers, useChoices, useForSurface, LAYER_TOKENS, tokenLabel } from './gis-layers.js';
 import { exportKinds, exportProject } from './gis-export.js';
 import { crsProblem, suggest, crsFromEntry, requireCrsGrid } from './crs.js';
@@ -554,8 +554,8 @@ export async function install(host) {
     return { points: r.points, crs: set, note: t(set ? 'vec.latlon.note.set' : 'vec.latlon.note', { crs: cname }) + (r.bad ? ' ' + t('vec.latlon.bad', { n: r.bad }) : '') };
   };
   reg.landxmlCrs = async (cs, name, project) => {
-    if (P() !== project) return;
-    const r = crsFromLandXml(cs);
+    if (P() !== project || cs.ground) return;   // a LandXML ground declaration is never a base grid offer
+    const r = cs.local !== undefined ? crsFromLandXml(cs) : crsFromLandXmlForOpen(cs);   // IFC offers carry a separately read local field
     const s = project.state;
     if (!r.crs) { host.say(t('vec.lx.unknown', { file: name, why: r.why })); return; }
     const local = cs.local || null;   // a CivilCraft IFC file's ground (or local) system: its coordinates came back as ground ones
