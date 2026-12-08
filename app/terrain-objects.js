@@ -54,7 +54,7 @@ export function joinParts(parts, problems, notes) {
   let surface = parts[0].surface;
   if (parts.length > 1) {
     const pts = [], faces = [];
-    for (const P of parts) { const F = P.surface.toFaces(), off = pts.length; pts.push(...F.pts); for (const f of F.faces) faces.push([f[0] + off, f[1] + off, f[2] + off]); }
+    for (const P of parts) { const F = P.surface.toFaces(), off = pts.length; for (const q of F.pts) pts.push(q); for (const f of F.faces) faces.push([f[0] + off, f[1] + off, f[2] + off]); }
     const r = surfaceFromFaces({ pts, faces });
     if (r.surface) surface = r.surface; else notes.push(...r.report.errors);
   }

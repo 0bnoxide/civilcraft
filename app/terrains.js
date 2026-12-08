@@ -234,9 +234,9 @@ export function terrainDeps(state, pointsVersion) {
   const T = state.terrains || [];
   if (!T.length) return '';
   const used = new Set(T.flatMap((tn) => [...members(tn)]));
-  return JSON.stringify([T.map(({ contours, view3d, filters, ...r }) => r), (state.features || []).filter((f) => used.has(f.id)).map((f) => [f.id, f.pts, f.closed, f.stroke]), state.units, T.some((tn) => tn.points.length) ? pointsVersion : 0]);
+  return JSON.stringify([T.map(({ contours, view3d, filters, ...r }) => r), (state.features || []).filter((f) => used.has(f.id)).map((f) => [f.id, f.pts, f.closed, f.stroke, !!f.construction]), state.units, T.some((tn) => tn.points.length) ? pointsVersion : 0]);
 }
-const oneDeps = (tn, state, pointsVersion) => { const m = members(tn); return JSON.stringify([tn.features, tn.points, tn.boundary, tn.holes, (state.features || []).filter((f) => m.has(f.id)).map((f) => [f.id, f.pts, f.closed, f.name, f.stroke]), state.units, tn.points.length ? pointsVersion : 0]); };
+const oneDeps = (tn, state, pointsVersion) => { const m = members(tn); return JSON.stringify([tn.features, tn.points, tn.boundary, tn.holes, (state.features || []).filter((f) => m.has(f.id)).map((f) => [f.id, f.pts, f.closed, f.name, f.stroke, !!f.construction]), state.units, tn.points.length ? pointsVersion : 0]); };
 
 export function installTerrains(Project) {
   /** A terrain's own surface and figures (kept until its lines or points change). */

@@ -73,9 +73,9 @@ export function groupDeps(state, pointsVersion) {
   const G = state.featureGroups || [];
   if (!G.length) return '';
   const ids = new Set(G.flatMap((g) => [...used(g)]));
-  return JSON.stringify(['fg', G.map(({ name, ...r }) => r), (state.features || []).filter((f) => ids.has(f.id)).map((f) => [f.id, f.pts, f.closed, f.stroke]), state.units, G.some((g) => membersOf(g).points.length) ? pointsVersion : 0]);
+  return JSON.stringify(['fg', G.map(({ name, ...r }) => r), (state.features || []).filter((f) => ids.has(f.id)).map((f) => [f.id, f.pts, f.closed, f.stroke, !!f.construction]), state.units, G.some((g) => membersOf(g).points.length) ? pointsVersion : 0]);
 }
-const oneDeps = (g, state, pointsVersion) => { const u = used(g), m = membersOf(g); return JSON.stringify([g.members, g.boundary, (state.features || []).filter((f) => u.has(f.id)).map((f) => [f.id, f.pts, f.closed, f.name, f.stroke]), state.units, m.points.length ? pointsVersion : 0]); };
+const oneDeps = (g, state, pointsVersion) => { const u = used(g), m = membersOf(g); return JSON.stringify([g.members, g.boundary, (state.features || []).filter((f) => u.has(f.id)).map((f) => [f.id, f.pts, f.closed, f.name, f.stroke, !!f.construction]), state.units, m.points.length ? pointsVersion : 0]); };
 
 export function installFeatureGroups(Project) {
   /** A group's own surface and figures (the same shape as a terrain's; kept until its members change). */
