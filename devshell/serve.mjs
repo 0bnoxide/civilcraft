@@ -96,11 +96,11 @@ function renderPage(query) {
 
 function fallbackPage() {
   const html = fs.readFileSync(path.join(HERE, 'index.html'), 'utf8');
-  // New JavaScript labels are available with the snapshot on machines without PHP.
+  // New and reworded JavaScript labels are available with the snapshot on machines without PHP.
   return html.replace(/(<script type="application\/json" id="cc-lang">)(.*?)(<\/script>)/s, (tag, open, encoded, close) => {
     const catalog = JSON.parse(encoded);
     const en = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'lang', 'en.json'), 'utf8'));
-    const missing = Object.entries(en).filter(([key]) => !key.startsWith('@') && !Object.hasOwn(catalog.strings, key));
+    const missing = Object.entries(en).filter(([key, value]) => !key.startsWith('@') && catalog.strings[key] !== value);
     if (!missing.length) return tag;
     const strings = { ...catalog.strings, ...Object.fromEntries(missing) };
     return open + JSON.stringify({ ...catalog, strings }).replaceAll('<', '\\u003c') + close;
