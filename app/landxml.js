@@ -138,7 +138,7 @@ export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', f
     const desc = [crs.desc, landXmlGroundDescription(crs.local)].filter(Boolean).join(' ');   // crs.desc: the opened file's own note
     const wkt = crs.code == null && /^(PROJCS|GEOGCS)\[/i.test(crs.proj4 || '') ? crs.proj4 : '';
     L.push(coordinateSystemXml({ name: crs.name, epsgCode: crs.code, ogcWktCode: wkt, desc }));
-  } else if (sourceCoordinates) L.push(coordinateSystemXml(sourceCoordinates));
+  } else if (sourceCoordinates) L.push(coordinateSystemXml({ ...sourceCoordinates, desc: [sourceCoordinates.note, sourceCoordinates.desc].filter(Boolean).join(' ') }));   // note: the file's own text before its ground declaration (a vertical datum, say)
   L.push(`  <Project name="${esc(name)}"/>`);
   L.push('  <Application name="CivilCraft" manufacturer="CadCraft" version="lab" manufacturerURL="https://getcadcraft.com"/>');
 
@@ -349,13 +349,14 @@ function cleanGroundSource(ground) {
   if (!ground || typeof ground !== 'object' || Array.isArray(ground)) return null;
   const cs = ground.coordinateSystem;
   const desc = sourceText(cs?.desc, 500), values = desc.match(GROUND_TRANSFORM)?.slice(1).map(Number);
+  const note = sourceText(cs?.note, 500);
   const name = sourceText(cs?.name, 200), code = cs?.epsgCode;
   const epsgCode = Number.isInteger(code) && code >= 100 && code <= 999999 ? code : null;
   const wkt = sourceText(cs?.ogcWktCode, 20000);
   const ogcWktCode = /^(PROJCS|GEOGCS|PROJCRS|GEOGCRS|GEODCRS)\[/i.test(wkt) ? wkt : null;
   const unit = sourceText(ground.linearUnit, 24), linearUnit = Object.hasOwn(METRES_PER, unit) ? unit : null;
   const coordinateSystem = values?.every(Number.isFinite) && values[2] > 0.5 && values[2] < 2 && (name || epsgCode || ogcWktCode)
-    && (!cs.epsgCode || epsgCode) && (!cs.ogcWktCode || ogcWktCode) ? { name, epsgCode, ogcWktCode, desc } : null;
+    && (!cs.epsgCode || epsgCode) && (!cs.ogcWktCode || ogcWktCode) ? { name, epsgCode, ogcWktCode, desc, ...(note ? { note } : {}) } : null;
   const fingerprint = coordinateSystem && linearUnit && typeof ground.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(ground.fingerprint) ? ground.fingerprint : null;
   return { coordinateSystem, linearUnit, fingerprint };
 }
