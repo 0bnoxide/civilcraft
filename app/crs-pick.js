@@ -191,6 +191,9 @@ export function reprojectProject(state, points, map) {
   for (const a of state.alignments || []) a.pis.forEach(xy);
   for (const d of state.pads || []) d.pts.forEach(xy);
   for (const s of state.network?.structures || []) xy(s);
+  if (moved && state.landXmlSource?.ground) {
+    state.landXmlSource = { ...state.landXmlSource, ground: { ...state.landXmlSource.ground, geometry: null } };
+  }
   return xs ? { xs, ys, moved, refused: null } : { points: pts, moved, refused: null };
 }
 

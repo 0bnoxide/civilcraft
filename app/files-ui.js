@@ -10,10 +10,11 @@ import { primeSurface, primeFigures, parseProjectAsync, readLandXmlListsAsync, A
 import { Project, olderCopy, MAX_POINTS, MAX_MORE_PROFILES, MAX_MORE_SURFACES } from './project.js';
 /** 0.11 (the cap lifted, perf-finish-11 civil): the largest project file Open takes, in MB (measured: see docs/0.11-sessions/perf-finish-11-civil-cap.md). */
 export const OPEN_JSON_MB = 1024;
-import { cleanLandXmlSource, landXmlGroundDescription, readLandXml, writeLandXmlChunks, scaleImport } from './landxml.js';
+import { cleanLandXmlSource, landXmlGroundDescription, readLandXml, scaleImport } from './landxml.js';
+import { landXmlGroundSource, projectLandXml } from './landxml-project.js';
 import { cleanRail, railDefaults } from './rail.js';
 import { cleanWater } from './water.js';
-import { waterFromNetwork, waterNetwork } from './water-objects.js';
+import { waterFromNetwork } from './water-objects.js';
 import { defaultNetwork, defaultStructDia, defaultPipeDia } from './pipes.js';
 import { cleanType } from './structs.js';
 import { cleanFeature } from './featureline.js';
@@ -296,6 +297,10 @@ export function mountFiles(ctx) {
     if (flOff) notes.push(t('cv.lx.fl.off', { n: flOff }));
     p.undoStack = []; p.version++; p.saved = p.version;
     { const tin = p.state.surface.tin, nPts = tin && Array.isArray(tin.pts) ? tin.pts.length : p.points.length; if (nPts >= ASYNC_FROM) await primeWithStatus(p, nPts); }   // 0.11 PERF.33
+    if (cs?.ground) {
+      p.state.landXmlSource = landXmlGroundSource(p, cs, d.linearUnit, name);
+      p.undoStack = [];
+    }
     performance.mark?.('cv-open:surface');
     ctx.project = p; rebind(); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
     refresh(); fitAll();
@@ -417,25 +422,15 @@ export function mountFiles(ctx) {
   function exportLandXml() {
     const s = ctx.project.state, r = ctx.eg();
     if (!ctx.project.points.length && !r.surface && !s.alignments.length && !(s.features || []).length && !(s.moreSurfaces || []).length) { say(t('cv.export.none')); return; }
-    const surfaces = [];
-    if (r.surface) surfaces.push({ name: s.surface.name || t('surface.eg'), desc: s.surface.desc || t('surface.eg'), surface: r.surface, breaklines: ctx.project.egBreaklines(), boundary: s.surface.boundary });
-    for (const x of ctx.project.otherSurfaces()) if (x.surface) surfaces.push({ name: x.name, desc: x.desc, surface: x.surface, breaklines: x.breaklines, boundary: x.boundary });   // Slice 3: the other surfaces a file brought
-    const g = ctx.graded();
-    if (g.surface) surfaces.push({ name: t('cv.lx.proposed'), desc: t('cv.lx.proposed.desc', { n: s.pads.length }), surface: g.surface });
-    const xml = writeLandXmlChunks({
-      name: s.name, units: s.units, foot: s.foot, points: ctx.project.points, surfaces, crs: s.crs,   // GIS: <CoordinateSystem> when the project has one; foot: Slice 2
-      alignments: s.alignments.map((a) => ({ name: a.name, alignment: ctx.project.alignment(a), eg: r.surface ? { name: s.surface.name || t('surface.eg'), pts: ctx.project.egProfile(a) } : null, profile: a.pvis.length >= 2 ? { name: ctx.project.designProfileName(a), profile: ctx.project.designProfile(a) } : null, more: ctx.project.otherProfiles(a), cant: a.rail?.on ? { plan: ctx.project.railPlan(a), rail: a.rail, speed: ctx.project.railAsm(a).rail.speed } : null })),   // cant: CV.1 2026-11-12
-      features: s.features || [],   // 0.6 WL.24
-      networks: [...(s.water?.pipes?.length ? [waterNetwork(cleanWater(s.water, s.units), s.units, { zAt: (x, y) => { const z = (ctx.graded().surface || ctx.eg().surface)?.elevationAt(x, y); return Number.isFinite(z) ? z : null; } })] : []), ...(s.network ? [{ ...s.network, structures: s.network.structures.map((x) => { const i = ctx.project.networkCheck().structs.get(x.id); return { ...x, rimShown: i?.rim ?? null, sump: i?.sump ?? null }; }) }] : [])],
-    });
+    const { xml, surfaces, warning } = projectLandXml(ctx.project, { includeWater: true });
     download(xml.output('application/xml'), fileStem() + '.xml', 'application/xml');
     const skipped = s.alignments.filter((a) => !ctx.project.alignment(a).ok).length;
     const als = t('cv.als.n', { n: s.alignments.length - skipped });
-    const list = [t('cv.pts.n', { n: ctx.project.points.length, count: num(ctx.project.points.length) }), t('cv.surfaces.n', { n: surfaces.length }), skipped ? t('cv.lx.als.skipped', { alignments: als, n: skipped }) : als];
+    const list = [t('cv.pts.n', { n: ctx.project.points.length, count: num(ctx.project.points.length) }), t('cv.surfaces.n', { n: surfaces }), skipped ? t('cv.lx.als.skipped', { alignments: als, n: skipped }) : als];
     if (s.network) list.push(t('cv.lx.network'));
     if ((s.features || []).length) list.push(t('cv.lx.features', { n: s.features.length }));   // 0.6 WL.24
     const fm = footMismatch(s);   // Slice 2: the file says the project's foot; its coordinate system uses the other
-    say(t('cv.lx.exported', { list: list.join(', ') }) + (fm ? ' ' + footWarning(fm) : ''));
+    say([t('cv.lx.exported', { list: list.join(', ') }), fm ? footWarning(fm) : '', warning].filter(Boolean).join(' '));
   }
 
   function extentsAll() {
