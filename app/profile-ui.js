@@ -73,7 +73,7 @@ export function mountProfile(ctx) {
     if (document.activeElement !== ui.profWithin) ui.profWithin.value = ds.profWithin ? String(ds.profWithin) : '';
     ui.profWithin.disabled = !ds.profFeatures;
     pview.set({ key: a.id + '|' + ST.project.version, align: a.id, snap: ST.profSnap && ST.profSnap.kind !== 'free' ? ST.profSnap : null, eg: ST.project.egProfile(a), profile: prof, pvis, start: al.start, end: al.end, units: units(), disp: (x) => al.display(x), grid: (st, f, e) => al.gridStations(st, f, e), sel: ST.selPvi, hover: ST.pvHover, cursor: ST.profCursor,
-      features, utilities, featSel: ST.sel?.kind === 'feature' ? ST.sel.id : null, cant: ST.project.railPlan(a) });   // cant: 0.7.1 71.26
+      features, utilities, points: projected.rows, featSel: ST.sel?.kind === 'feature' ? ST.sel.id : null, cant: ST.project.railPlan(a) });   // cant: 0.7.1 71.26
   }
   ui.profFl.addEventListener('click', () => { ST.project.setDisplay('profFeatures', !ST.project.state.display.profFeatures); renderProfile(); });
   ui.profWithin.addEventListener('change', () => {

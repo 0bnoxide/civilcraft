@@ -69,7 +69,9 @@ function snapPlanStation(distance, stations) {
   return nearest;
 }
 
-export function samples(f, { from = 0, to = Infinity, spacing = 0, precise = false } = {}) {
+export function samples(f, { from = 0, to = Infinity, spacing = 0, precise = false, fan = 0 } = {}) {
+  // fan = +1 / -1 (the side the work goes to, as `side`): at an OUTSIDE corner on that side the work line is not one mitre but a fan of
+  // rays on an arc about the vertex, so a slope swept round a sharp corner leaves a rounded daylight line (FX.776, his Figure 4a).
   const P0 = flatten(f), P = [];
   for (const p of P0) if (!P.length || Math.hypot(p.x - P[P.length - 1].x, p.y - P[P.length - 1].y) > 1e-12) P.push(p);
   if (P.length < 2) return [];

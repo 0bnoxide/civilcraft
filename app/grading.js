@@ -434,6 +434,12 @@ async function scanTinFaces(base, index, visit, pause) {
   return 'ok';
 }
 
+/** Pass 163: a plain loop, not `.some(closure)`, inside gridVolume's hot loop (see the note above gridVolume). */
+function insideAny(x, y, polys) {
+  for (let k = 0; k < polys.length; k++) if (pointInPoly(x, y, polys[k])) return true;
+  return false;
+}
+
 function niceCell(v) {
   if (!(v > 0)) return 1;
   const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p;
