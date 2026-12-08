@@ -72,7 +72,7 @@ import { installTerrainObjects } from './terrain-objects.js';   // 0.13 FX.778
 import { cleanFeatureTemplate, installFeatureTemplates, MAX_FT } from './feature-templates.js';   // 0.13 FX.779: feature templates
 import { cleanOffsetAlignment, installOffsetAlignments, MAX_OA } from './offset-alignment.js';   // 0.13 WB.11: offset alignments (a station / offset table off a parent alignment)
 import { cleanGroup, installFeatureGroups, MAX_GROUPS } from './feature-groups.js';   // 0.13 FX.777: feature groups
-import { cleanExtraList, installExtraSurfaces, MAX_EXTRA } from './extra-surfaces.js';   // civilcraft#6: more than one TIN surface
+import { cleanExtraList, cleanTin, installExtraSurfaces, MAX_EXTRA } from './extra-surfaces.js';   // civilcraft#6: more than one TIN surface
 import { cleanFilter, MAX_FILTERS } from './terrain-filters.js';   // 0.12 CV.6: saved filters for terrains   // 0.12 SU.2115: proposed terrains built from feature lines
 import { cleanRange } from './design-points.js';   // 0.12 CV.7
 import { cleanGroups } from './point-groups.js';   // 0.12 CV.8
@@ -124,7 +124,7 @@ import { PointTable } from './point-table.js';   // 0.11 (perf-finish-11 civil, 
 import { t } from './i18n.js';
 import { embeddedGridLoads } from './crs-grid-state.js';
 import { cleanLandXmlSource, cleanTinVerticalSource } from './landxml.js';
-import { cleanGradingRecipe, gradingParentProblem } from './grading-family.js';
+import { cleanGradingRecipe, gradingParentProblem, MAX_GRADING_TIN_POINTS, MAX_GRADING_TIN_FACES } from './grading-family.js';
 import { applyGradingFamily, cleanGradingFamilies, isGradingOutput, previewGradingFamily, replaceGradingFamily } from './grading-family-store.js';
 import { ChunkHistory, objectJournal, recoverState, recoverExtras, join, KEYS, serializeKeys } from './history/index.js';
 import { openBlock, nextNumber, savedCounter, idNumbers, narrowIds, maxOf, OLD_LIMIT, FILE_IDS } from './history/ids.js';   // 0.11 DC.27: each session's ids from its own random tag   // 0.10 PERF.21 / PERF.24: undo by change records, autosave that writes what changed
@@ -432,13 +432,23 @@ export class Project {
 
   // ---- edits ----
   // display settings are not undo steps: they stay as they are through undo/redo
-  snapshot() { const { tin, ...surf } = this.state.surface; const { display, ...rest } = this.state; return JSON.stringify({ ...rest, surface: surf }); }
+  snapshot() {
+    const { tin, ...surf } = this.state.surface; const { display, ...rest } = this.state;
+    const fam = this.extraList().filter((m) => m.gradingFamily && this.xtins.has(m.id)).map((m) => [m.id, this.xtins.get(m.id)]);   // a grading family's proposal is bounded: Live carries it (other TINs stay out)
+    return JSON.stringify({ ...rest, surface: surf, ...(fam.length ? { familyTins: Object.fromEntries(fam) } : {}) });
+  }
   restore(json) {
     const s = JSON.parse(json);
     const source = cleanLandXmlSource(s.landXmlSource);
     if (source) s.landXmlSource = source;
     else delete s.landXmlSource;
     s.surface.tin = this.state.surface.tin;
+    const fam = s.familyTins && typeof s.familyTins === 'object' ? s.familyTins : {};
+    delete s.familyTins;
+    for (const m of Array.isArray(s.surfaces) ? s.surfaces : []) {
+      const tin = m?.gradingFamily === true && Object.hasOwn(fam, m.id) ? cleanTin(fam[m.id], MAX_GRADING_TIN_POINTS) : null;
+      if (tin && tin.faces.length <= MAX_GRADING_TIN_FACES && JSON.stringify(tin) !== JSON.stringify(this.xtins.get(m.id))) this.setExtraTins(new Map(this.xtins).set(m.id, tin));
+    }
     s.display = this.state.display;
     this.state = s;
   }

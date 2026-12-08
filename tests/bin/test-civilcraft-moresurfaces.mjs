@@ -97,6 +97,7 @@ try {
     const [fgId, datumId] = u.extraList().map((x) => x.id);
     const zs = (q) => JSON.stringify(q.contours().map((c) => c.z));
     const c0 = zs(u), steps = u.undoStack.length;
+    u.tinVolumeSources = new WeakMap([[u.state.surface.tin, 'EG basis'], [u.xtins.get(fgId), 'FG basis']]);
     const r = u.useExtraAsGround(fgId);
     ok(r.name === 'FG Top' && r.was === 'EG' && r.families === 0 && !r.lines && u.undoStack.length === steps + 1, 'one undo step', { r, steps: u.undoStack.length });
     ok(u.state.surface.name === 'FG Top' && u.state.surface.desc === 'finished grade' && Math.abs(at(u) - 3102) < 1e-9, 'FG Top is the existing ground, with its description', at(u));
@@ -105,6 +106,7 @@ try {
     const ms = list(u);
     ok(JSON.stringify(ms.map((x) => x.name)) === JSON.stringify(['Datum', 'EG']) && !ms.some((x) => x.id === fgId) && ms[1].tin.faces.length === 8, 'the old ground is kept as an extra surface', ms.map((x) => [x.id, x.name]));
     ok(Math.abs(u.extraBuilt(ms[1].id).surface.elevationAt(E0 + 100, N0 + 100) - 3002) < 1e-9, 'with its own elevations');
+    ok(u.tinVolumeSources.get(u.state.surface.tin) === 'FG basis' && u.tinVolumeSources.get(ms[1].tin) === 'EG basis', 'each TIN keeps its import basis for the cut and fill compare');
     ok(JSON.stringify(names(LX.readLandXml(exportOf(u)))) === JSON.stringify(['FG Top', 'Datum', 'EG']), 'the export writes the new ground first');
     const back2 = reopen(u);
     ok(back2.state.surface.name === 'FG Top' && Math.abs(at(back2) - 3102) < 1e-9 && JSON.stringify(list(back2).map((x) => [x.name, x.tin.faces.length])) === JSON.stringify([['Datum', 8], ['EG', 8]]), 'save and reopen keep the swap');
@@ -161,6 +163,9 @@ try {
     const again = PJ.Project.fromJSON(JSON.parse(JSON.stringify(f.toJSON()))).project;
     ok(!('moreSurfaces' in f.toJSON()) && JSON.stringify(list(again).map((x) => [x.id, x.desc || null, x.tin.faces.length])) === JSON.stringify(xs.map((x) => [x.id, x.desc || null, x.tin.faces.length])), 'saved again: written as surfaces, reopened the same');
     ok(JSON.stringify(names(LX.readLandXml(exportOf(f)))) === JSON.stringify(['Primary EG', 'Independent EG', 'Shelf proposal']), 'and exported to LandXML');
+    const shared = new PJ.Project();
+    LV.createLive(() => shared).load(LV.createLive(() => f).snapshot());
+    ok(shared.extraList().length === 2 && shared.xtins.get('sf10')?.faces.length === f.xtins.get('sf10').faces.length && !shared.xtins.has('sf7') && JSON.parse(f.snapshot()).familyTins && !('familyTins' in shared.state), 'Studio Live carries the grading family\'s proposal TIN, not the other TINs');
     ok(f.nextId('sf') !== 'sf7' && f.nextId('sf') !== 'sf10', 'new ids do not collide with the migrated ones');
   }
 } catch (e) {

@@ -194,6 +194,8 @@ export function installExtraSurfaces(Project) {
     const lines = fromPts && !!(meta.breaklines?.length || meta.boundary);
     const xt0 = this.xtins;
     const next = { pts: tin.pts, faces: tin.faces, ...(meta.from === 'grid' || meta.from === 'ifc' ? { from: meta.from } : {}), ...(tin.sourceVertical ? { sourceVertical: tin.sourceVertical } : {}) };
+    const demoted = kept ? cleanTin(old) : null, src = this.tinVolumeSources;   // fork #24: each TIN keeps its import basis for the cut and fill compare
+    if (src) { if (src.has(tin)) src.set(next, src.get(tin)); if (was && src.has(was)) src.set(demoted, src.get(was)); }
     this.setTin(t('xs.undo.ground', { name: meta.name }), next, (st) => {
       const map = new Map(xt0), sf = st.surface;
       map.delete(id);
@@ -202,7 +204,7 @@ export function installExtraSurfaces(Project) {
         const nid = this.nextId('sf');
         list.push({ id: nid, name: wasName, ...(FROMS.includes(old.from) ? { from: old.from } : {}), show: true, nPts: old.pts.length, nTris: old.faces.length,
           ...(sf.desc ? { desc: sf.desc } : {}), ...(sf.breaklines?.length ? { breaklines: structuredClone(sf.breaklines) } : {}), ...(sf.boundary ? { boundary: structuredClone(sf.boundary) } : {}) });
-        map.set(nid, cleanTin(old));
+        map.set(nid, demoted);
       }
       if (list.length) st.surfaces = list; else delete st.surfaces;
       sf.name = meta.name;
