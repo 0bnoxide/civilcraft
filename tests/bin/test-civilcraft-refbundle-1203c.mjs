@@ -187,6 +187,13 @@ section('Feet: which foot comes with the unit; design points do not hide the ref
   ok(!N.egHasOwn() && near(N.eg().surface?.elevationAt(500, 0), 90, 1e-6), 'no ground of its own: the referenced ground stands in (90)');
   N.editPointTable('design', (ed) => ed.add([{ n: 'D1', x: 500, y: 10, z: 95, d: 'FG', blk: { src: 'design' } }]));
   ok(N.points.length === 1 && !N.egHasOwn() && near(N.eg().surface?.elevationAt(500, 0), 90, 1e-6), 'a design point placed: still no ground of its own, the referenced ground stays', N.eg().surface?.elevationAt(500, 0));
+  // a grading family aimed at the referenced ground: Reload keeps that surface's id, so the family still finds it
+  const gid = N.refGroundId();
+  N.change('fam', (s) => { s.gradingFamilies = [{ v: 1, id: 'f1', recipe: { targetId: gid }, run: null }]; });
+  const rl2 = RB.reloadWithBundle(N, r.id, S, 'intl.civilcraft');
+  ok(rl2.ok && N.refGroundId() === gid && N.extraList().some((m) => m.id === N.state.gradingFamilies[0].recipe.targetId) && N.xtins.has(gid), 'Reload: the referenced ground keeps its id (' + gid + '), the family\'s target still resolves', [gid, N.refGroundId()]);
+  N.undo();
+  ok(N.refGroundId() === gid && N.xtins.has(gid), 'and undo leaves it as it was');
 }
 
 section('Templates the corridor names come along; a file with its own ground keeps it');

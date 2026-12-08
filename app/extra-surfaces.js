@@ -153,9 +153,18 @@ export function installExtraSurfaces(Project) {
     let r = { ids: [], taken: [] };
     step(this, label, (st) => {
       if (fn) fn(st);
-      const drop = new Set((st.surfaces || []).filter((m) => m.ref && m.ref.file === file).map((m) => m.id));
+      const gone = (st.surfaces || []).filter((m) => m.ref && m.ref.file === file), drop = new Set(gone.map((m) => m.id));
       if (drop.size) { st.surfaces = st.surfaces.filter((m) => !drop.has(m.id)); const map = new Map(this.xtins); for (const id of drop) map.delete(id); this.setExtraTins(map); }
       r = this.stageExtras(st, items);
+      // a surface the source still has keeps its id here (same role and name), so what names it (a grading family's target) still finds it
+      const used = new Set(), map = new Map(this.xtins);
+      r.ids = r.ids.map((id) => {
+        const m = st.surfaces.find((x) => x.id === id), o = gone.find((g) => !used.has(g.id) && g.ref.role === m.ref?.role && g.ref.name === m.ref?.name);
+        if (!o) return id;
+        used.add(o.id); m.id = o.id; map.set(o.id, map.get(id)); map.delete(id);
+        return o.id;
+      });
+      if (used.size) this.setExtraTins(map);
     });
     return r.ids;
   };
