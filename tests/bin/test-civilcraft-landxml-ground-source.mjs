@@ -158,6 +158,24 @@ test('editing a surface description keeps the declared ground frame', async () =
   }
 });
 
+test('a ground file keeps its surface and coordinate system descriptions through Open, paired reopen and export', async () => {
+  const xml = writeLandXml({ name: 'Synthetic survey', units: 'ft', foot: 'ft', crs: { ...ground, desc: 'Elevations NAVD88 (Geoid18)' },
+    surfaces: [{ name: 'Synthetic TIN', desc: 'Topo from the 2024 drone flight', surface }] });
+  const h = harness();
+  await h.open(xml);
+  assert.equal(h.ctx.project.state.surface.desc, 'Topo from the 2024 drone flight');
+  assert.equal(h.ctx.project.state.landXmlSource.ground.coordinateSystem.note, 'Elevations NAVD88 (Geoid18)');
+  const fresh = await h.outputs();
+  await h.reopenPair();
+  for (const { xml: out, status } of [...Object.values(fresh), ...Object.values(await h.outputs())]) {
+    const d = readLandXml(out);
+    assert.equal(d.surfaces[0].desc, 'Topo from the 2024 drone flight');
+    assert.equal(d.coordinateSystem.desc, 'Elevations NAVD88 (Geoid18) ' + declared);
+    assert.equal(d.coordinateSystem.ground, declared);
+    assert.doesNotMatch(status, warning);
+  }
+});
+
 async function expectUncertain(h) {
   for (const { xml, status } of Object.values(await h.outputs())) {
     assert.equal(readLandXml(xml).coordinateSystem, null);
@@ -284,11 +302,12 @@ test('both exporters keep the rail gauge, pivot, cant, and design speed', async 
 for (const [name, cs] of [['unlabeled', null], ['compatible grid', grid]]) {
   test(name + ' keeps the ordinary Open, paired reopen and export behavior', async () => {
     const h = harness();
-    await h.open(fixture(cs));
+    await h.open(fixture(cs).replace('<Surface name="Synthetic TIN"', '<Surface name="Synthetic TIN" desc="Topo from the 2024 drone flight"'));
     assert.equal(h.ctx.project.state.landXmlSource, undefined);
     await h.reopenPair();
     for (const { xml, status } of Object.values(await h.outputs())) {
       const d = readLandXml(xml);
+      assert.equal(d.surfaces[0].desc, 'Topo from the 2024 drone flight');   // the first surface's own, not "Existing ground"
       assert.equal(d.coordinateSystem?.epsgCode ?? null, cs ? 2256 : null);
       assert.equal(d.coordinateSystem?.ground, undefined);
       assert.deepEqual(d.surfaces[0].pts[0], first);
