@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="/assets/css/help.css">
   <link rel="stylesheet" href="/assets/css/app-input.css">
   <link rel="stylesheet" href="/assets/css/app-propgrid.css">
+  <link rel="stylesheet" href="/assets/css/app-problems.css">
   <link rel="stylesheet" href="/assets/css/app-tools.css">
   <link rel="stylesheet" href="/assets/css/app-workspace.css">
   <script>(function(){try{if(window.matchMedia&&matchMedia('(max-width: 760px)').matches)return;var w=new URLSearchParams(location.search).get('workspace')||localStorage.getItem('cc-workspace');if(w==='live')w='docked';var ok=["docked","toolbox","autorev","duncan","vector","sketch","rhino","pro-cad1","pro-cad2","pro-cad3","pro-cad4","drafting"].indexOf(w)>=0||/^addon:/.test(w||'');if(!ok&&/^file:[a-z][a-z0-9-]{1,39}$/.test(w||'')){var f=JSON.parse(localStorage.getItem('cc-workspace-files')||'{}');ok=!!f&&typeof f[w.slice(5)]==='string';}if(ok)document.documentElement.setAttribute('data-cc-ws-boot',w)}catch(e){}})()</script>
@@ -35,7 +36,7 @@
   <script type="importmap">{"imports":{"delaunator":"/assets/vendor/delaunator/5.1.0/index.js","robust-predicates":"/assets/vendor/robust-predicates/3.0.3/index.js","three":"/assets/vendor/three/0.186.1/three.module.js","proj4":"/assets/vendor/proj4/2.22.0/proj4.esm.min.js","geotiff":"/assets/vendor/geotiff/3.0.5/geotiff.esm.min.js","laz-perf":"/assets/vendor/laz-perf/0.0.7/laz-perf.js","sql.js":"/assets/vendor/sql.js/1.14.2/sql-wasm.esm.js","@noble/curves/":"/assets/vendor/noble-curves/2.4.0/","@noble/hashes/":"/assets/vendor/noble-hashes/2.4.0/","@noble/hashes/sha2.js":"/assets/vendor/noble-hashes/2.4.0/sha2.js","@noble/hashes/utils.js":"/assets/vendor/noble-hashes/2.4.0/utils.js","@noble/ciphers/":"/assets/vendor/noble-ciphers/2.4.0/","pdfjs-dist":"/assets/vendor/pdfjs/6.3.289/build/pdf.min.mjs","app-help":"/assets/apps/civilcraft/dev/help/help.js","/assets/js/app-input.js":"/assets/js/app-input.js","/assets/js/app-input-ui.js":"/assets/js/app-input-ui.js","cc-workspace":"/assets/js/app-workspace.js","/assets/js/app-workspace.js":"/assets/js/app-workspace.js","/assets/js/app-workspace-format.js":"/assets/js/app-workspace-format.js","/assets/js/app-workspace-popout.js":"/assets/js/app-workspace-popout.js","/assets/js/app-windows.js":"/assets/js/app-windows.js","/assets/js/app-workspace-input.js":"/assets/js/app-workspace-input.js","/assets/js/app-workspace-extras.js":"/assets/js/app-workspace-extras.js","/assets/js/app-workspace-icons.js":"/assets/js/app-workspace-icons.js","/assets/js/app-workspace-vector.js":"/assets/js/app-workspace-vector.js","/assets/js/app-workspace-arrange.js":"/assets/js/app-workspace-arrange.js","/assets/js/app-state.js":"/assets/js/app-state.js","/assets/js/app-workspace-blocks.js":"/assets/js/app-workspace-blocks.js","/assets/js/app-workspace-overflow.js":"/assets/js/app-workspace-overflow.js","/assets/js/app-workspace-tools.js":"/assets/js/app-workspace-tools.js","/assets/js/app-workspace-edit.js":"/assets/js/app-workspace-edit.js","/assets/js/app-cmdline.js":"/assets/js/app-cmdline.js","/assets/js/i18n.js":"/assets/js/i18n.js","/assets/js/app-dock.js":"/assets/js/app-dock.js","/assets/js/app-block-core.js":"/assets/js/app-block-core.js","/assets/js/app-block-index.js":"/assets/js/app-block-index.js","/assets/js/app-block-titlebar.js":"/assets/js/app-block-titlebar.js","/assets/js/app-block-craft.js":"/assets/js/app-block-craft.js","/assets/js/app-block-commandline.js":"/assets/js/app-block-commandline.js","/assets/js/app-block-viewoverlays.js":"/assets/js/app-block-viewoverlays.js","/assets/js/app-block-ribbonx.js":"/assets/js/app-block-ribbonx.js","/assets/js/app-block-statusx.js":"/assets/js/app-block-statusx.js","/assets/js/app-block-modeltabs.js":"/assets/js/app-block-modeltabs.js","/assets/js/app-block-tone.js":"/assets/js/app-block-tone.js","/assets/js/app-block-theme.js":"/assets/js/app-block-theme.js","/assets/js/app-block-density.js":"/assets/js/app-block-density.js","/assets/js/app-block-labels.js":"/assets/js/app-block-labels.js","/assets/js/app-block-menuset-drafting.js":"/assets/js/app-block-menuset-drafting.js"}}</script>
   <script type="module" src="/assets/apps/civilcraft/dev/civilcraft.js"></script>
 </head>
-<body class="app-shell layer-green">
+<body class="app-shell layer-green shell-lab">
 <header class="app-bar">
   <span class="app-bar-mark" aria-hidden="true"><i class="bi bi-bounding-box"></i></span>
   <div class="app-bar-name">
@@ -58,7 +59,7 @@
   <h1 class="visually-hidden">CivilCraft — civil and site design</h1>
 
   <div class="cv-tools" role="toolbar" aria-label="Tools">
-          <div class="cv-tool-group" role="group" aria-label="File">
+              <div class="cv-tool-group" role="group" aria-label="File">
         <span class="cv-tool-label" aria-hidden="true">File</span>
         <div class="cv-tool-row">
                       <button type="button" class="cv-tool" data-cmd="new" title="New project">
@@ -67,13 +68,76 @@
                       <button type="button" class="cv-tool" data-cmd="open" title="Open a point file (CSV, TXT), LandXML or a CivilCraft project (Ctrl+O)">
               <i class="bi bi-folder2-open" aria-hidden="true"></i><span>Open</span>
             </button>
-                      <button type="button" class="cv-tool" data-cmd="save" title="Save the project as a .civilcraft.json file (Ctrl+S)">
+                      <button type="button" class="cv-tool" data-cmd="save" title="Save the project as a .civilcraft file (Ctrl+S)">
               <i class="bi bi-save" aria-hidden="true"></i><span>Save</span>
             </button>
                       <button type="button" class="cv-tool" data-cmd="save-older" title="Save a copy that CadCraft 0.10 and older open: the ids of new objects are numbered again into the range those builds read (the JSON only, no IFC beside it)">
               <i class="bi bi-clock-history" aria-hidden="true"></i><span>Save for 0.10</span>
             </button>
+                      <button type="button" class="cv-tool" data-cmd="close" title="Close the open project">
+              <i class="bi bi-x-square" aria-hidden="true"></i><span>Close</span>
+            </button>
                                       </div>
+      </div>
+          <div class="cv-tool-group" role="group" aria-label="Edit">
+        <span class="cv-tool-label" aria-hidden="true">Edit</span>
+        <div class="cv-tool-row">
+                      <button type="button" class="cv-tool" data-cmd="undo" title="Undo (Ctrl+Z)">
+              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>Undo</span>
+            </button>
+                      <button type="button" class="cv-tool" data-cmd="redo" title="Redo (Ctrl+Y)">
+              <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Redo</span>
+            </button>
+                      <button type="button" class="cv-tool" data-cmd="copy" title="Copy the selected survey points (Ctrl+C); they also go on the clipboard as P,N,E,Z,D rows for a spreadsheet">
+              <i class="bi bi-copy" aria-hidden="true"></i><span>Copy</span>
+            </button>
+                      <button type="button" class="cv-tool" data-cmd="paste" title="Paste points: they follow the pointer, click where they go (Ctrl+V); point rows copied in a spreadsheet paste too">
+              <i class="bi bi-clipboard-plus" aria-hidden="true"></i><span>Paste</span>
+            </button>
+                                          <details class="cv-menu" data-edit-menu>
+              <summary class="cv-tool" title="More editing: cut, paste in place, duplicate, delete, select all, select none"><i class="bi bi-three-dots" aria-hidden="true"></i><span>More</span></summary>
+              <div class="cv-menu-list" role="menu">
+                <button type="button" role="menuitem" data-cmd="cut">Cut <kbd>Ctrl+X</kbd></button>
+                <button type="button" role="menuitem" data-cmd="copy">Copy <kbd>Ctrl+C</kbd></button>
+                <button type="button" role="menuitem" data-cmd="paste">Paste <kbd>Ctrl+V</kbd></button>
+                <button type="button" role="menuitem" data-cmd="paste-in-place">Paste in place <kbd>Ctrl+Shift+V</kbd></button>
+                <button type="button" role="menuitem" data-cmd="duplicate">Duplicate <kbd>Ctrl+D</kbd></button>
+                <button type="button" role="menuitem" data-cmd="delete">Delete <kbd>Delete</kbd></button>
+                <hr>
+                <button type="button" role="menuitem" data-cmd="select-all">Select all points <kbd>Ctrl+A</kbd></button>
+                <button type="button" role="menuitem" data-cmd="select-none">Select none <kbd>Esc</kbd></button>
+                <button type="button" role="menuitem" data-cmd="my-objects">My objects</button>
+              </div>
+            </details>
+                  </div>
+      </div>
+          <div class="cv-tool-group" role="group" aria-label="View">
+        <span class="cv-tool-label" aria-hidden="true">View</span>
+        <div class="cv-tool-row">
+                      <button type="button" class="cv-tool" data-cmd="select" title="Select and move (V or Esc); Shift+click or Shift+drag a box adds survey points">
+              <i class="bi bi-cursor" aria-hidden="true"></i><span>Select</span>
+            </button>
+                      <button type="button" class="cv-tool" data-cmd="fit" title="Show everything (F)">
+              <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i><span>Fit</span>
+            </button>
+                      <button type="button" class="cv-tool" data-cmd="view3d" title="Show the site in 3D: surfaces, alignments, corridors, pipes; export GLB or OBJ (D)">
+              <i class="bi bi-badge-3d" aria-hidden="true"></i><span>3D</span>
+            </button>
+                      <button type="button" class="cv-tool" data-cmd="measure" title="Measure distances, areas and slopes on the plan (M): click points, click the first point again to close the shape; Enter ends, Esc clears">
+              <i class="bi bi-rulers" aria-hidden="true"></i><span>Measure</span>
+            </button>
+                                <details class="cv-menu" data-group-menu="View">
+              <summary class="cv-tool" title="More View tools"><i class="bi bi-three-dots" aria-hidden="true"></i><span>More</span></summary>
+              <div class="cv-menu-list" role="menu">
+                                  <button type="button" role="menuitem" data-cmd="measure-3d" title="Measure between two points: horizontal and slope distance, slope, grade, elevation difference, and both ends&#039; northing, easting and elevation">3D measure</button>
+                                  <button type="button" role="menuitem" data-cmd="measure-sta" title="Pick any line as the alignment, then click points: station, offset and elevation of each">Station and offset</button>
+                                  <button type="button" role="menuitem" data-cmd="label-soe" title="Pick a line, then click points: a label with the station, offset and (optional) elevation, kept in the project">Label station and offset</button>
+                                  <button type="button" role="menuitem" data-cmd="label-point" title="Click points: a label with the northing, easting and elevation (each can be switched off), kept in the project">Label a point</button>
+                                  <button type="button" role="menuitem" data-cmd="label-slope" title="Click two points: a label with the slope between them and an arrow pointing downhill, kept in the project">Label a slope</button>
+                                  <button type="button" role="menuitem" data-cmd="labels" title="The plan labels: what new labels show, decimals, text height, and the list (zoom to, switch values off, delete)">Labels</button>
+                              </div>
+            </details>
+                            </div>
       </div>
           <div class="cv-tool-group" role="group" aria-label="Export">
         <span class="cv-tool-label" aria-hidden="true">Export</span>
@@ -109,6 +173,19 @@
                                   <button type="button" role="menuitem" data-cmd="gis-table" title="Attribute table: sort, filter, select, edit and calculate the values of a GIS layer">Attribute table</button>
                                   <button type="button" role="menuitem" data-cmd="scan-start" title="Bring in a sheet from a scanner, a photo or a PDF (a plat, survey, grading plan or sketch), place it to scale or on known coordinates and convert it into a drawing">Scan…</button>
                                   <button type="button" role="menuitemcheckbox" data-cmd="feature" title="Draw a feature line: a 3D line you grade vertex by vertex, used as a breakline or graded into the design (L)">Feature line <kbd>L</kbd></button>
+                                  <button type="button" role="menuitem" data-cmd="fl-trim" title="Trim a feature line at another one. Pick the line, then the line to trim against, then the part to cut off.">Trim line</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-extend" title="Extend a feature line to another one. Pick the line, then the line to extend it to.">Extend line</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-break" title="Break a feature line in two at a place you pick, or open a closed line there.">Break line</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-join" title="Join a feature line to another one that ends where it ends. Pick the first line, then the line to join to.">Join lines</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-reverse" title="Turn a feature line round: its first vertex becomes its last.">Reverse line</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-terrain" title="Add feature lines to a terrain, or start a new terrain from them. Click each line, Enter when done.">Add to terrain</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-group" title="Add feature lines to a feature group, or start a new group from them. Click each line, Enter when done.">Add to feature group</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-offset" title="Make a copy of feature lines at a distance, with the elevations stepped by a rise or at a slope. Click each line, Enter when done.">Stepped offset</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-slope" title="Run a slope from feature lines down or up to a surface (a daylight line or area). Click each line, Enter when done.">Slope to surface</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-long" title="Make an offset line whose distance and elevations change along a feature line.">Longitudinal feature</button>
+                                  <button type="button" role="menuitem" data-cmd="fl-team" title="Share a feature line with your team, send changes, get the team&#039;s version, or place the team&#039;s lines.">Team lines</button>
+                                  <button type="button" role="menuitemcheckbox" data-cmd="design-point" title="Place design points on the plan: they snap, take an elevation from the snap or the ground (or typed), and are numbered from the design range">Design point</button>
+                                  <button type="button" role="menuitem" data-cmd="point-groups" title="Named groups of points by description, number, source and elevation, for reports, exports and bulk edits">Point groups…</button>
                                   <button type="button" role="menuitemcheckbox" data-cmd="sections" title="Show or hide the cross sections along an alignment: ground, design, cut and fill, end-area volumes (X)">Sections <kbd>X</kbd></button>
                                   <button type="button" role="menuitemcheckbox" data-cmd="mass" title="Draw a building mass on the site: floors, floor height, gross floor area">Masses</button>
                                   <button type="button" role="menuitemcheckbox" data-cmd="river" title="Draw a river&#039;s centerline in the direction of flow: sections are cut from the existing ground (lab)">River</button>
@@ -117,6 +194,11 @@
                                   <button type="button" role="menuitem" data-cmd="ground-contours" title="Make the ground surface from contour lines (a drawing or map opened as linework)">Terrain from contours</button>
                                   <button type="button" role="menuitem" data-cmd="corridor-templates" title="Make and reuse corridor templates: pavement, curbs, walks, walls, ditches and end conditions">Corridor templates</button>
                                   <button type="button" role="menuitem" data-cmd="terrain-templates" title="Drape layered materials (topsoil, pavement, base) on a terrain inside a plan shape">Terrain templates</button>
+                                  <button type="button" role="menuitem" data-cmd="terrains" title="Proposed terrains built from feature lines: make them, add and remove lines and points, set boundaries">Terrains…</button>
+                                  <button type="button" role="menuitem" data-cmd="feature-groups" title="Feature groups: design objects made of feature lines and points that grade as one object, like a pad">Feature groups…</button>
+                                  <button type="button" role="menuitem" data-cmd="corridors" title="Corridors: each corridor under its alignment, with its own name and stations, and alignments referenced from another project file">Corridors…</button>
+                                  <button type="button" role="menuitem" data-cmd="offset-alignment" title="Offset alignment: a line linked to a parent alignment by station and offset in plan, and by station and cross slope or elevation in profile">Offset alignment…</button>
+                                  <button type="button" role="menuitem" data-cmd="surface-merge" title="Say which design object is on top where two overlap, and cut objects to a shape with clip boundaries">Merge and clip</button>
                                   <button type="button" role="menuitem" data-cmd="water" title="Pressure networks: junctions, reservoirs, tanks, pipes, pumps and valves. Heads, pressures and flows, fire flow, a day of demand. A calculation aid.">Water mains…</button>
                                   <button type="button" role="menuitem" data-cmd="issues" title="Pin issues to the plan, a station, a surface point or a pipe, and exchange them as BCF next to the LandXML file">Issues (BCF)…</button>
                                   <button type="button" role="menuitem" data-cmd="utilities" title="Water, sewer, storm, gas, power and telecom runs with size, depth and owner; OpenStreetMap data; crossings and trenches">Utility networks…</button>
@@ -127,6 +209,7 @@
                                   <button type="button" role="menuitem" data-cmd="eg-earthwork" title="Find the pad level that balances cut and fill, and how the dirt moves">Earthwork balancer…</button>
                                   <button type="button" role="menuitem" data-cmd="eg-route" title="Least-cost route across the terrain within a grade and curve limit">Best route…</button>
                                   <button type="button" role="menuitem" data-cmd="section-lines" title="Open, rename or remove the free-section lines saved in this project">Saved section lines…</button>
+                                  <button type="button" role="menuitem" data-cmd="sample-lines" title="Sample lines: pick an alignment, then set its interval, widths and extra stations, and make cross sections">Sample lines…</button>
                                   <button type="button" role="menuitem" data-cmd="mass-options" title="Open the massing options BimCraft saved from a room program and fit one on a parcel">Massing options from BimCraft…</button>
                                   <button type="button" role="menuitem" data-cmd="solar" title="Lay ground-mounted solar tables on the terrain, with rows spaced for the ground they stand on">Solar arrays…</button>
                                   <button type="button" role="menuitem" data-cmd="eg-pond" title="Size a pond: runoff, storage, outlets and routing">Detention ponds…</button>
@@ -162,37 +245,6 @@
             </button>
                                       </div>
       </div>
-          <div class="cv-tool-group" role="group" aria-label="Edit">
-        <span class="cv-tool-label" aria-hidden="true">Edit</span>
-        <div class="cv-tool-row">
-                      <button type="button" class="cv-tool" data-cmd="undo" title="Undo (Ctrl+Z)">
-              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>Undo</span>
-            </button>
-                      <button type="button" class="cv-tool" data-cmd="redo" title="Redo (Ctrl+Y)">
-              <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Redo</span>
-            </button>
-                      <button type="button" class="cv-tool" data-cmd="copy" title="Copy the selected survey points (Ctrl+C); they also go on the clipboard as P,N,E,Z,D rows for a spreadsheet">
-              <i class="bi bi-copy" aria-hidden="true"></i><span>Copy</span>
-            </button>
-                      <button type="button" class="cv-tool" data-cmd="paste" title="Paste points: they follow the pointer, click where they go (Ctrl+V); point rows copied in a spreadsheet paste too">
-              <i class="bi bi-clipboard-plus" aria-hidden="true"></i><span>Paste</span>
-            </button>
-                                          <details class="cv-menu" data-edit-menu>
-              <summary class="cv-tool" title="More editing: cut, paste in place, duplicate, delete, select all, select none"><i class="bi bi-three-dots" aria-hidden="true"></i><span>More</span></summary>
-              <div class="cv-menu-list" role="menu">
-                <button type="button" role="menuitem" data-cmd="cut">Cut <kbd>Ctrl+X</kbd></button>
-                <button type="button" role="menuitem" data-cmd="copy">Copy <kbd>Ctrl+C</kbd></button>
-                <button type="button" role="menuitem" data-cmd="paste">Paste <kbd>Ctrl+V</kbd></button>
-                <button type="button" role="menuitem" data-cmd="paste-in-place">Paste in place <kbd>Ctrl+Shift+V</kbd></button>
-                <button type="button" role="menuitem" data-cmd="duplicate">Duplicate <kbd>Ctrl+D</kbd></button>
-                <button type="button" role="menuitem" data-cmd="delete">Delete <kbd>Delete</kbd></button>
-                <hr>
-                <button type="button" role="menuitem" data-cmd="select-all">Select all points <kbd>Ctrl+A</kbd></button>
-                <button type="button" role="menuitem" data-cmd="select-none">Select none <kbd>Esc</kbd></button>
-              </div>
-            </details>
-                  </div>
-      </div>
           <div class="cv-tool-group" role="group" aria-label="GIS">
         <span class="cv-tool-label" aria-hidden="true">GIS</span>
         <div class="cv-tool-row">
@@ -210,21 +262,7 @@
             </button>
                                       </div>
       </div>
-          <div class="cv-tool-group" role="group" aria-label="View">
-        <span class="cv-tool-label" aria-hidden="true">View</span>
-        <div class="cv-tool-row">
-                      <button type="button" class="cv-tool" data-cmd="select" title="Select and move (V or Esc); Shift+click or Shift+drag a box adds survey points">
-              <i class="bi bi-cursor" aria-hidden="true"></i><span>Select</span>
-            </button>
-                      <button type="button" class="cv-tool" data-cmd="fit" title="Show everything (F)">
-              <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i><span>Fit</span>
-            </button>
-                      <button type="button" class="cv-tool" data-cmd="view3d" title="Show the site in 3D: surfaces, alignments, corridors, pipes; export GLB or OBJ (D)">
-              <i class="bi bi-badge-3d" aria-hidden="true"></i><span>3D</span>
-            </button>
-                                      </div>
-      </div>
-        <input type="file" class="visually-hidden" accept=".csv,.txt,.ifc,.ccbundle,.pnt,.xyz,.xml,.landxml,.json,.dwg,.dxf,.geojson,.kml,.kmz,.shp,.shx,.dbf,.prj,.cpg,.zip,.gpkg,.tif,.tiff,.asc,.las,.laz,.png,.jpg,.jpeg,.pgw,.pngw,.jgw,.jpgw,.wld,.pdf" multiple tabindex="-1" aria-hidden="true" data-file>
+        <input type="file" class="visually-hidden" accept=".csv,.txt,.ifc,.ccbundle,.pnt,.xyz,.xml,.landxml,.civilcraft,.json,.dwg,.dxf,.geojson,.kml,.kmz,.shp,.shx,.dbf,.prj,.cpg,.zip,.gpkg,.tif,.tiff,.asc,.las,.laz,.png,.jpg,.jpeg,.pgw,.pngw,.jgw,.jpgw,.wld,.pdf" multiple tabindex="-1" aria-hidden="true" data-file>
   </div>
 
   <aside class="cv-panel cv-left" aria-label="Site, points and display">
@@ -236,7 +274,7 @@
         <label for="cv-units">Units</label>
         <select id="cv-units" class="cv-select" data-units>
           <option value="ft">US feet</option>
-          <option value="m">Metres</option>
+          <option value="m">Meters</option>
         </select>
       </div>
       <p class="cv-note">Units say what the numbers mean; changing them does not convert coordinates.</p>
@@ -260,7 +298,7 @@
         <section class="cv-sec cv-gis-layers" data-gis-layers hidden>
       <h2 class="cv-h">GIS layers</h2>
       <ul class="cv-gis-list" data-gis-list></ul>
-      <p class="cv-note">Shown under the design, in their own colours. Click a feature with Select to see its attributes; each layer’s menu zooms to it or uses it for the surface.</p>
+      <p class="cv-note">Shown under the design, in their own colors. Click a feature with Select to see its attributes; each layer’s menu zooms to it or uses it for the surface.</p>
     </section>
     <section class="cv-sec" data-af-open>
       <h2 class="cv-h" data-surface-h>Surface</h2>
@@ -285,6 +323,7 @@
       </div>
       <p class="cv-note">Triangulation joins the points as they are. The other methods first fit a regular grid to the points; your breaklines and boundary are used with them too. The surface report lists how close the result is to your points.</p>
       <div class="cv-links" data-surface-actions></div>
+      <div class="cv-mt" data-xsurfaces hidden></div>
     </section>
     <section class="cv-sec" data-af-open>
       <h2 class="cv-h">Display</h2>
@@ -329,6 +368,9 @@
         <label title="Every feature line&#039;s grades and elevations on the screen only: nothing is added to the drawing, the PDF, DXF or DWG"><input type="checkbox" data-show="gradeOverlay"> Grades and elevations on feature lines (E)</label>
         <label><input type="checkbox" data-show="outline"> Surface edge</label>
         <label><input type="checkbox" data-show="pipes"> Pipes</label>
+                <label title="Show or hide construction lines in this plan. Hidden ones still control templates, targets and clips."><input type="checkbox" data-show="construction"> Construction elements</label>
+        <label title="Show or hide the names, point labels and other text in this plan (sheets and exports follow)."><input type="checkbox" data-show="textLabels"> Text and labels</label>
+        <label title="Show or hide the measured labels (spot levels, stations, slopes) in this plan (sheets and exports follow)."><input type="checkbox" data-show="dimensions"> Dimensions</label>
       </fieldset>
       <div class="cv-legend" data-legend hidden></div>
     </section>
@@ -372,7 +414,7 @@
         <select id="cv-prof-al" class="cv-select cv-prof-al" data-prof-al></select>
         <button type="button" class="cv-toggle" data-pvi-add aria-pressed="false" title="Click in the profile to add PVIs (I)">Add PVIs</button>
                 <button type="button" class="cv-toggle" data-prof-snap aria-pressed="true" title="Snap to PVIs, ground points and the ground line while adding or dragging a PVI (hold Alt for a free point)">Snap</button>
-                <button type="button" class="cv-toggle" data-prof-fl aria-pressed="true" title="Show feature lines in the profile: where they cross the alignment, labelled with their name and elevation">Feature lines</button>
+                <button type="button" class="cv-toggle" data-prof-fl aria-pressed="true" title="Show feature lines in the profile: where they cross the alignment, labeled with their name and elevation">Feature lines</button>
         <label class="cv-prof-within" title="Also draw the feature lines that run within this distance of the centerline (empty or 0: crossings only)">Alongside within <input type="text" inputmode="decimal" class="cv-input" data-prof-fl-within placeholder="0"></label>
         <span class="cv-note cv-prof-read" data-prof-read></span>
         <button type="button" class="cv-x" data-prof-close aria-label="Hide the profile view"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
@@ -448,7 +490,10 @@
             <option value="NEZ">NEZ</option>
             <option value="ENZ">ENZ</option>
           </select>
+          <label for="cv-imp-second" data-imp-second-label hidden>Second reading (for cokriging)</label>
+          <select id="cv-imp-second" class="cv-select" data-imp-second hidden aria-describedby="cv-imp-second-note"></select>
         </div>
+        <p class="cv-note" id="cv-imp-second-note" data-imp-second-note hidden>A column after the point columns can be a second number measured at the points (a depth, a reading). It is kept with each point and used only by the Cokriging method. None is the start: nothing is guessed.</p>
         <p class="cv-note" data-imp-summary></p>
         <div class="cv-imp-preview" data-imp-preview></div>
         <div data-imp-bad></div>
@@ -481,6 +526,7 @@
         </div>
         <p class="cv-note">The same plan linework either way. DWG in the format of the year picked (an older one for older CAD software); DXF as R12 text.</p>
         <label class="cv-check" data-dwg-map-row hidden><input type="checkbox" data-dwg-map checked> Map layers as a picture beside the drawing (downloads a .zip: the DWG, a PNG and its world file)</label>
+        <label class="cv-check" title="Construction lines are design aids and are left out by default. Tick to draw them too."><input type="checkbox" data-include-cons> Include construction elements</label>
       </div>
       <div class="cv-dlg-foot">
         <button type="button" class="btn-line btn-sm-cc" data-close>Cancel</button>
@@ -569,6 +615,7 @@
           </select>
         </div>
         <label class="cv-check" data-plot-map-row hidden><input type="checkbox" data-plot-map checked> Map layers under the plan (as a picture)</label>
+        <label class="cv-check" title="Construction lines are design aids and are left out by default. Tick to draw them too."><input type="checkbox" data-include-cons> Include construction elements</label>
         <p class="cv-note" data-plot-info></p>
       </div>
       <div class="cv-dlg-foot">
@@ -580,7 +627,7 @@
 </main>
 <script>(function () { try { var v = JSON.parse(localStorage.getItem("cc-app-settings:civilcraft") || '{}').ui; if (typeof v === 'number' && v >= 0.8 && v <= 1.4 && v !== 1) { document.documentElement.style.setProperty('--shell-ui', String(v)); document.documentElement.classList.add('shell-ui-sized'); } } catch (e) {} })();</script>
 <script>(function () { try { var v = JSON.parse(localStorage.getItem("cc-app-settings:civilcraft") || '{}').density; if (v === 'compact') document.documentElement.setAttribute('data-cc-density', 'compact'); } catch (e) {} })();</script>
-<dialog class="shell-settings shell-settings-wide" data-app-settings data-app="civilcraft" data-app-name="CivilCraft" data-panels="move window" data-shell-ui data-shell-07 aria-labelledby="shell-settings-h">
+<dialog class="shell-settings shell-settings-wide" data-app-settings data-app="civilcraft" data-app-name="CivilCraft" data-panels="move window" data-shell-ui data-shell-07 data-shell-search aria-labelledby="shell-settings-h">
   <form method="dialog" class="shell-dlg">
     <div class="shell-dlg-head">
       <h2 id="shell-settings-h">CivilCraft settings</h2>
@@ -600,12 +647,12 @@
     </div>
     <div class="shell-dlg-body">
               <section class="shell-pane" id="shell-pane-app" role="tabpanel" aria-labelledby="shell-tab-app" data-settings-pane="app">
-          <p class="shell-hint-text shell-pane-lede">These settings are only for CivilCraft, and you can change them only here, in the app.</p>
-                    <fieldset class="shell-set shell-set-wide" data-input-set>
+          <p class="shell-hint-text shell-pane-lede">These settings apply only to CivilCraft.</p>
+                    <fieldset class="shell-set shell-set-wide" data-input-set data-sec-group="keys" data-sec-group-label="Keys and commands">
             <legend>Menus, keys and mouse</legend>
             <div data-input-settings><p class="shell-hint-text">Loading the menu styles…</p></div>
           </fieldset>
-                    <fieldset class="shell-set" data-cv-settings>
+                    <fieldset data-sec-group="points" data-sec-group-label="Survey points" class="shell-set" data-cv-settings>
   <legend>Point rows</legend>
   <div class="shell-seg cv-set-seg2" role="radiogroup" aria-label="Point rows">
     <label><input type="radio" name="cvOrder" value="PNEZD"> P, N, E, Z, D</label>
@@ -613,7 +660,7 @@
   </div>
   <p class="shell-hint-text">Point, northing, easting, elevation, description — or easting before northing. Used for points you copy (the rows a spreadsheet gets), point rows you paste, and the import&#039;s guess when a file has no header row.</p>
 </fieldset>
-<fieldset class="shell-set">
+<fieldset data-sec-group="points" class="shell-set">
   <legend>Numbers for pasted points</legend>
   <div class="shell-seg cv-set-seg2" role="radiogroup" aria-label="Numbers for pasted points">
     <label><input type="radio" name="cvRenumber" value="clash"> Keep free numbers</label>
@@ -625,7 +672,7 @@
   </div>
   <p class="shell-hint-text">Keep free numbers: a pasted point keeps its number when no point has it, and only clashing points are renumbered. Two points never share a number. Leave the start empty to count on from the highest number in use; with a start, new numbers count up from it, skipping any already taken.</p>
 </fieldset>
-<fieldset class="shell-set">
+<fieldset data-sec-group="points" class="shell-set">
   <legend>Point labels</legend>
   <div class="shell-seg" role="radiogroup" aria-label="Point labels">
     <label><input type="radio" name="cvLabels" value="n"> Number</label>
@@ -634,7 +681,7 @@
   </div>
   <p class="shell-hint-text">What a point label shows when Point labels is on under Display. DXF, DWG and PDF exports show the same.</p>
 </fieldset>
-<fieldset class="shell-set">
+<fieldset data-sec-group="view" data-sec-group-label="Plan and 3D view" class="shell-set">
   <legend>Corner indicator</legend>
   <div class="shell-seg" role="radiogroup" aria-label="Corner indicator">
     <label><input type="radio" name="cvCorner" value="cube"> <i class="bi bi-box" aria-hidden="true"></i> View cube</label>
@@ -643,7 +690,7 @@
   </div>
   <p class="shell-hint-text">The view cube sits at the top right of the plan and the 3D view. On the plan it shows the top; click any other side, edge or corner, or drag it, to see the site in 3D from there. In 3D, click to look from a side, drag it to orbit, drag the compass ring to turn. The axis icon is a small X, Y (and Z in 3D) marker at the bottom left.</p>
 </fieldset>
-<fieldset class="shell-set">
+<fieldset data-sec-group="view" class="shell-set">
   <legend>3D vertical exaggeration</legend>
   <div class="shell-seg cv-set-seg5" role="radiogroup" aria-label="3D vertical exaggeration">
     <label><input type="radio" name="cvExag" value="1"> 1×</label>
@@ -654,7 +701,7 @@
   </div>
   <p class="shell-hint-text">How much the 3D view stretches elevations. The list on the 3D view&#039;s bar is the same setting. Volumes, profiles and 3D exports stay at true scale.</p>
 </fieldset>
-<fieldset class="shell-set">
+<fieldset data-sec-group="maps" data-sec-group-label="Maps and coordinates" class="shell-set">
   <legend>Latitude and longitude</legend>
   <div class="shell-seg cv-set-seg2" role="radiogroup" aria-label="Latitude and longitude">
     <label><input type="radio" name="cvLatlon" value="dms"> 30°18′00.00″ N</label>
@@ -662,7 +709,7 @@
   </div>
   <p class="shell-hint-text">How the status bar shows the pointer’s latitude and longitude: degrees, minutes and seconds, or decimal degrees. It shows them only when the project has a coordinate system (GIS › Coordinates).</p>
 </fieldset>
-<fieldset class="shell-set">
+<fieldset data-sec-group="maps" class="shell-set">
   <legend>Map layers from the internet</legend>
   <div class="shell-seg cv-set-seg2" role="radiogroup" aria-label="Map layers from the internet">
     <label><input type="radio" name="cvInternet" value="off"> Off</label>
@@ -670,7 +717,7 @@
   </div>
   <p class="shell-hint-text">When on, CivilCraft asks the map servers you add for pictures of the area on screen. Your drawing stays on this computer; the server sees the area and your internet address. Off, no map server is asked for anything; a georeferenced image file works either way.</p>
 </fieldset>
-<fieldset class="shell-set" data-cv-assist-set>
+<fieldset data-sec-group="help" data-sec-group-label="Help while you draw" class="shell-set" data-cv-assist-set>
   <legend>Assistants</legend>
   <label class="shell-check"><input type="checkbox" name="cvAssist"> Let AI assistants and scripts use CivilCraft</label>
   <p class="shell-hint-text">An assistant on this computer reaches CivilCraft through CadCraft Studio, only while this is on. Off by default; turning it off disconnects at once.</p>
@@ -686,7 +733,7 @@
 </fieldset>
         </section>
             <section class="shell-pane" id="shell-pane-general" role="tabpanel" aria-labelledby="shell-tab-general" data-settings-pane="general">
-      <fieldset data-sec-group="interface" class="shell-set" data-layout-set>
+      <fieldset data-sec-group="interface" class="shell-set" data-layout-set data-sec-order="2">
         <legend>Interface style</legend>
                 <section class="shell-group" aria-labelledby="shell-grp-pick"><h3 class="shell-group-h" id="shell-grp-pick">Pick a style</h3>
         <p class="shell-hint-text" id="shell-ws-h">Interface style</p>
@@ -700,12 +747,13 @@
                     <label class="shell-ws-opt"><input type="radio" name="workspace" value="autorev"> <i class="bi bi-layout-sidebar" aria-hidden="true"></i> <span><span class="shell-ws-name">AutoRev</span> <span class="shell-hint-text shell-ws-hint">The arrangement people coming from other BIM programs already know: quick-access bar, flat ribbon panels, options bar, Properties above the Project Browser, view tabs and a view control bar.</span></span></label>
                     <label class="shell-ws-opt"><input type="radio" name="workspace" value="duncan"> <i class="bi bi-layout-three-columns" aria-hidden="true"></i> <span><span class="shell-ws-name">Duncan</span> <span class="shell-hint-text shell-ws-hint">A reduced default for fast learning: two rows of about 40 tools with the full sets under each ▾, an icon rail with one panel, a command line in the status strip and nothing over the drawing. Every bar and panel can be torn off.</span></span></label>
                     <label class="shell-ws-opt"><input type="radio" name="workspace" value="vector"> <i class="bi bi-window-desktop" aria-hidden="true"></i> <span><span class="shell-ws-name">Vector</span> <span class="shell-hint-text shell-ws-hint">A classic desktop drawing workspace: a menu bar, a view bar and a mode bar over the drawing, Basic and Tool Sets palettes on the left, Object Info and Navigation on the right, document tabs and a coordinate strip.</span></span></label>
-                    <label class="shell-ws-opt"><input type="radio" name="workspace" value="sketch"> <i class="bi bi-box" aria-hidden="true"></i> <span><span class="shell-ws-name">Sketch</span> <span class="shell-hint-text shell-ws-hint">A 3D modelling workspace for people who draw and push/pull: menus File to Help, rows of tool icons over the drawing, a slim column of drawing tools down the left, a tray on the right with Entity info, document tabs and a status line.</span></span></label>
-                    <label class="shell-ws-opt"><input type="radio" name="workspace" value="rhino"> <i class="bi bi-bounding-box" aria-hidden="true"></i> <span><span class="shell-ws-name">Multi-view</span> <span class="shell-hint-text shell-ws-hint">A curve, surface and solid modelling workspace for people who drive a model from a command line: menus File to Help, rows of tool icons over the drawing, two columns of drawing tools on the left, Top, Front, Right and Perspective views side by side where the app has them, a panel on the right and a command line in the status strip. Pair it with the Rhino keys in Settings &gt; Menus, keys and mouse.</span></span></label>
+                    <label class="shell-ws-opt"><input type="radio" name="workspace" value="sketch"> <i class="bi bi-box" aria-hidden="true"></i> <span><span class="shell-ws-name">Sketch</span> <span class="shell-hint-text shell-ws-hint">A 3D modeling workspace for people who draw and push/pull: menus File to Help, rows of tool icons over the drawing, a slim column of drawing tools down the left, a tray on the right with Entity info, document tabs and a status line.</span></span></label>
+                    <label class="shell-ws-opt"><input type="radio" name="workspace" value="rhino"> <i class="bi bi-bounding-box" aria-hidden="true"></i> <span><span class="shell-ws-name">Multi-view</span> <span class="shell-hint-text shell-ws-hint">A curve, surface and solid modeling workspace for people who drive a model from a command line: menus File to Help, rows of tool icons over the drawing, two columns of drawing tools on the left, Top, Front, Right and Perspective views side by side where the app has them, a panel on the right and a command line in the status strip. Pair it with the Rhino keys in Settings &gt; Menus, keys and mouse.</span></span></label>
                     <label class="shell-ws-opt"><input type="radio" name="workspace" value="pro-cad1"> <i class="bi bi-layout-text-window-reverse" aria-hidden="true"></i> <span><span class="shell-ws-name">PRO-cad1 Ribbon</span> <span class="shell-hint-text shell-ws-hint">For people coming from the ribbon drafting, building and civil design programs: quick access in the title bar, ribbon tabs and panels, an options bar, Properties over the browser, document tabs, a view control bar and a command line. One Pro look in every app.</span></span></label>
                     <label class="shell-ws-opt"><input type="radio" name="workspace" value="pro-cad2"> <i class="bi bi-diagram-3" aria-hidden="true"></i> <span><span class="shell-ws-name">PRO-cad2 Workbench</span> <span class="shell-hint-text shell-ws-hint">For people coming from the mechanical and parametric design programs: one command bar of named tool groups, the browser tree over Properties, a navigation bar under the model and an edit palette by the pointer. One Pro look in every app.</span></span></label>
                     <label class="shell-ws-opt"><input type="radio" name="workspace" value="pro-cad3"> <i class="bi bi-pencil-square" aria-hidden="true"></i> <span><span class="shell-ws-name">PRO-cad3 Review</span> <span class="shell-hint-text shell-ws-hint">For people coming from the markup and takeoff programs: menus, two rows of tools, a panel with an icon rail, a tool chest with your own tools on the right and a scale bar under the sheet. One Pro look in every app.</span></span></label>
-                    <label class="shell-ws-opt"><input type="radio" name="workspace" value="pro-cad4"> <i class="bi bi-columns-gap" aria-hidden="true"></i> <span><span class="shell-ws-name">PRO-cad4 Studio</span> <span class="shell-hint-text shell-ws-hint">For people coming from the menu-and-palette modelling programs: menus, a row of tool icons, a two-column tool palette, an info bar, a tray on the right and a command line. One Pro look in every app.</span></span></label>
+                    <label class="shell-ws-opt"><input type="radio" name="workspace" value="pro-cad4"> <i class="bi bi-columns-gap" aria-hidden="true"></i> <span><span class="shell-ws-name">PRO-cad4 Studio</span> <span class="shell-hint-text shell-ws-hint">For people coming from the menu-and-palette modeling programs: menus, a row of tool icons, a two-column tool palette, an info bar, a tray on the right and a command line. One Pro look in every app.</span></span></label>
+                    <label class="shell-ws-opt is-off"><input type="radio" name="workspace" value="simple" disabled> <i class="bi bi-person-check" aria-hidden="true"></i> <span><span class="shell-ws-name">Simple <span class="shell-hint-text">(not in CivilCraft yet)</span></span> <span class="shell-hint-text shell-ws-hint">Few tools, big buttons with words on them, one panel and no command line: for a first CivilCraft session. &quot;Show all tools&quot; brings back the layout you had.</span></span></label>
                   </div>
                 <div class="shell-ws-extra" data-ws-extra hidden>
           <p class="shell-hint-text">From add-ons and files</p>
@@ -762,34 +810,34 @@
         <p class="shell-hint-text">Puts the toolbar (order, lock and buttons), the panels, the screen mode and the menu style back to how CivilCraft starts. Your theme, language, sizes and CivilCraft&#039;s own settings stay as they are.</p>
         </section>
       </fieldset>
-            <fieldset data-sec-group="interface" class="shell-set" data-icons-set>
+            <fieldset data-sec-group="interface" class="shell-set" data-icons-set data-sec-order="3">
         <legend>Icons</legend>
         <section class="shell-group" aria-labelledby="shell-grp-icstyle"><h3 class="shell-group-h" id="shell-grp-icstyle">Icon style</h3>
         <p class="shell-hint-text" id="shell-ic-h">How the tool icons look in layouts that use the CadCraft icon set, like Duncan.</p>
         <div class="shell-seg shell-seg-col" role="radiogroup" aria-labelledby="shell-ic-h">
-          <label class="shell-ws-opt"><input type="radio" name="icons" value="full"> <i class="bi bi-palette" aria-hidden="true"></i> <span><span class="shell-ws-name">Full colour</span> <span class="shell-hint-text shell-ws-hint">Two-tone icons with colour fills.</span></span></label>
-          <label class="shell-ws-opt"><input type="radio" name="icons" value="outline"> <i class="bi bi-pencil" aria-hidden="true"></i> <span><span class="shell-ws-name">Outline</span> <span class="shell-hint-text shell-ws-hint">Line drawings in one colour of your choice.</span></span></label>
+          <label class="shell-ws-opt"><input type="radio" name="icons" value="full"> <i class="bi bi-palette" aria-hidden="true"></i> <span><span class="shell-ws-name">Full color</span> <span class="shell-hint-text shell-ws-hint">Two-tone icons with color fills.</span></span></label>
+          <label class="shell-ws-opt"><input type="radio" name="icons" value="outline"> <i class="bi bi-pencil" aria-hidden="true"></i> <span><span class="shell-ws-name">Outline</span> <span class="shell-hint-text shell-ws-hint">Line drawings in one color of your choice.</span></span></label>
                     <label class="shell-ws-opt"><input type="radio" name="icons" value="app"> <i class="bi bi-grid-3x3-gap" aria-hidden="true"></i> <span><span class="shell-ws-name">Each app&#039;s own drawings</span> <span class="shell-hint-text shell-ws-hint">The icons the app draws for itself.</span></span></label>
         </div>
         </section>
-        <section class="shell-group" aria-labelledby="shell-grp-iccolor"><h3 class="shell-group-h" id="shell-grp-iccolor">Colour and preview</h3>
+        <section class="shell-group" aria-labelledby="shell-grp-iccolor"><h3 class="shell-group-h" id="shell-grp-iccolor">Color and preview</h3>
         <div class="shell-row" data-icons-color-row>
-          <label for="shell-ic-color">Outline colour</label>
+          <label for="shell-ic-color">Outline color</label>
           <input type="color" id="shell-ic-color" data-icons-color value="#1b7fb5">
-          <button type="button" class="btn-line btn-sm-cc" data-icons-reset><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Use the app colour</button>
+          <button type="button" class="btn-line btn-sm-cc" data-icons-reset><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Use the app color</button>
         </div>
         <div class="shell-icons-preview" aria-hidden="true" data-icons-preview></div>
                 <p class="shell-hint-text">The icons are vector drawings: they stay sharp at any size and follow Interface size.</p>
         </section>
       </fieldset>
-      <fieldset data-sec-group="interface" class="shell-set">
+      <fieldset data-sec-group="interface" class="shell-set" data-sec-order="1">
         <legend>Theme</legend>
                 <div class="shell-seg" role="radiogroup" aria-label="Theme">
           <label><input type="radio" name="theme" value="paper"> <i class="bi bi-sun" aria-hidden="true"></i> Paper (light)</label>
           <label><input type="radio" name="theme" value="model"> <i class="bi bi-moon" aria-hidden="true"></i> Model (dark)</label>
           <label><input type="radio" name="theme" value="system"> <i class="bi bi-circle-half" aria-hidden="true"></i> Match my system</label>
         </div>
-        <p class="shell-hint-text">The theme applies to every CadCraft app and the site.</p>
+        <p class="shell-hint-text">The theme applies to every app and the site.</p>
       </fieldset>
 
       <fieldset data-sec-group="language" class="shell-set" data-lang-set>
@@ -820,8 +868,8 @@
                           <option value="fi" lang="fi">Suomi</option>
                           <option value="fil" lang="fil">Filipino</option>
                           <option value="fr" lang="fr">Français</option>
-                          <option value="gl" lang="gl">gl</option>
-                          <option value="gn" lang="gn">gn</option>
+                          <option value="gl" lang="gl">Galego</option>
+                          <option value="gn" lang="gn">Avañeʼẽ</option>
                           <option value="he" lang="he">עברית</option>
                           <option value="hi" lang="hi">हिन्दी</option>
                           <option value="hr" lang="hr">Hrvatski</option>
@@ -883,7 +931,7 @@
         </div>
       </fieldset>
 
-      <fieldset class="shell-set shell-set-wide" data-units-set data-units-src="/assets/apps/civilcraft/dev/unit-settings.js">
+      <fieldset data-sec-group="language" class="shell-set shell-set-wide" data-units-set data-units-src="/assets/apps/civilcraft/dev/unit-settings.js">
         <legend>Units</legend>
         <p class="shell-units-global"><i class="bi bi-globe2" aria-hidden="true"></i> Global settings: each app can have its own measurement settings and defaults too.</p>
         <p class="shell-hint-text">Switch a unit on to see it in the unit lists. The star marks the default for new drawings, measures and items. These choices are the same in every app in this browser.</p>
@@ -902,7 +950,15 @@
           <pre data-hw-json hidden style="white-space:pre-wrap;max-height:16rem;overflow:auto;font-size:.75rem"></pre>
         </details>
       </fieldset>
-      <fieldset data-sec-group="interface" class="shell-set" data-crosshair-set>
+      <fieldset data-sec-group="interface" class="shell-set" data-viewcube-set data-sec-order="8">
+        <legend>View cube position</legend>
+        <div class="shell-seg" role="radiogroup" aria-label="View cube position">
+          <label><input type="radio" name="viewcubeAt" value="top" data-viewcube-at> <i class="bi bi-arrow-up-right-square" aria-hidden="true"></i> Top right</label>
+          <label><input type="radio" name="viewcubeAt" value="bottom" data-viewcube-at> <i class="bi bi-arrow-down-right-square" aria-hidden="true"></i> Bottom right</label>
+        </div>
+        <p class="shell-hint-text">The view cube sits in the same corner of the 3D view in every app.</p>
+      </fieldset>
+      <fieldset data-sec-group="interface" class="shell-set" data-crosshair-set data-sec-order="7">
         <legend>Full-screen crosshair</legend>
         <label class="shell-check"><input type="checkbox" name="crosshairAll" data-crosshair-all> Crosshair from edge to edge in every app</label>
         <p class="shell-hint-text">Two thin lines through the pointer across the whole drawing or view, to check that things line up (CURSORSIZE 100). Not with a finger.</p>
@@ -925,7 +981,7 @@
         <div><button type="button" class="btn-line btn-sm-cc" data-hidden-all hidden><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Show all again</button></div>
       </fieldset>
 
-      <fieldset data-sec-group="interface" class="shell-set">
+      <fieldset data-sec-group="interface" class="shell-set" data-sec-order="6">
         <legend>Screen</legend>
         <div class="shell-row">
           <label for="shell-screen">When CivilCraft opens</label>
@@ -938,7 +994,7 @@
         <p class="shell-hint-text">Browsers allow full screen only after a click or key press, so it starts on your first click in the drawing.</p>
       </fieldset>
 
-      <fieldset data-sec-group="interface" class="shell-set" data-tb-set>
+      <fieldset data-sec-group="interface" class="shell-set" data-tb-set data-sec-order="4">
         <legend>Toolbar</legend>
         <section class="shell-group" aria-labelledby="shell-grp-tbbtn"><h3 class="shell-group-h" id="shell-grp-tbbtn">Buttons</h3>
         <div class="shell-seg" role="radiogroup" aria-label="Toolbar buttons">
@@ -1008,7 +1064,7 @@
         <p class="shell-hint-text">The pen&#039;s side button, its eraser end and the finger taps are set in Input devices, where they can run any command.</p>        <p class="shell-hint-text">With Only move the view, one finger on the drawing does nothing and two fingers move and zoom it. These choices are for this device, in every app. A pen is noticed the first time you use one here.</p>
       </fieldset>
       
-            <fieldset data-sec-group="other" class="shell-set shell-set-wide" data-dev-set>
+            <fieldset data-sec-group="input" class="shell-set shell-set-wide" data-dev-set>
         <legend>Input devices</legend>
         <div data-dev-settings><p class="shell-hint-text">Loading the menu styles…</p></div>
       </fieldset>
@@ -1018,7 +1074,7 @@
         <div data-access-settings><p class="shell-hint-text">Loading the menu styles…</p></div>
       </fieldset>
       
-      <fieldset data-sec-group="interface" class="shell-set" data-sizes-set>
+      <fieldset data-sec-group="interface" class="shell-set" data-sizes-set data-sec-order="5">
         <legend>Sizes and panels</legend>
         <section class="shell-group" aria-labelledby="shell-grp-szsize"><h3 class="shell-group-h" id="shell-grp-szsize">Text and spacing</h3>
                 <div class="shell-row">
@@ -1075,7 +1131,7 @@
           </div>
           <p class="shell-hint-text">Drag a panel by its name to dock it left, right or at the bottom, or drop it over the drawing to float it. A new window can go on your other screen. Reset layout puts every panel back where it started.</p>
                 </section>
-        <section class="shell-group" aria-labelledby="shell-grp-szbeh"><h3 class="shell-group-h" id="shell-grp-szbeh">Behaviour</h3>
+        <section class="shell-group" aria-labelledby="shell-grp-szbeh"><h3 class="shell-group-h" id="shell-grp-szbeh">Behavior</h3>
         <label class="shell-check"><input type="checkbox" name="tips"> Show the full name in a tooltip when text is cut off (…)</label>
         <label class="shell-check"><input type="checkbox" name="autofocus"> Auto-focus panels</label>
         <p class="shell-hint-text">In a panel with several sections, opening one (by clicking its heading or by choosing a tool in the menu) closes the others so the panel stays on what you are doing. The lock beside a heading keeps that section open. Turn this off to open and close sections yourself.</p>
@@ -1099,23 +1155,39 @@
     </div>
   </form>
 </dialog>
-<aside class="help-panel" data-help-panel role="complementary" aria-label="Help" data-os-default="windows" hidden></aside>
+<aside class="help-panel" data-help-panel role="complementary" aria-label="Help" data-os-default="windows" data-app="civilcraft" data-version="dev" hidden></aside>
 <script src="/assets/js/bootstrap/current/bootstrap.bundle.min.js" defer></script>
 <script src="/assets/js/site.js" defer></script>
 <script src="/assets/js/app-shell.js" defer></script>
 <script src="/assets/js/app-settings.js" defer></script>
 <script src="/assets/js/app-panels.js" defer></script>
+<script src="/assets/js/app-palette.js" defer></script>
+<script src="/assets/js/app-about.js" defer></script>
+<script src="/assets/js/app-newhere.js" defer></script>
+<script src="/assets/js/app-popfit.js" defer></script>
+<script src="/assets/js/app-tooltips.js" defer></script>
+<script src="/assets/js/app-start-tip.js" defer></script>
+<script src="/assets/js/app-tabs-scroll.js" defer></script>
+<script src="/assets/js/app-doc-title.js" defer></script>
 <script type="application/json" id="cc-phone">{"app":"civilcraft","phone":{"hint":"[data-toolhint]"}}</script>
 <script src="/assets/js/app-phone.js" defer></script>
+<script src="/assets/js/app-crosshair.js" defer></script>
+<script type="module" src="/assets/js/app-toolbar-tear.js"></script>
+<script type="module" src="/assets/js/app-fit.js"></script>
+<script type="module" src="/assets/js/app-import-units.js"></script>
 <script type="module" src="/assets/js/help-panel.js"></script>
 <script type="application/json" id="cc-workspace">{"app":"civilcraft","appName":"CivilCraft","layouts":["docked","toolbox","autorev","duncan","vector","sketch","rhino","pro-cad1","pro-cad2","pro-cad3","pro-cad4","drafting"],"builtins":{"docked":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022docked\u0022,\n  \u0022name\u0022: \u0022Ribbon and project browser\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.docked\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.docked.hint\u0022,\n  \u0022description\u0022: \u0022Ribbon tabs over the drawing, Properties and a browser stacked in the left panel, a tab for each open view, a status bar.\u0022,\n  \u0022author\u0022: \u0022CadCraft (from drsurfbum\u0027s workspace, BimCraft 0.7)\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022regular\u0022, \u0022outline\u0022: \u0022faint\u0022, \u0022tabs\u0022: \u0022filled\u0022 },\n  \u0022blocks\u0022: [\n    { \u0022block\u0022: \u0022titlebar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0, \u0022quick\u0022: [\u0022open\u0022, \u0022save\u0022, \u0022undo\u0022, \u0022redo\u0022], \u0022inventory\u0022: true },\n    { \u0022block\u0022: \u0022ribbon\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022file\u0022: [\u0022open\u0022, \u0022save\u0022], \u0022collapse\u0022: true, \u0022tearOff\u0022: true },\n    { \u0022block\u0022: \u0022options\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 2, \u0022commands\u0022: [\u0022clear\u0022] },\n    { \u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022 },\n    { \u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022left-panel\u0022, \u0022upper\u0022: \u0022properties\u0022, \u0022lower\u0022: [\u0022browser\u0022, \u0022panel\u0022] },\n    { \u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022 },\n    { \u0022block\u0022: \u0022viewbar\u0022, \u0022place\u0022: \u0022view-bottom\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022scale\u0022, \u0022detail\u0022, \u0022range\u0022, \u0022fit\u0022] },\n    { \u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0 }\n  ]\n}\n","toolbox":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022toolbox\u0022,\n  \u0022name\u0022: \u0022Toolbox and info box\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.toolbox\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.toolbox.hint\u0022,\n  \u0022description\u0022: \u0022The app\u0027s toolbar across the top, an info box for the running tool or the picked element, a column of tools with your own slots on the left, a navigator with Properties on the right, a tab for every view, quick options at the bottom and an edit palette by the pointer.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022regular\u0022, \u0022outline\u0022: \u0022box\u0022, \u0022tabs\u0022: \u0022underline\u0022 },\n  \u0022blocks\u0022: [\n    { \u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022stage-top\u0022, \u0022order\u0022: 0 },\n    { \u0022block\u0022: \u0022infobox\u0022, \u0022place\u0022: \u0022stage-top\u0022, \u0022order\u0022: 1, \u0022slots\u0022: [\u0022level\u0022, \u0022tool\u0022, \u0022document\u0022] },\n    { \u0022block\u0022: \u0022toolbox\u0022, \u0022place\u0022: \u0022stage-left\u0022, \u0022order\u0022: 0, \u0022collapse\u0022: true, \u0022tearOff\u0022: true, \u0022mine\u0022: true },\n    { \u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022right-panel\u0022, \u0022upper\u0022: \u0022browser\u0022, \u0022lower\u0022: [\u0022properties\u0022, \u0022panel\u0022] },\n    { \u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022all\u0022 },\n    { \u0022block\u0022: \u0022quickbar\u0022, \u0022place\u0022: \u0022stage-bottom\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022scale\u0022, \u0022detail\u0022, \u0022range\u0022, \u0022fit\u0022, \u0022layout\u0022, \u0022units\u0022] },\n    { \u0022block\u0022: \u0022petpalette\u0022, \u0022place\u0022: \u0022float\u0022 }\n  ]\n}\n","autorev":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022autorev\u0022,\n  \u0022name\u0022: \u0022AutoRev\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.autorev\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.autorev.hint\u0022,\n  \u0022description\u0022: \u0022Quick-access title bar, ribbon tabs with flat panels, an options bar, Properties above the Project Browser on the left, view tabs, a view control bar and a status bar: the arrangement people coming from other BIM programs already know.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022none\u0022, \u0022tabs\u0022: \u0022underline\u0022 },\n  \u0022blocks\u0022: [\n    { \u0022block\u0022: \u0022titlebar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0, \u0022quick\u0022: [\u0022open\u0022, \u0022save\u0022, \u0022undo\u0022, \u0022redo\u0022], \u0022inventory\u0022: true },\n    { \u0022block\u0022: \u0022ribbon\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022file\u0022: [\u0022open\u0022, \u0022save\u0022], \u0022collapse\u0022: true, \u0022tearOff\u0022: true },\n    { \u0022block\u0022: \u0022options\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 2 },\n    { \u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022 },\n    { \u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022left-panel\u0022, \u0022upper\u0022: \u0022properties\u0022, \u0022lower\u0022: [\u0022browser\u0022, \u0022panel\u0022] },\n    { \u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022 },\n    { \u0022block\u0022: \u0022viewbar\u0022, \u0022place\u0022: \u0022view-bottom\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022scale\u0022, \u0022detail\u0022, \u0022range\u0022, \u0022fit\u0022] },\n    { \u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0 }\n  ]\n}\n","duncan":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022duncan\u0022,\n  \u0022name\u0022: \u0022Duncan\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.duncan\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.duncan.hint\u0022,\n  \u0022description\u0022: \u0022A reduced default for fast learning: a top bar, two rows of about 40 tools with the full sets one click away under each \u25be, an icon rail with one panel beside it, a command line docked in the status strip, and nothing floating over the drawing. Every bar, group and panel can be torn off.\u0022,\n  \u0022author\u0022: \u0022CadCraft (from Duncan Philips\u0027s interface mockup, BimCraft 0.2.0)\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022box\u0022, \u0022tabs\u0022: \u0022underline\u0022 },\n  \u0022blocks\u0022: [\n    { \u0022block\u0022: \u0022titlebar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0, \u0022quick\u0022: [\u0022open\u0022, \u0022save\u0022, \u0022undo\u0022, \u0022redo\u0022], \u0022inventory\u0022: true },\n    { \u0022block\u0022: \u0022toolrows\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022visible\u0022: 7, \u0022tearOff\u0022: true, \u0022icons\u0022: \u0022set\u0022 },\n    { \u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022 },\n    { \u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022left-panel\u0022, \u0022upper\u0022: \u0022properties\u0022, \u0022lower\u0022: [\u0022browser\u0022, \u0022panel\u0022], \u0022rail\u0022: true },\n    { \u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0, \u0022command\u0022: true, \u0022tearOff\u0022: true }\n  ]\n}\n","vector":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022vector\u0022,\n  \u0022name\u0022: \u0022Vector\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.vector\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.vector.hint\u0022,\n  \u0022description\u0022: \u0022A classic desktop drawing workspace: a menu bar (File, Edit, View, Modify, Model, AEC, Tools, Text, Window, Cloud, Help), a view bar and a mode bar over the drawing, Basic and Tool Sets palettes on the left, Object Info and Navigation on the right, document tabs and a coordinate strip.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022box\u0022, \u0022tabs\u0022: \u0022filled\u0022 },\n  \u0022blocks\u0022: [\n    { \u0022block\u0022: \u0022menubar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0 },\n    { \u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022 },\n    { \u0022block\u0022: \u0022infobox\u0022, \u0022place\u0022: \u0022stage-top\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022level\u0022, \u0022document\u0022, \u0022scale\u0022, \u0022detail\u0022] },\n    { \u0022block\u0022: \u0022options\u0022, \u0022place\u0022: \u0022stage-top\u0022, \u0022order\u0022: 1 },\n    { \u0022block\u0022: \u0022toolpalette\u0022, \u0022place\u0022: \u0022stage-left\u0022, \u0022order\u0022: 0, \u0022columns\u0022: 4, \u0022icons\u0022: \u0022set\u0022, \u0022attributes\u0022: true },\n    { \u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022right-panel\u0022, \u0022upper\u0022: \u0022properties\u0022, \u0022lower\u0022: [\u0022browser\u0022, \u0022panel\u0022] },\n    { \u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022 },\n    { \u0022block\u0022: \u0022quickbar\u0022, \u0022place\u0022: \u0022stage-bottom\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022fit\u0022, \u0022layout\u0022, \u0022units\u0022] },\n    { \u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0 }\n  ]\n}\n","sketch":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022sketch\u0022,\n  \u0022name\u0022: \u0022Sketch\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.sketch\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.sketch.hint\u0022,\n  \u0022description\u0022: \u0022A 3D modelling workspace for people who draw and push/pull: a menu bar (File, Edit, View, Camera, Draw, Tools, Window, Extensions, Help), rows of tool icons over the drawing, a slim column of drawing tools down the left, a tray on the right (Entity info, Properties, Browser), document tabs and a status line.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022faint\u0022, \u0022tabs\u0022: \u0022filled\u0022 },\n  \u0022blocks\u0022: [\n    { \u0022block\u0022: \u0022menubar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0, \u0022set\u0022: \u0022sketch\u0022 },\n    { \u0022block\u0022: \u0022toolrows\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022visible\u0022: 7, \u0022tearOff\u0022: true, \u0022icons\u0022: \u0022set\u0022 },\n    { \u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022 },\n    { \u0022block\u0022: \u0022toolpalette\u0022, \u0022place\u0022: \u0022stage-left\u0022, \u0022order\u0022: 0, \u0022columns\u0022: 1, \u0022sets\u0022: false, \u0022basic\u0022: \u0022sketch\u0022, \u0022icons\u0022: \u0022set\u0022 },\n    { \u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022right-panel\u0022, \u0022upper\u0022: \u0022properties\u0022, \u0022lower\u0022: [\u0022browser\u0022, \u0022panel\u0022] },\n    { \u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022 },\n    { \u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0 }\n  ]\n}\n","rhino":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022rhino\u0022,\n  \u0022name\u0022: \u0022Multi-view\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.rhino\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.rhino.hint\u0022,\n  \u0022description\u0022: \u0022A curve, surface and solid modelling workspace for people who drive a model from a command line: a menu bar (File, Edit, View, Curve, Surface, Solid, Mesh, Dimension, Transform, Tools, Analyze, Render, Panels, Help), rows of tool icons over the drawing, two columns of drawing tools down the left, the drawing area split into Top, Front, Right and Perspective views where the app has them, a panel on the right and a command line in the status strip.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022faint\u0022, \u0022tabs\u0022: \u0022underline\u0022 },\n  \u0022blocks\u0022: [\n    { \u0022block\u0022: \u0022menubar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0, \u0022set\u0022: \u0022rhino\u0022 },\n    { \u0022block\u0022: \u0022toolrows\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022visible\u0022: 8, \u0022tearOff\u0022: true, \u0022icons\u0022: \u0022set\u0022 },\n    { \u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022 },\n    { \u0022block\u0022: \u0022toolpalette\u0022, \u0022place\u0022: \u0022stage-left\u0022, \u0022order\u0022: 0, \u0022columns\u0022: 2, \u0022sets\u0022: false, \u0022basic\u0022: \u0022rhino\u0022, \u0022icons\u0022: \u0022set\u0022 },\n    { \u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022right-panel\u0022, \u0022upper\u0022: \u0022properties\u0022, \u0022lower\u0022: [\u0022browser\u0022, \u0022panel\u0022] },\n    { \u0022block\u0022: \u0022viewports\u0022, \u0022place\u0022: \u0022none\u0022, \u0022layout\u0022: \u0022four\u0022 },\n    { \u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022 },\n    { \u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0, \u0022command\u0022: true }\n  ]\n}\n","pro-cad1":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022pro-cad1\u0022,\n  \u0022name\u0022: \u0022PRO-cad1 Ribbon\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.procad1\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.procad1.hint\u0022,\n  \u0022description\u0022: \u0022The ribbon workspace of the drafting, building and civil design programs, in the Pro skin: a dark title bar with quick access, ribbon tabs and panels, an options bar, Properties over the browser on the left, document tabs, a view control bar and a command line in the status bar. The same chrome, sizes and icon colour in every app.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022none\u0022, \u0022tabs\u0022: \u0022underline\u0022, \u0022skin\u0022: \u0022pro\u0022 },\n  \u0022blocks\u0022: [\n    {\u0022block\u0022: \u0022titlebar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0, \u0022quick\u0022: [\u0022open\u0022, \u0022save\u0022, \u0022undo\u0022, \u0022redo\u0022]},\n    {\u0022block\u0022: \u0022ribbon\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022file\u0022: [\u0022open\u0022, \u0022save\u0022], \u0022collapse\u0022: true, \u0022tearOff\u0022: true},\n    {\u0022block\u0022: \u0022options\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 2},\n    {\u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022},\n    {\u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022left-panel\u0022, \u0022upper\u0022: \u0022properties\u0022, \u0022lower\u0022: [\u0022browser\u0022, \u0022panel\u0022]},\n    {\u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022},\n    {\u0022block\u0022: \u0022viewbar\u0022, \u0022place\u0022: \u0022view-bottom\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022scale\u0022, \u0022detail\u0022, \u0022range\u0022, \u0022fit\u0022, \u0022layout\u0022]},\n    {\u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0, \u0022command\u0022: true}\n  ]\n}\n","pro-cad2":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022pro-cad2\u0022,\n  \u0022name\u0022: \u0022PRO-cad2 Workbench\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.procad2\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.procad2.hint\u0022,\n  \u0022description\u0022: \u0022The workbench of the mechanical and parametric design programs, in the Pro skin: a dark title bar, one command bar of named tool groups with the full set under each group, the browser tree over Properties on the left, document tabs, a navigation bar under the model, an edit palette by the pointer and a status bar. The same chrome, sizes and icon colour in every app.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022none\u0022, \u0022tabs\u0022: \u0022underline\u0022, \u0022skin\u0022: \u0022pro\u0022 },\n  \u0022blocks\u0022: [\n    {\u0022block\u0022: \u0022titlebar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0, \u0022quick\u0022: [\u0022open\u0022, \u0022save\u0022, \u0022undo\u0022, \u0022redo\u0022]},\n    {\u0022block\u0022: \u0022toolrows\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022split\u0022: 12, \u0022visible\u0022: 5, \u0022tearOff\u0022: true, \u0022icons\u0022: \u0022set\u0022},\n    {\u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022},\n    {\u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022left-panel\u0022, \u0022upper\u0022: \u0022browser\u0022, \u0022lower\u0022: [\u0022properties\u0022, \u0022panel\u0022]},\n    {\u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022},\n    {\u0022block\u0022: \u0022quickbar\u0022, \u0022place\u0022: \u0022stage-bottom\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022fit\u0022, \u0022detail\u0022, \u0022scale\u0022, \u0022layout\u0022, \u0022units\u0022]},\n    {\u0022block\u0022: \u0022petpalette\u0022, \u0022place\u0022: \u0022float\u0022},\n    {\u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0}\n  ]\n}\n","pro-cad3":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022pro-cad3\u0022,\n  \u0022name\u0022: \u0022PRO-cad3 Review\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.procad3\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.procad3.hint\u0022,\n  \u0022description\u0022: \u0022The review desk of the markup and takeoff programs, in the Pro skin: a menu bar, two rows of tool icons, a panel with an icon rail on the left (pages and views, Properties, more), a tool chest with your own tools on the right, document tabs, a scale and zoom bar under the sheet, an edit palette by the pointer and a status bar. The same chrome, sizes and icon colour in every app.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022none\u0022, \u0022tabs\u0022: \u0022underline\u0022, \u0022skin\u0022: \u0022pro\u0022 },\n  \u0022blocks\u0022: [\n    {\u0022block\u0022: \u0022menubar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0},\n    {\u0022block\u0022: \u0022toolrows\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022visible\u0022: 9, \u0022tearOff\u0022: true, \u0022icons\u0022: \u0022set\u0022},\n    {\u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022},\n    {\u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022left-panel\u0022, \u0022upper\u0022: \u0022browser\u0022, \u0022lower\u0022: [\u0022properties\u0022, \u0022panel\u0022], \u0022rail\u0022: true},\n    {\u0022block\u0022: \u0022toolbox\u0022, \u0022place\u0022: \u0022stage-right\u0022, \u0022order\u0022: 0, \u0022collapse\u0022: true, \u0022tearOff\u0022: true, \u0022mine\u0022: true},\n    {\u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022},\n    {\u0022block\u0022: \u0022quickbar\u0022, \u0022place\u0022: \u0022stage-bottom\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022scale\u0022, \u0022fit\u0022, \u0022layout\u0022, \u0022units\u0022]},\n    {\u0022block\u0022: \u0022petpalette\u0022, \u0022place\u0022: \u0022float\u0022},\n    {\u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0}\n  ]\n}\n","pro-cad4":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 1,\n  \u0022id\u0022: \u0022pro-cad4\u0022,\n  \u0022name\u0022: \u0022PRO-cad4 Studio\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.procad4\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.procad4.hint\u0022,\n  \u0022description\u0022: \u0022The studio of the menu-and-palette modelling programs, in the Pro skin: a menu bar, one row of tool icons, a two-column tool palette on the left, an info bar for the running tool or the picked object, a tray on the right (Properties over the browser), document tabs and a command line in the status bar. The same chrome, sizes and icon colour in every app.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022none\u0022, \u0022tabs\u0022: \u0022underline\u0022, \u0022skin\u0022: \u0022pro\u0022 },\n  \u0022blocks\u0022: [\n    {\u0022block\u0022: \u0022menubar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0},\n    {\u0022block\u0022: \u0022toolrows\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022split\u0022: 12, \u0022visible\u0022: 8, \u0022tearOff\u0022: true, \u0022icons\u0022: \u0022set\u0022},\n    {\u0022block\u0022: \u0022toolbar\u0022, \u0022place\u0022: \u0022none\u0022},\n    {\u0022block\u0022: \u0022infobox\u0022, \u0022place\u0022: \u0022stage-top\u0022, \u0022order\u0022: 0, \u0022slots\u0022: [\u0022level\u0022, \u0022tool\u0022, \u0022document\u0022]},\n    {\u0022block\u0022: \u0022toolpalette\u0022, \u0022place\u0022: \u0022stage-left\u0022, \u0022order\u0022: 0, \u0022columns\u0022: 2, \u0022sets\u0022: false, \u0022icons\u0022: \u0022set\u0022},\n    {\u0022block\u0022: \u0022palettes\u0022, \u0022place\u0022: \u0022right-panel\u0022, \u0022upper\u0022: \u0022properties\u0022, \u0022lower\u0022: [\u0022browser\u0022, \u0022panel\u0022]},\n    {\u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022},\n    {\u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0, \u0022command\u0022: true}\n  ]\n}\n","drafting":"{\n  \u0022format\u0022: \u0022cadcraft-workspace\u0022,\n  \u0022version\u0022: 2,\n  \u0022id\u0022: \u0022drafting\u0022,\n  \u0022name\u0022: \u0022Drafting\u0022,\n  \u0022nameKey\u0022: \u0022shell.ws.drafting\u0022,\n  \u0022hintKey\u0022: \u0022shell.ws.drafting.hint\u0022,\n  \u0022description\u0022: \u0022A 2D drafting workspace: the app mark and name at the top with the Craft menu, a menu bar, quick-access tools and a search box, a ribbon with contextual tabs, file tabs, a viewport label, view cube and navigation bar over the drawing, a command line, Model and Layout tabs and a status bar of toggles with the scale. Dark chrome.\u0022,\n  \u0022author\u0022: \u0022CadCraft\u0022,\n  \u0022license\u0022: \u0022Apache-2.0\u0022,\n  \u0022look\u0022: { \u0022density\u0022: \u0022compact\u0022, \u0022outline\u0022: \u0022box\u0022, \u0022tabs\u0022: \u0022underline\u0022, \u0022tone\u0022: \u0022dark\u0022 },\n  \u0022blocks\u0022: [\n    { \u0022block\u0022: \u0022titlebar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 0, \u0022quick\u0022: [\u0022new\u0022, \u0022open\u0022, \u0022save\u0022, \u0022saveas\u0022, \u0022print\u0022, \u0022undo\u0022, \u0022redo\u0022], \u0022menus\u0022: true, \u0022find\u0022: true, \u0022pins\u0022: true },\n    { \u0022block\u0022: \u0022menubar\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 1, \u0022set\u0022: \u0022drafting\u0022, \u0022shell\u0022: false },\n    { \u0022block\u0022: \u0022ribbon\u0022, \u0022place\u0022: \u0022top\u0022, \u0022order\u0022: 2, \u0022file\u0022: [\u0022open\u0022, \u0022save\u0022], \u0022collapse\u0022: true, \u0022tearOff\u0022: true, \u0022more\u0022: true, \u0022slots\u0022: true, \u0022contextual\u0022: true },\n    { \u0022block\u0022: \u0022viewtabs\u0022, \u0022place\u0022: \u0022view-top\u0022, \u0022order\u0022: 0, \u0022mode\u0022: \u0022open\u0022 },\n    { \u0022block\u0022: \u0022viewlabel\u0022, \u0022place\u0022: \u0022view-tl\u0022, \u0022order\u0022: 0 },\n    { \u0022block\u0022: \u0022viewcube\u0022, \u0022place\u0022: \u0022view-tr\u0022, \u0022order\u0022: 0 },\n    { \u0022block\u0022: \u0022navbar\u0022, \u0022place\u0022: \u0022view-br\u0022, \u0022order\u0022: 0 },\n    { \u0022block\u0022: \u0022axes\u0022, \u0022place\u0022: \u0022view-bl\u0022, \u0022order\u0022: 0 },\n    { \u0022block\u0022: \u0022commandline\u0022, \u0022place\u0022: \u0022float\u0022, \u0022order\u0022: 0, \u0022history\u0022: true, \u0022log\u0022: true },\n    { \u0022block\u0022: \u0022modeltabs\u0022, \u0022place\u0022: \u0022view-bottom\u0022, \u0022order\u0022: 0 },\n    { \u0022block\u0022: \u0022statustoggles\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 0, \u0022toggles\u0022: [\u0022grid\u0022, \u0022snap\u0022, \u0022ortho\u0022, \u0022polar\u0022, \u0022osnap\u0022, \u0022track\u0022, \u0022lineweight\u0022, \u0022transparency\u0022, \u0022cycle\u0022, \u0022isolate\u0022, \u0022annoscale\u0022] },\n    { \u0022block\u0022: \u0022statusbar\u0022, \u0022place\u0022: \u0022bottom\u0022, \u0022order\u0022: 1, \u0022tearOff\u0022: true }\n  ]\n}\n"},"addons":[]}</script>
 <script src="/assets/js/app-propgrid.js" defer></script>
-<script type="application/json" id="cc-input">{"app":"civilcraft","appName":"CivilCraft","registry":"/assets/apps/civilcraft/dev/input-civilcraft.js"}</script>
+<script type="application/json" id="cc-input">{"app":"civilcraft","appName":"CivilCraft","registry":"/assets/apps/civilcraft/dev/input-civilcraft.js","lab":true}</script>
 <script type="module" src="/assets/js/app-input-ui.js"></script>
 <script type="application/json" id="cc-hardware">{"app":"civilcraft","build":"dev"}</script>
 <script type="module" src="/assets/js/app-hardware.js"></script>
+<script type="application/json" id="cc-problems">{"app":"civilcraft","appName":"CivilCraft","panel":2}</script>
+<script type="module" src="/assets/js/app-problems.js"></script>
 <script type="application/json" id="cc-devices">{"app":"civilcraft","appName":"CivilCraft"}</script>
 <script type="module" src="/assets/js/app-devices-ui.js"></script>
+<script type="application/json" id="cc-addons">{"app":"civilcraft","appName":"CivilCraft","build":"/assets/apps/civilcraft/dev/","bundled":true,"apiVersion":"1.5"}</script>
+<script type="module" src="/assets/js/app-addons.js"></script>
 <script type="application/json" id="cc-calc">{"app":"civilcraft","appName":"CivilCraft"}</script>
 <script type="module" src="/assets/js/app-calc.js"></script>
 <script type="application/json" id="cc-reasons">{"app":"civilcraft","appName":"CivilCraft"}</script>
@@ -1134,5 +1206,9 @@
 <script type="module" src="/assets/js/app-access.js"></script>
 <script type="application/json" id="cc-fields">{"app":"civilcraft","appName":"CivilCraft"}</script>
 <script type="module" src="/assets/js/app-fields.js"></script>
+<script type="application/json" id="cc-engines">{"app":"civilcraft","appName":"CivilCraft"}</script>
+<script type="module" src="/assets/js/app-engines.js"></script>
+<script type="application/json" id="cc-docinfo">{"app":"civilcraft","appName":"CivilCraft"}</script>
+<script type="module" src="/assets/js/app-docinfo.js"></script>
 </body>
 </html>

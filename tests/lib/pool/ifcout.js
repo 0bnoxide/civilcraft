@@ -13,6 +13,7 @@
  * IfcDoor of type GATE; with rebarMode 'bars' each bar mark is an IfcReinforcingBar.
  * Not written: type objects, classification, distribution systems.
  */
+import { stampFor } from './stamp.js';
 import { polyArea } from './build.js';
 
 const B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
@@ -66,7 +67,7 @@ export function toIfc(result, opts = {}) {
   const org = E('IFCORGANIZATION', '$', S('CadCraft'), '$', '$', '$');
   const person = E('IFCPERSON', '$', '$', S(''), '$', '$', '$', '$', '$');
   const pao = E('IFCPERSONANDORGANIZATION', person, org, '$');
-  const app = E('IFCAPPLICATION', org, S('0.11'), S('CadCraft pool generator'), S('cadcraft-pool'));
+  const app = E('IFCAPPLICATION', org, S('0.11'), S('CadCraft pool generator') /* i18n-ignore: application name written into the IFC file */, S('cadcraft-pool'));
   const oh = E('IFCOWNERHISTORY', pao, app, '$', '.ADDED.', '$', '$', '$', String(Math.floor(date.getTime() / 1000)));
   const units = E('IFCUNITASSIGNMENT', L([E('IFCSIUNIT', '*', '.LENGTHUNIT.', '.MILLI.', '.METRE.'), E('IFCSIUNIT', '*', '.AREAUNIT.', '$', '.SQUARE_METRE.'), E('IFCSIUNIT', '*', '.VOLUMEUNIT.', '$', '.CUBIC_METRE.'), E('IFCSIUNIT', '*', '.PLANEANGLEUNIT.', '$', '.RADIAN.')]));
   const o = P3([0, 0, 0]), ax = E('IFCAXIS2PLACEMENT3D', o, '$', '$');
@@ -76,7 +77,7 @@ export function toIfc(result, opts = {}) {
   const lpSite = E('IFCLOCALPLACEMENT', '$', ax), lpB = E('IFCLOCALPLACEMENT', lpSite, ax), lpS = E('IFCLOCALPLACEMENT', lpB, ax);
   const site = E('IFCSITE', G('site'), oh, S('Site'), '$', '$', lpSite, '$', '$', '.ELEMENT.', '$', '$', '$', '$', '$');
   const building = E('IFCBUILDING', G('building'), oh, S(name), '$', '$', lpB, '$', '$', '.ELEMENT.', '$', '$', '$');
-  const storey = E('IFCBUILDINGSTOREY', G('storey'), oh, S('Pool level'), '$', '$', lpS, '$', '$', '.ELEMENT.', '0.');
+  const storey = E('IFCBUILDINGSTOREY', G('storey'), oh, S('Pool level') /* i18n-ignore: storey name written into the IFC file */, '$', '$', lpS, '$', '$', '.ELEMENT.', '0.');
   E('IFCRELAGGREGATES', G('agg-project'), oh, '$', '$', project, L([site]));
   E('IFCRELAGGREGATES', G('agg-site'), oh, '$', '$', site, L([building]));
   E('IFCRELAGGREGATES', G('agg-building'), oh, '$', '$', building, L([storey]));
@@ -151,16 +152,17 @@ export function toIfc(result, opts = {}) {
   if (spaces.length) E('IFCRELAGGREGATES', G('agg-storey'), oh, '$', '$', storey, L(spaces));
   for (const [mn, ids] of mats) E('IFCRELASSOCIATESMATERIAL', G('mat-' + mn), oh, '$', '$', L(ids), E('IFCMATERIAL', S(mn), '$', '$'));
   if (all.length) E('IFCRELASSIGNSTOGROUP', G('group-rel'), oh, '$', '$', L(all), '$', E('IFCGROUP', G('group'), oh, S(name), '$', S('POOL')));
-  pset(building, 'building', 'CadCraft_PoolDesign', opts.designRows || designRows(result));
+  pset(building, 'building', 'CadCraft_PoolDesign', opts.designRows || designRows(result, { date }));
   const stamp = date.toISOString().slice(0, 19);
-  return ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
+  // i18n-ignore: text written into the IFC file header
+  return ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]','Pool figures made " + stampFor(result, { date }).at + ', figure set ' + stampFor(result, { date }).code + "'),'2;1');",
     'FILE_NAME(' + S(name + '.ifc') + ",'" + stamp + "',(''),('CadCraft'),'CadCraft lib/pool','CadCraft pool generator','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
     ...lines, 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n');
 }
 
 /** The design figures written on the building (and by the BimCraft host on the pool's elements' level). */
-export function designRows(result) {
-  const d = result.design, c = result.circ, b = result.basis;
+export function designRows(result, opts = {}) {
+  const d = result.design, c = result.circ, b = result.basis, st = stampFor(result, opts);
   const rows = [
     ['Kind', 'IFCLABEL', d.kind], ['Setting', 'IFCLABEL', d.setting], ['Use', 'IFCLABEL', d.use], ['Overflow', 'IFCLABEL', d.overflow],
     ['LengthMm', 'IFCREAL', d.length], ['WidthMm', 'IFCREAL', d.width], ['DepthShallowMm', 'IFCREAL', d.depthShallow], ['DepthDeepMm', 'IFCREAL', d.depthDeep],
@@ -169,9 +171,10 @@ export function designRows(result) {
     ['PumpMotorKw', 'IFCREAL', c.pump.motorKw], ['PumpHeadM', 'IFCREAL', c.pump.head],
     ['WallMm', 'IFCREAL', d.wall], ['FloorMm', 'IFCREAL', d.floor], ['ConcreteMPa', 'IFCREAL', d.concreteMPa], ['CoverWaterMm', 'IFCREAL', d.coverWater], ['CoverEarthMm', 'IFCREAL', d.coverEarth], ['RebarRatio', 'IFCREAL', d.rebarRatio],
     ['Spec', 'IFCLABEL', result.spec ? result.spec.name : 'none'],
+    ['MadeAtUtc', 'IFCLABEL', st.at], ['FigureSetCode', 'IFCLABEL', st.code], ['FigureSet', 'IFCLABEL', st.inputs],
     ['FiguresFromSpec', 'IFCLABEL', Object.entries(b).filter(([, x]) => x.from === 'spec').map(([k]) => k).join(' ') || 'none'],
     ['FiguresNotFromAStandard', 'IFCLABEL', Object.entries(b).filter(([, x]) => x.from === 'start').map(([k]) => k).join(' ') || 'none'],
-    ['Notice', 'IFCLABEL', 'A drawing aid. Not a structural, hydraulic or safety design: a licensed engineer must design and check the pool.'],
+    ['Notice', 'IFCLABEL', 'A drawing aid. Not a structural, hydraulic or safety design: a licensed engineer must design and check the pool.' /* i18n-ignore: notice written into the IFC file */],
   ];
   return rows.map(([n, t, v]) => [n, t, typeof v === 'number' ? Number(v.toFixed(6)) : v]);
 }

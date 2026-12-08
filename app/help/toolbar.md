@@ -6,7 +6,7 @@ order: 20
 keywords: toolbar, buttons, commands, tools, file, export, surface, design, edit, view, menu
 ---
 
-The toolbar runs across the top of the app in seven groups. Every button shows its tooltip and key when you hover over it.
+The toolbar runs across the top of the app in seven groups: {{ui:File}}, {{ui:Edit}} and {{ui:View}} first, then {{ui:Export}}, {{ui:Surface}}, {{ui:Design}} and {{ui:GIS}}. Every button shows its tooltip and key when you hover over it. In a layout with tool rows, a toolbox or tool sets, File, Edit, View and a {{ui:Workspace}} group (Civil, Landscape, Power lines) come first, and only the tools of the workspace you are in are shown after them.
 
 ## File
 
@@ -14,7 +14,7 @@ The toolbar runs across the top of the app in seven groups. Every button shows i
 |---|---|---|
 | {{ui:New}} | none | Starts an empty project. Asks first if there are unsaved changes. |
 | {{ui:Open}} | {{key:Mod+O}} | Opens a point file (CSV, TXT), LandXML or a CivilCraft project. |
-| {{ui:Save}} | {{key:Mod+S}} | Downloads the project as `<name>.civilcraft.json`. |
+| {{ui:Save}} | {{key:Mod+S}} | Downloads the project as `<name>.civilcraft`. |
 
 ## Export
 
@@ -88,7 +88,7 @@ The GIS tools load the first time you use one of these buttons, open a GIS file,
 |---|---|---|
 | {{ui:Select}} | {{key:V}} or {{key:Esc}} | Click to select alignments, pads, structures, pipes and points ({{key:Shift}} and a click or a drag adds points); drag grips to move PIs, pad corners and structures. |
 | {{ui:Fit}} | {{key:F}} | Zooms the plan to show the surface, points, alignments and pads (in the 3D view: shows everything). |
-| {{ui:3D}} | {{key:D}} | Shows the site in 3D over the plan, or goes back to the plan. The bar over the 3D view sets the view, exaggeration, colouring and what shows, and exports GLB or OBJ. See [View the site in 3D](topic:site-3d). |
+| {{ui:3D}} | {{key:D}} | Shows the site in 3D over the plan, or goes back to the plan. The bar over the 3D view sets the view, exaggeration, coloring and what shows, and exports GLB or OBJ. See [View the site in 3D](topic:site-3d). |
 
 ## Buttons in the panels
 

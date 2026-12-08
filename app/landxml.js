@@ -974,6 +974,16 @@ function readCoordGeom(els, pt, alternatives, standalone) {
   pis.push({ x: last.x, y: last.y, r: 0 });
   return pis;
 }
+/** GH.26: the first element whose Start is further than `tol` (file units) from the End of the element before it: { n (1-based), d (the gap), at (the earlier End: x east, y north) } | null. */
+function coordGeomGap(els, pt, tol) {
+  for (let k = 1; k < els.length; k++) {
+    const e = pt(els[k - 1], 'End'), s = pt(els[k], 'Start');
+    if (!e || !s) continue;
+    const d = Math.hypot(s.x - e.x, s.y - e.y);
+    if (d > tol) return { n: k + 1, d, at: e };
+  }
+  return null;
+}
 /** A LandXML Curve (Start, Center, End, rot cw|ccw) → the bulge of the segment from start to end (0 = not an arc). */
 function curveBulge(s, c, e, rot) {
   const a0 = Math.atan2(s.y - c.y, s.x - c.x), a1 = Math.atan2(e.y - c.y, e.x - c.x), ccw = rot !== 'cw';

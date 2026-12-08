@@ -42,9 +42,14 @@
     }
     return typeof forms[c] === 'string' ? forms[c] : forms.other;
   }
+  // 0.13 PERF.55: a lab page may ship only the keys it reads at start and load the other groups on first use (the app's i18n.js,
+  // globalThis.ccI18n). The shell's own copy of the catalog never loads them, so a key it lacks is asked of the app's (2026-12-04: the
+  // ribbon layouts showed "tool.select" for every MarkupCraft tool).
+  function app() { var I = window.ccI18n; return I && typeof I.has === 'function' && typeof I.t === 'function' ? I : null; }
   window.ccShellT = function (key, vars) {
     var c = catalog(), v = c.strings[key];
     vars = vars || {};
+    if ((v === undefined || v === null) && app() && app().has(key)) return app().t(key, vars);
     if (v === undefined || v === null) return key;
     var text = typeof v === 'string' ? v : plural(v, vars.n, c.locale);
     return String(text === undefined ? key : text).replace(/\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g, function (m, k) {
@@ -56,7 +61,7 @@
   window.ccShellT.locale = function () { return catalog().locale; };
   // header.inc writes lang="en"; the page's text is in the catalog's language.
   if (document.getElementById('cc-lang') && document.documentElement.lang !== catalog().locale) document.documentElement.lang = catalog().locale;
-  window.ccShellT.has = function (key) { var c = catalog(); return Object.prototype.hasOwnProperty.call(c.strings, key); };
+  window.ccShellT.has = function (key) { var c = catalog(); return Object.prototype.hasOwnProperty.call(c.strings, key) || !!(app() && app().has(key)); };
 })();
 
 /* The desktop app (window.cadcraftDesktop, set by the desktop shell before the page loads) runs the browser edition
@@ -147,6 +152,10 @@
     var out = [];
     var bar = document.querySelector('.app-bar');
     if (bar) out.push(bar);
+    // 0.12: a workspace layout's top chrome (ribbon, toolbox, menu bar: .ws-top) is a bar too, stacked UNDER the app bar. Before, it sat fixed at top 0
+    // over the app bar, so in full screen the exit, Help and Settings buttons could not be clicked.
+    var wsTop = document.querySelector('body.ws-chrome-on .ws-top');
+    if (wsTop && !wsTop.hidden && out.indexOf(wsTop) === -1) out.push(wsTop);
     var main = document.querySelector('body.app-shell > main');
     if (main) for (var i = 0; i < main.children.length; i++) {
       if (main.children[i].getAttribute('role') === 'toolbar' && !main.children[i].hidden) out.push(main.children[i]);
@@ -558,4 +567,31 @@
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+
+/* Owner 2026-11-28 ("make a modal (not js alert)"): window.ccConfirm(message, { ok, cancel, danger }) asks a yes/no question in the app's own dialog instead of the
+ * browser's confirm() box, and resolves true or false (Esc, the backdrop and Cancel = false). `ok` is the word on the button that goes ahead (the caller's own verb, such
+ * as "New" or "Delete"; default "OK"); `cancel` defaults to the shell's "Cancel". One question at a time: a second call while one is open answers false. */
+(function () {
+  'use strict';
+  var open = null;
+  window.ccConfirm = function (message, opts) {
+    opts = opts || {};
+    if (open || typeof HTMLDialogElement === 'undefined') return Promise.resolve(open ? false : !window.confirm || window.confirm(String(message)));
+    return new Promise(function (resolve) {
+      var T = function (k, d) { var v = typeof window.ccShellT === 'function' ? window.ccShellT(k) : k; return v && v !== k ? v : d; };
+      var dlg = document.createElement('dialog'), p = document.createElement('p'), row = document.createElement('div'), no = document.createElement('button'), yes = document.createElement('button');
+      dlg.className = 'cc-confirm'; dlg.setAttribute('role', 'alertdialog'); p.className = 'cc-confirm-text'; p.id = 'cc-confirm-' + Date.now(); dlg.setAttribute('aria-describedby', p.id);
+      p.textContent = String(message); row.className = 'cc-confirm-row';
+      no.type = 'button'; no.className = 'cc-confirm-btn'; no.textContent = opts.cancel || T('shell.iu.cancel', 'Cancel');
+      yes.type = 'button'; yes.className = 'cc-confirm-btn is-go' + (opts.danger ? ' is-danger' : ''); yes.textContent = opts.ok || 'OK';
+      row.append(no, yes); dlg.append(p, row); document.body.appendChild(dlg);
+      var back = document.activeElement, done = function (v) { if (!open) return; open = null; try { dlg.close(); } catch (e) {} dlg.remove(); try { if (back && back.focus) back.focus(); } catch (e) {} resolve(v); };
+      open = dlg;
+      no.addEventListener('click', function () { done(false); }); yes.addEventListener('click', function () { done(true); });
+      dlg.addEventListener('cancel', function (e) { e.preventDefault(); done(false); });
+      dlg.addEventListener('click', function (e) { if (e.target === dlg) done(false); });   // the backdrop
+      dlg.showModal(); yes.focus();
+    });
+  };
 })();

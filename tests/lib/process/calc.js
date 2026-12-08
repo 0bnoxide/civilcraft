@@ -11,6 +11,35 @@
  */
 import { makeCalcs4 } from './calc4.js';
 import { makeCalcsTreat } from './calc-treat.js';   // CH.35-38 (water-b-11): ASM model picker, digester, membranes, dosing
+import { makeMsg } from './words.js';
+/* i18n-ignore-start: the English source of the keys below */
+export const MESSAGES = {
+  'ccproc.calc.settler_blanket_height_m': 'settler blanket height (m)',
+  'ccproc.calc.settler_effluent_tss_g_m3': 'settler effluent TSS (g/m3)',
+  'ccproc.calc.settler_underflow_tss_g_m3': 'settler underflow TSS (g/m3)',
+  'ccproc.calc.settler_feed_tss_g_m3': 'settler feed TSS (g/m3)',
+  'ccproc.calc.settler_surface_overflow_rate_m': 'settler surface overflow rate (m/d)',
+  'ccproc.calc.settler_solids_loading_kg_m2': 'settler solids loading (kg/m2/d)',
+  'ccproc.calc.settler_profile_bottom_to_top': 'settler profile, bottom to top (g SS/m3)',
+  'ccproc.calc.sludge_age_on_biomass_reactors': 'sludge age on biomass, reactors and settler (d)',
+  'ccproc.calc.water_temperature_c': 'water temperature (C)',
+  'ccproc.calc.oxygen_saturation_used_g_m3': 'oxygen saturation used (g/m3)',
+  'ccproc.calc.bsm1_benchmark_steady_state_against': 'BSM1 benchmark: steady state against the published table',
+  'ccproc.calc.benchmark_values_within_tolerance': 'benchmark values within tolerance',
+  'ccproc.calc.largest_deviation': 'largest deviation',
+  'ccproc.calc.outside_the_tolerance': ', OUTSIDE the tolerance)',
+  'ccproc.calc.blanket_height_value': '{h} (layers at or above {threshold} g SS/m3, of {height} m)',
+  'ccproc.calc.temperature_factor': 'temperature factor {name}',
+  'ccproc.calc.site_basin': 'site basin {id}',
+  'ccproc.calc.site_basin_aerated': 'site basin {id} (aerated)',
+  'ccproc.calc.basin_size': '{area} m2, {side} m square, {depth} m deep',
+  'ccproc.calc.tolerance_value': 'max({rel} % of the published value, {abs} g/m3)',
+  'ccproc.calc.largest_deviation_value': '{what}: {ours} against {published} ({pct} % of its limit)',
+  'ccproc.calc.bsm1_values_not_reproduced': '{n} published BSM1 values are not reproduced within the tolerance.',
+  'ccproc.calc.published_values': 'Published values: {source}.',
+};
+/* i18n-ignore-end */
+const msg = makeMsg(MESSAGES);
 const NOTE = 'A calculation aid, not an engineering approval: constants were typed without the standards open and are marked for review.';
 
 export function flatten(obj, { max = 80, prefix = '' } = {}) {
@@ -33,6 +62,20 @@ export function flatten(obj, { max = 80, prefix = '' } = {}) {
   return out;
 }
 export const toCsv = (lines) => 'quantity,value\n' + lines.map((l) => '"' + String(l.k).replace(/"/g, '""') + '","' + String(l.v).replace(/"/g, '""') + '"').join('\n') + '\n';
+
+/** Support reactions as readable lines with their units (FX.809): one line per support and load case, forces in kN and moments in kN·m (the pipe stress
+ *  engine works in N and N·mm). `Fz` is the vertical force the support carries; the resultant is the size of the three forces together. */
+export function reactionLines(reactions) {
+  const out = [], f = (n) => (Math.abs(n) < 5e-6 ? 0 : +n.toFixed(3));
+  for (const [kase, nodes] of Object.entries(reactions || {})) {
+    for (const [node, r] of Object.entries(nodes || {})) {
+      if (!Array.isArray(r) || r.length < 6) continue;
+      const F = r.slice(0, 3).map((n) => f(n / 1000)), M = r.slice(3, 6).map((n) => f(n / 1e6)), R = f(Math.hypot(r[0], r[1], r[2]) / 1000);
+      out.push({ k: 'reactions.' + kase + '.' + node, v: 'Fx ' + F[0] + ', Fy ' + F[1] + ', Fz ' + F[2] + ' kN (resultant ' + R + ' kN); Mx ' + M[0] + ', My ' + M[1] + ', Mz ' + M[2] + ' kN·m' });   // i18n-ignore (result lines are English like the rest of this file's quantities)
+    }
+  }
+  return out;
+}
 
 const prob = (code, severity, text) => ({ code, severity, text, source: { kind: 'engine', name: 'process' } });
 const fromEngine = (list) => (Array.isArray(list) ? list : []).map((p) => (typeof p === 'string' ? prob('process.note', 'info', p) : { source: { kind: 'engine', name: 'process' }, ...p, text: p.text || p.message || String(p.code || '') }));
@@ -64,7 +107,7 @@ export const CALCS = [
       try { out.bubbleT = th.bubbleT(z, i.P)?.T; out.dewT = th.dewT(z, i.P)?.T; } catch { /* two-phase only */ }
       return ok(out);
     } },
-  { id: 'vlle', group: 'thermo', rows: ['CH.1'], title: 'Three-phase flash (vapour and two liquids, activity model)',
+  { id: 'vlle', group: 'thermo', rows: ['CH.1'], title: 'Three-phase flash (vapor and two liquids, activity model)',
     input: { components: ['water', 'nbutane', 'npentane'], model: 'nrtl', params: { a: [[0, 3.5, 3.5], [3.5, 0, 0.1], [3.5, 0.1, 0]], b: [[0, 0, 0], [0, 0, 0], [0, 0, 0]], alpha: 0.3 }, T: 300, P: 1.5e5, z: [0.4, 0.3, 0.3] },
     async run(i) {
       const { Thermo } = await import('./thermo.js'), { flashVLLE, vlleResiduals } = await import('./vlle.js');
@@ -83,7 +126,7 @@ export const CALCS = [
         const out = CP.props(cp, i.fluid, i.T, i.P), lines = flatten({ ...out });
         let sat = null; try { sat = CP.saturation(cp, i.fluid, i.T); } catch { /* single phase only */ }
         if (sat) lines.push(...flatten({ saturation: sat }, { prefix: '' }));
-        const problems = [prob('coolprop.source', 'info', 'Properties are CoolProp\'s own correlations (MIT licence), moved onto the CH.1 reference state: elements at 298.15 K for H, ideal gas at 1 bar for S.')];
+        const problems = [prob('coolprop.source', 'info', 'Properties are CoolProp\'s own correlations (MIT license), moved onto the CH.1 reference state: elements at 298.15 K for H, ideal gas at 1 bar for S.')];
         if (i.addComponentAs) { const { defineComponent } = await import('./data.js'), c = CP.componentFromFluid(cp, i.fluid, { newId: String(i.addComponentAs) }); defineComponent(c); lines.push({ k: 'component added', v: c.id + ' (Tc ' + c.Tc.toFixed(2) + ' K, Pc ' + c.Pc.toFixed(2) + ' bar, omega ' + c.omega.toFixed(4) + ')' }); for (const n of c.notes) problems.push(prob('coolprop.note', 'info', n)); }
         return { lines, problems };
       } catch (e) { return { lines: [], problems: [prob('coolprop.fluid', 'error', e.message)] }; }
@@ -144,7 +187,7 @@ export const CALCS = [
     async run(i) {
       const E = await import('./engines.js'); const lic = E.checkLicense('GPL-3.0'), lic2 = E.checkLicense('BSD-3-Clause');
       const r = await E.solveWith(i.def, i.engine || 'ours'); const lines = flatten(r.result || r, { max: 40 });
-      lines.push({ k: 'licence gate: GPL-3.0', v: lic.ok ? 'allowed' : 'refused' }, { k: 'licence gate: BSD-3-Clause', v: lic2.ok ? 'allowed' : 'refused' });
+      lines.push({ k: 'licence gate: GPL-3.0', v: lic.ok ? 'allowed' : 'refused' }, { k: 'license gate: BSD-3-Clause', v: lic2.ok ? 'allowed' : 'refused' });
       return { lines, problems: fromEngine(r.problems) };
     } },
   { id: 'exchanger', group: 'equipment', rows: ['CH.8'], title: 'Shell-and-tube exchanger rating',
@@ -176,7 +219,7 @@ export const CALCS = [
     async run(i) { const N = await import('./equip/network.js'); const r = N.hammer(i); return ok({ ...strip(r, 'history', 'series', 'profile'), joukowsky: N.joukowsky(i.a, i.V0, 998) }); } },
   { id: 'pipestress', group: 'equipment', rows: ['CH.11'], title: 'Pipe stress (B31.3 screening)',
     input: { points: [[0, 0, 0], [3000, 0, 0], [3000, 3000, 0], [3000, 3000, 3000]], size: '4', material: { E: 200000, alpha: 1.2e-5, Sh: 138, Sc: 138 }, Thot: 200, P: 2, supports: [{ s: 0, type: 'anchor' }, { s: 9000, type: 'anchor' }] },
-    async run(i) { const PS = await import('./equip/pipestress.js'); const r = PS.analyse(i); return ok(strip(r, 'model', 'displacements', 'forces'), { problems: fromEngine(r.problems).concat([prob('pipestress.review', 'info', NOTE)]) }); } },
+    async run(i) { const PS = await import('./equip/pipestress.js'); const r = PS.analyse(i); const res = ok(strip(r, 'model', 'displacements', 'forces', 'reactions'), { problems: fromEngine(r.problems).concat([prob('pipestress.review', 'info', NOTE)]) }); res.lines.push(...reactionLines(r.reactions)); return res; } },
   { id: 'relief', group: 'equipment', rows: ['CH.12'], title: 'Relief valve sizing (API 520 style)',
     input: { gas: { W: 1, k: 1.4, M: 0.02897, T: 300, Z: 1, P1: 1e6, Kd: 0.975 }, liquid: { Q: 0.01, rho: 998, dP: 1e6 }, fire: { A: 40, drainage: 'adequate' },
       steam: { W: 2, P1: 1.2e6, Ksh: 1 }, disc: 'none', outlet: { D: 0.15, L: 40, K: 3, Pdown: 130000, Pset: 1e6 }, thrust: { Ae: 0.0081 } },
@@ -270,28 +313,28 @@ export const CALCS = [
       const W = await import('./env/water.js'); const r = W.activatedSludge(i.plant), lines = flatten({ converged: r.converged, balances: r.balances, effluent: r.effluent, srt: r.srt }, { max: 40 });
       if (r.settler) {
         const s = r.settler, f4 = (v) => +(+v).toPrecision(4);
-        lines.push({ k: 'settler blanket height (m)', v: f4(s.blanket.height) + ' (layers at or above ' + s.blanket.threshold + ' g SS/m3, of ' + s.height + ' m)' }, { k: 'settler effluent TSS (g/m3)', v: f4(s.effluentTSS) },
-          { k: 'settler underflow TSS (g/m3)', v: f4(s.underflowTSS) }, { k: 'settler feed TSS (g/m3)', v: f4(s.feedTSS) }, { k: 'settler surface overflow rate (m/d)', v: f4(s.vup) }, { k: 'settler solids loading (kg/m2/d)', v: f4(s.solidsLoading / 1000) },
-          { k: 'settler profile, bottom to top (g SS/m3)', v: s.layers.map((l) => f4(l.X)).join(', ') });
-        if (r.sludgeAge) lines.push({ k: 'sludge age on biomass, reactors and settler (d)', v: f4(r.sludgeAge.biomass) });
+        lines.push({ k: msg('ccproc.calc.settler_blanket_height_m'), v: msg('ccproc.calc.blanket_height_value', { h: f4(s.blanket.height), threshold: s.blanket.threshold, height: s.height }) }, { k: msg('ccproc.calc.settler_effluent_tss_g_m3'), v: f4(s.effluentTSS) },
+          { k: msg('ccproc.calc.settler_underflow_tss_g_m3'), v: f4(s.underflowTSS) }, { k: msg('ccproc.calc.settler_feed_tss_g_m3'), v: f4(s.feedTSS) }, { k: msg('ccproc.calc.settler_surface_overflow_rate_m'), v: f4(s.vup) }, { k: msg('ccproc.calc.settler_solids_loading_kg_m2'), v: f4(s.solidsLoading / 1000) },
+          { k: msg('ccproc.calc.settler_profile_bottom_to_top'), v: s.layers.map((l) => f4(l.X)).join(', ') });
+        if (r.sludgeAge) lines.push({ k: msg('ccproc.calc.sludge_age_on_biomass_reactors'), v: f4(r.sludgeAge.biomass) });
       }
-      if (r.temperature) lines.push({ k: 'water temperature (C)', v: r.temperature.T }, ...Object.entries(r.temperature.factors).map(([k, f]) => ({ k: 'temperature factor ' + k, v: +f.toPrecision(6) })), { k: 'oxygen saturation used (g/m3)', v: +r.temperature.soSat.toPrecision(6) });
+      if (r.temperature) lines.push({ k: msg('ccproc.calc.water_temperature_c'), v: r.temperature.T }, ...Object.entries(r.temperature.factors).map(([k, f]) => ({ k: msg('ccproc.calc.temperature_factor', { name: k }), v: +f.toPrecision(6) })), { k: msg('ccproc.calc.oxygen_saturation_used_g_m3'), v: +r.temperature.soSat.toPrecision(6) });
       if (i.clarifier) lines.push(...flatten(W.idealClarifier(i.clarifier), { prefix: 'clarifier' })); if (i.disinfection) lines.push(...flatten(W.chickWatson(i.disinfection), { prefix: 'disinfection' }));
       // CH.20 site links (chem-finish-11): the basin footprints for the site plan; `site.depth` is one water depth (m) or { tankId: m }
       const sp = W.basinPlan(i.plant, { depths: i.site?.depth ?? 4, gap: i.site?.gap ?? 5 });
-      for (const b of sp.basins) lines.push({ k: 'site basin ' + b.id + (b.aerated ? ' (aerated)' : ''), v: +b.area.toPrecision(6) + ' m2, ' + +b.side.toPrecision(4) + ' m square, ' + b.depth + ' m deep' });
+      for (const b of sp.basins) lines.push({ k: msg(b.aerated ? 'ccproc.calc.site_basin_aerated' : 'ccproc.calc.site_basin', { id: b.id }), v: msg('ccproc.calc.basin_size', { area: +b.area.toPrecision(6), side: +b.side.toPrecision(4), depth: b.depth }) });
       return { lines, settler: r.settler, basins: sp.basins, geojson: JSON.stringify(sp.geojson), dxf: sp.dxf, problems: fromEngine(r.problems).concat(fromEngine(sp.problems), [prob('water.review', 'info', W.REVIEW.note)]) };
     } },
-  { id: 'bsm1', group: 'environment', rows: ['CH.39'], title: 'BSM1 benchmark: steady state against the published table',
+  { id: 'bsm1', group: 'environment', rows: ['CH.39'], title: msg('ccproc.calc.bsm1_benchmark_steady_state_against'),
     // CH.39 (water-a-11): builds the BSM1 open-loop plant (Alex et al. 2008) and lists every value of its Appendix 4 next to this run, within max(rel x published, abs)
     input: { tolerance: { rel: 0.001, abs: 0.001 } },
     async run(i) {
       const W = await import('./env/water.js'); const r = W.activatedSludge(W.bsm1Plant()), cmp = W.compareBsm1(r, { ...W.BSM1_TOLERANCE, ...(i.tolerance || {}) });
-      const lines = [{ k: 'benchmark values within tolerance', v: cmp.within + ' of ' + cmp.total }, { k: 'tolerance', v: 'max(' + (i.tolerance?.rel ?? W.BSM1_TOLERANCE.rel) * 100 + ' % of the published value, ' + (i.tolerance?.abs ?? W.BSM1_TOLERANCE.abs) + ' g/m3)' },
-        { k: 'largest deviation', v: cmp.worst.what + ': ' + +cmp.worst.ours.toPrecision(7) + ' against ' + cmp.worst.published + ' (' + +(100 * cmp.worst.deviation / cmp.worst.limit).toPrecision(3) + ' % of its limit)' }, { k: 'converged', v: String(r.converged) }];
-      for (const row of cmp.rows) lines.push({ k: row.what, v: +row.ours.toPrecision(6) + ' (published ' + row.published + (row.within ? ')' : ', OUTSIDE the tolerance)') });
-      const problems = cmp.within === cmp.total ? [] : [prob('bsm1.mismatch', 'warning', (cmp.total - cmp.within) + ' published BSM1 values are not reproduced within the tolerance.')];
-      return { lines, problems: problems.concat(fromEngine(r.problems), [prob('bsm1.source', 'info', 'Published values: ' + W.SOURCES.benchmark + '.')]) };
+      const lines = [{ k: msg('ccproc.calc.benchmark_values_within_tolerance'), v: cmp.within + ' of ' + cmp.total }, { k: 'tolerance', v: msg('ccproc.calc.tolerance_value', { rel: (i.tolerance?.rel ?? W.BSM1_TOLERANCE.rel) * 100, abs: i.tolerance?.abs ?? W.BSM1_TOLERANCE.abs }) },
+        { k: msg('ccproc.calc.largest_deviation'), v: msg('ccproc.calc.largest_deviation_value', { what: cmp.worst.what, ours: +cmp.worst.ours.toPrecision(7), published: cmp.worst.published, pct: +(100 * cmp.worst.deviation / cmp.worst.limit).toPrecision(3) }) }, { k: 'converged', v: String(r.converged) }];
+      for (const row of cmp.rows) lines.push({ k: row.what, v: +row.ours.toPrecision(6) + ' (published ' + row.published + (row.within ? ')' : msg('ccproc.calc.outside_the_tolerance')) });
+      const problems = cmp.within === cmp.total ? [] : [prob('bsm1.mismatch', 'warning', msg('ccproc.calc.bsm1_values_not_reproduced', { n: cmp.total - cmp.within }))];
+      return { lines, problems: problems.concat(fromEngine(r.problems), [prob('bsm1.source', 'info', msg('ccproc.calc.published_values', { source: W.SOURCES.benchmark }))]) };
     } },
   { id: 'emissions', group: 'environment', rows: ['CH.21'], title: 'Emissions and carbon per stream and unit',
     input: { thermo: { components: ['methane', 'co2'], model: 'ideal' }, streams: { v: { F: 1, T: 300, P: 101325, z: [0.9, 0.1] } }, units: { H1: { Q: 2e6 } }, tags: { v: 'vent' }, fired: { H1: { fuel: 'natural_gas', efficiency: 0.85 } }, electric: {}, hours: 8000 },

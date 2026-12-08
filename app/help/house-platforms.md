@@ -16,13 +16,13 @@ Select the pad and set a side to {{ui:Vertical (retaining wall)}} instead of a s
 
 Tick {{ui:Cut and fill map}} under **Show**. The plan is shaded by how deep the cut or fill is, in equal steps (cut warm, fill blue, nearly level pale) with a legend, and **spot levels** are printed on the pad: the change in level at points on a grid, and the deepest cut and the highest fill marked ▲. The cells are the same ones the earthwork volumes use, so the map and the numbers always agree.
 
-In the 3D view, choose **Cut and fill** from the colour list to drape the same colours over the ground and the design.
+In the 3D view, choose **Cut and fill** from the color list to drape the same colors over the ground and the design.
 
 A swell or shrink factor is in the mass-haul tool (**Design** › {{ui:Mass haul}}); it is not applied to a pad's volumes.
 
 ## A free section
 
-Under **Surface** › {{ui:More}}, choose {{ui:Free section}}, click the points of the section line anywhere (it may bend) and press {{key:Enter}}. A dialog draws the section: the existing ground, the graded design (dashed) and the cut and fill between them, shaded, with their areas (the design counts only inside the pads and roads). {{ui:Vertical exaggeration}} defaults to fit the drawing; {{ui:Save as SVG}} and {{ui:Save as CSV}} give you a drawing for the council and the numbers.
+Under **Surface** › {{ui:More}}, choose {{ui:Free section}}, click the points of the section line anywhere (it may bend) and press {{key:Enter}}. A dialog draws the section: the existing ground, the graded design (dashed) and the cut and fill between them, shaded, with their areas (the design counts only inside the pads and roads). {{ui:Vertical exaggeration}} defaults to fit the drawing; {{ui:Save as SVG}} and {{ui:Save as CSV}} give you a drawing for the council and the numbers. The section also shows what the line cuts through: terrain template layers, pipes, structures, crossing lines and building masses ([Cut a section through the model](topic:model-cut)).
 
 ## Ramps and sloped pads
 

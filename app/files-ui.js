@@ -27,27 +27,29 @@ import { LAYERS, toDxfEntities } from './scene.js';
 export function mountFiles(ctx) {
   const { ui, view, gisLoad, buildScene, refresh, rebind, say, nativeUi, ifcUi, refocus, busy, confirmDiscard } = ctx;
 
+  // Owner 2026-11-28: a file this app could not open leaves Recent files (host.recent.refused)
+  const refuseHanded = async () => { try { const hf = ctx.openingFrom; if (hf) await ctx.fileHost.recent.refused(hf); } catch { /* the list stays */ } };   // openingFrom: the HostFile being opened (null for a file the page itself made)
   async function openFile(f) {
     // 0.11 (the cap lifted): a project file streams into the point table in the Worker, never one string, so it may be as big as OPEN_JSON_MB;
     // every other file is still read whole (200 MB)
-    const maxMb = /\.json$/i.test(f.name) ? OPEN_JSON_MB : 200;
-    if (f.size > maxMb * 1024 * 1024) { say(maxMb === 200 ? t('cv.file.toobig') : t('cv.file.toobig.mb', { mb: maxMb.toLocaleString('en-US') })); return; }
+    const maxMb = /\.(civilcraft|json)$/i.test(f.name) ? OPEN_JSON_MB : 200;   // DC.130: a project is .civilcraft (or an older .json)
+    if (f.size > maxMb * 1024 * 1024) { say(maxMb === 200 ? t('cv.file.toobig') : t('cv.file.toobig.mb', { mb: maxMb.toLocaleString('en-US') })); await refuseHanded(); return; }
     if (/\.ccbundle$|ccbundle\.zip$/i.test(f.name)) {   // 0.8 BIM-BUNDLE-OPEN: a project bundle opens as its IFC model (shared reader and plan, ./bundle/plan.js)
       const r = await (await import('./bundle/plan.js')).expandBundles([f], 'civilcraft', { prefer: ['model'], limit: 1 });
       const n = r.notes[0];
-      if (!n || n.code === 'failed') { say(t('bundle.failed', { file: f.name, why: n ? n.why : '' })); return; }
-      if (n.code === 'empty' || !r.files.length) { say(t('bundle.nomodel', { file: f.name })); return; }
+      if (!n || n.code === 'failed') { say(t('bundle.failed', { file: f.name, why: n ? n.why : '' })); await refuseHanded(); return; }
+      if (n.code === 'empty' || !r.files.length) { say(t('bundle.nomodel', { file: f.name })); await refuseHanded(); return; }
       say(t('bundle.model', { file: f.name }));
       (await ifcUi())?.importFile(r.files[0]); return;
     }
     if (/\.ifc$/i.test(f.name)) { (await ifcUi())?.importFile(f); return; }   // 0.7.1 71.24: through cc-ifc (ifc-civil-read.js)
     busy(t('cad.ui.reading', { file: f.name }));
     // 0.11 PERF.33: a big project file is read and parsed in the open Worker (the page keeps answering); no Worker: as before
-    if (/\.json$/i.test(f.name) && f.size >= PARSE_ASYNC_FROM) {
+    if (/\.(civilcraft|json)$/i.test(f.name) && f.size >= PARSE_ASYNC_FROM) {   // DC.130
       let pre = null;
       performance.mark?.('cv-open:start');
       const onStage = (stage, q) => { if (stage === 'read' && q.of) busy(t('cv.open.reading', { file: f.name, pct: Math.min(100, Math.floor(100 * q.done / q.of)), n: q.points.toLocaleString('en-US') })); };   // 0.11: how far the read has got
-      try { pre = await parseProjectAsync(f, { max: MAX_POINTS, onStage }); } catch (err) { busy(null); say(t('cv.open.failed', { file: f.name, why: err.message })); return; }
+      try { pre = await parseProjectAsync(f, { max: MAX_POINTS, onStage }); } catch (err) { busy(null); say(t('cv.open.failed', { file: f.name, why: err.message })); await refuseHanded(); return; }
       if (pre) { try { await openParsed(pre, f.name); } finally { busy(null); } return; }
     }
     // 0.11 PERF.33: a big LandXML file: its TIN lists (<Pnts>, <Faces>) are read in the Worker, the rest here (no Worker, or no plain list: as before)
@@ -57,13 +59,13 @@ export function mountFiles(ctx) {
       if (pre) { try { await openLandXml(pre.rest, f.name, pre.cut); } finally { busy(null); } return; }
     }
     // 0.10 PERF.20: a big text file (over 32 MB) is read in parts of 4 MB: LandXML and project files never as one string
-    try { await openText(f.size > ctx.TEXT_PARTS_FROM ? await decodePartsAsync(f) : await f.text(), f.name); } catch (err) { say(t('cad.ui.read.failed', { file: f.name, why: err.message })); } finally { busy(null); }
+    try { await openText(f.size > ctx.TEXT_PARTS_FROM ? await decodePartsAsync(f) : await f.text(), f.name); } catch (err) { say(t('cad.ui.read.failed', { file: f.name, why: err.message })); await refuseHanded(); } finally { busy(null); }
   }
 
   async function openText(text, name, ownUnit = null) {
     const ext = (name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
     const head = (typeof text === 'string' ? text : partsOf(text)[0] || '').slice(0, 400).trimStart();
-    if (ext === 'json' || head.startsWith('{')) return openProject(text, name);
+    if (ext === 'json' || ext === 'civilcraft' || head.startsWith('{')) return openProject(text, name);   // DC.130: by name or by content (an older or renamed file starts with {)
     if (ext === 'xml' || ext === 'landxml' || head.startsWith('<')) return openLandXml(text, name);
     return importPoints(typeof text === 'string' ? text : (text.string ? text.string() : partsOf(text).join('')), name, ownUnit);   // a points file is read as one string; over the string limit it says so
   }
@@ -114,7 +116,7 @@ export function mountFiles(ctx) {
 
   async function openLandXml(text, name, cut = null) {
     let d;
-    try { d = readLandXml(text, cut ? { cut } : undefined); } catch (err) { say(t('cv.open.failed', { file: name, why: err.message })); return; }
+    try { d = readLandXml(text, cut ? { cut } : undefined); } catch (err) { say(t('cv.open.failed', { file: name, why: err.message })); await refuseHanded(); return; }
     performance.mark?.('cv-open:parsed');
     if (!d.points.length && !d.surfaces.length && !d.alignments.length && !d.networks?.length && !d.features?.length) { say(t('cv.lx.empty', { file: name }) + (d.notes.length ? ' ' + d.notes.join(' ') : '')); return; }
     // option B: a project with work: the file's surfaces and alignments can go into it (the import dialog, ifc-civil-ui.js), or it opens
@@ -202,6 +204,16 @@ export function mountFiles(ctx) {
       if (more.length > kept.length) notes.push(t('cv.lx.surfaces.dropped', { n: more.length - kept.length }));
       if (d.surfaces.length - 1 > more.length) notes.push(t('cv.lx.surfaces.notin', { n: d.surfaces.length - 1 - more.length }));
     }
+    // civilcraft#6: the other surfaces stay in the project as extra TIN surfaces (saved with it, written back out on export)
+    const rest = d.surfaces.slice(1).filter((x) => x.faces.length), flat = d.surfaces.slice(1).length - rest.length;
+    if (rest.length) {
+      const ids = p.addExtraSurfaces(t('xs.h'), rest.map((x) => ({ name: x.name, from: 'landxml', ...compactTin(x) })));
+      p.undoStack.length = 0; p.redoStack.length = 0;   // a fresh project: opening is not an undo step
+      const kept = ids.length;
+      notes.push(t('cv.lx.surfaces.kept', { name: s0.name, n: kept, list: rest.slice(0, kept).map((x) => '"' + x.name + '"').join(', ') }));
+      if (kept < rest.length) notes.push(t('xs.open.dropped', { n: rest.length - kept }));
+    }
+    if (flat) notes.push(t('cv.lx.surfaces.notin', { n: flat }));
     for (const a of d.alignments) {
       const prof = a.profiles[0];
       p.state.alignments.push({ id: p.nextId('a'), ...lxAlignment(a, p.state.units) });
@@ -256,8 +268,17 @@ export function mountFiles(ctx) {
   function importPoints(text, name, ownUnit = null) {   // ownUnit: the unit of a list the app itself supplies (the sample site)
     const dlg = ui.imp, $d = (s) => dlg.querySelector(s);
     let res = null;
+    // 0.13 D9.6: a column after the format's own can be the second reading (cokriging); None is the start, never guessed
+    const fillSecond = () => {
+      const sel = $d('[data-imp-second]'), keep = sel.value, ex = res.extras || [];
+      const same = ex.length === sel.options.length - 1 && ex.every((x, k) => sel.options[k + 1].value === String(x.i));
+      if (!same) sel.replaceChildren(el('option', { value: '' }, t('ui.imp.second.none')), ...ex.map((x) => el('option', { value: String(x.i) }, x.name || t('cv.imp.second.col', { n: x.i + 1 }))));
+      sel.value = ex.some((x) => String(x.i) === keep) ? keep : '';
+      for (const n of dlg.querySelectorAll('[data-imp-second],[data-imp-second-label],[data-imp-second-note]')) n.hidden = !ex.length;
+    };
     const parse = () => {
-      res = parsePoints(text, { format: $d('[data-imp-format]').value, prefer: ctx.settings.order });
+      res = parsePoints(text, { format: $d('[data-imp-format]').value, prefer: ctx.settings.order, second: $d('[data-imp-second]').value });
+      fillSecond();
       $d('[data-imp-file]').textContent = name;
       const delimKey = { ',': 'cv.imp.delim.comma', '\t': 'cv.imp.delim.tab', ';': 'cv.imp.delim.semi', ws: 'cv.imp.delim.space' }[res.delimiter];
       const delim = delimKey ? t(delimKey) : '—';
@@ -271,11 +292,12 @@ export function mountFiles(ctx) {
         el('thead', {}, el('tr', {}, ...[t('sk.c.point'), t('pt.props.northing'), t('pt.props.easting'), t('pt.props.elev'), t('pt.props.desc')].map((h) => el('th', { scope: 'col' }, h)))),
         el('tbody', {}, ...rows.map((p) => el('tr', {}, el('td', {}, p.n), el('td', { className: 'num' }, fixed(p.y, 3)), el('td', { className: 'num' }, fixed(p.x, 3)), el('td', { className: 'num' }, p.z === null ? '—' : fixed(p.z, 3)), el('td', {}, p.d))))) : '');
       $d('[data-imp-bad]').replaceChildren(res.bad.length ? el('div', { className: 'cv-report' }, el('p', {}, t('cv.imp.bad.head')), el('ul', {}, ...res.bad.slice(0, 25).map((b) => el('li', {}, t('cv.imp.bad.line', { line: b.line, why: b.why, text: b.text.slice(0, 60) })))), res.badCount > 25 ? el('p', {}, t('cv.imp.bad.more', { count: num(res.badCount - 25) })) : '') : '');
+      if ($d('[data-imp-second]').value !== '' && res.points.length) $d('[data-imp-summary]').textContent += ' ' + t('cv.imp.second.n', { n: res.points.length - res.secondSkipped, skipped: res.secondSkipped });
       $d('[data-imp-ok]').disabled = !res.points.length;
     };
-    $d('[data-imp-format]').value = 'auto';
+    $d('[data-imp-format]').value = 'auto'; $d('[data-imp-second]').replaceChildren();
     parse();
-    $d('[data-imp-format]').onchange = parse;
+    $d('[data-imp-format]').onchange = parse; $d('[data-imp-second]').onchange = parse;
     $d('[data-imp-ok]').onclick = async () => {
       const project = ctx.project, generation = project.documentGeneration;
       const { units, crs, foot } = project.state;
@@ -356,7 +378,7 @@ export function mountFiles(ctx) {
     let obj;
     try { obj = olderCopy(ctx.project.toJSON()); } catch { say(t('file.older.full')); return false; }
     delete obj.pair;
-    const name = fileStem() + ' (0.10).civilcraft.json';   // i18n-ignore: a file name
+    const name = fileStem() + ' (0.10).civilcraft';   // i18n-ignore: a file name   // DC.130
     download(JSON.stringify(obj, null, 1), name, 'application/json');
     say(t('file.older.saved', { file: name }));
     return true;
@@ -408,8 +430,8 @@ export function mountFiles(ctx) {
     const ext = extentsAll();
     if (!ext) { say(t('cv.export.none')); return; }
     const scale = fitScale(ctx.units(), ext, paperBy(ctx.units() === 'm' ? 'a3' : 'tabloid'));
-    const sc = buildScene(scale.mmPerUnit);
-    const { text, report } = writeDxf({ units: ctx.units(), layers: LAYERS.map((l) => ({ name: l.name, color: l.aci })), entities: toDxfEntities(sc, scale.mmPerUnit) });
+    const sc = buildScene(scale.mmPerUnit, { output: true });
+    const { text, report } = writeDxf({ units: ctx.units(), layers: LAYERS.filter((l) => l.name !== 'C-GRAD-CONS' || sc.items.some((it) => it.layer === l.name)).map((l) => ({ name: l.name, color: l.aci })), entities: toDxfEntities(sc, scale.mmPerUnit) });
     download(text, fileStem() + '.dxf', 'application/dxf');
     say(t('cv.dxf.done', { n: sc.items.length, count: num(sc.items.length), scale: scale.label }) + (report.notes.length ? ' ' + report.notes.join(' ') : '') + ' ' + t('cv.bands.no'));
   }
@@ -433,14 +455,14 @@ export function mountFiles(ctx) {
     const ext = extentsAll();
     if (!ext) { say(t('cv.export.none')); return; }
     const scale = fitScale(ctx.units(), ext, paperBy(ctx.units() === 'm' ? 'a3' : 'tabloid'));
-    const sc = buildScene(scale.mmPerUnit);
+    const sc = buildScene(scale.mmPerUnit, { output: true });
     let writeDwg;
     try { ({ writeDwg } = await import('./dwg-write.js')); } catch { say(t('cv.dwg.noload')); return; }
     // 0.4 V8: with map layers, a .zip: the drawing + the picture (PNG + world file) its IMAGE points at
     let pic = null;
     if (visibleMaps() && ui.dwg.querySelector('[data-dwg-map]').checked) { busy(t('map.out.busy')); pic = await mapPicture(ext, 4096, 'image/png').finally(() => busy(null)); }
     const picName = fileStem() + '-map.png';
-    const { bytes, report } = writeDwg({ units: ctx.units(), layers: LAYERS.map((l) => ({ name: l.name, color: l.aci })), entities: toDxfEntities(sc, scale.mmPerUnit), version,
+    const { bytes, report } = writeDwg({ units: ctx.units(), layers: LAYERS.filter((l) => l.name !== 'C-GRAD-CONS' || sc.items.some((it) => it.layer === l.name)).map((l) => ({ name: l.name, color: l.aci })), entities: toDxfEntities(sc, scale.mmPerUnit), version,
       images: pic ? [{ fileName: picName, pxW: pic.pxW, pxH: pic.pxH, box: pic.box, layer: 'G-MAP-IMAG' }] : [] });
     if (pic) {
       const { zip } = await import('./zipfile.js');
@@ -477,7 +499,7 @@ export function mountFiles(ctx) {
     if (!area) { say(t('cv.plot.none')); return null; }
     const pk = PAPERS.some((p) => p.key === paper) ? paper : ctx.units() === 'm' ? 'a3' : 'tabloid';
     const s = scalesFor(ctx.units()).find((x) => x.label === scale) || fitScale(ctx.units(), area, paperBy(pk));
-    const sc = buildScene(s.mmPerUnit);
+    const sc = buildScene(s.mmPerUnit, { output: true });
     const d = ctx.project.state.display;
     const notes = [];
     if (d.contours && ctx.shown().s) notes.push(t(ctx.shown().tag === 'fg' ? 'cv.plot.contours.fg' : 'cv.plot.contours.eg', { i: d.interval, u: ctx.u().short }));

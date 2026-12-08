@@ -152,10 +152,14 @@ export function castSlope(surface, p0, ux, uy, z, cut, fill, { rate = 1, step = 
  *     regions (null for a failed item), items (each daylightPad result or patch info) }
  */
 export function gradedSurface(base, basePoints, baseBreaklines, items, build) {
-  const regions = [], extra = [], report = { notes: [], errors: [], items: [] }, infos = [];
+  const regions = [], extra = [], extraOwner = [], report = { notes: [], errors: [], items: [] }, infos = [];   // extraOwner: 0.12 #2167
   let surf = base, points = basePoints.slice(), breaklines = baseBreaklines.slice(), any = false;
   for (const item of items) {
-    const pt = item.patch ? item.patch(surf) : padPatch(surf, item);
+    let pt = item.patch ? item.patch(surf) : padPatch(surf, item);
+    // 0.13 FX.778: with the proposed surface made from terrains only, a design object is worked out (its sections, daylight, quantities) but not laid in: its terrain lays it in
+    if (item.infoOnly) { report.items.push({ name: item.name, problems: pt.problems }); infos.push(pt.info); regions.push(null); continue; }
+    // 0.12 #2167: a clip boundary cuts the item to a shape (surface-merge.js clipPatch, handed in by the project)
+    if (item.clipPatch && !pt.overlay && !pt.problems.length && pt.region && pt.region.length >= 3 && !(pt.more || []).length) pt = item.clipPatch(surf, pt);
     report.items.push({ name: item.name, problems: pt.problems });
     infos.push(pt.info);
     if (pt.overlay) {   // 0.10.1 #1970: breaklines laid INTO the surface as it stands (a design feature line): nothing is cut out
@@ -178,11 +182,11 @@ export function gradedSurface(base, basePoints, baseBreaklines, items, build) {
     for (const piece of [pt, ...(pt.more || [])]) {
       const region = piece.region;
       if (!region || region.length < 3) continue;
-      if (piece !== pt) extra.push(region);
+      if (piece !== pt) { extra.push(region); extraOwner.push(infos.length - 1); }
       // inside the region or on its edge (a ground point on the edge would pin the new surface to the old ground)
-      const inside = (p) => pointInPoly(p.x, p.y, region) || nearPoly(p, region, 1e-6);
+      const inside = piece.inside || ((p) => pointInPoly(p.x, p.y, region) || nearPoly(p, region, 1e-6));   // piece.inside / baseRuns: 0.12 #2167, a clipped piece (it may have holes)
       points = points.filter((p) => !inside(p));
-      breaklines = breaklines.flatMap((b) => outsideRuns(b, inside, region));   // 0.10.1 #1977: the parts outside stay (the whole line used to go)
+      breaklines = breaklines.flatMap((b) => (piece.baseRuns ? piece.baseRuns(b) : outsideRuns(b, inside, region)));   // 0.10.1 #1977: the parts outside stay (the whole line used to go)
       points.push(...(piece.points || []));
       breaklines.push(...(piece.breaklines || []));
       const built = build({ points, breaklines, boundary: null });
@@ -190,9 +194,10 @@ export function gradedSurface(base, basePoints, baseBreaklines, items, build) {
       surf = built.surface; any = true;
       report.notes.push(...built.report.notes);
     }
-    if (failed) return { surface: null, report, regions: [...regions, ...extra], items: infos };
+    if (failed) return { surface: null, report, regions: [...regions, ...extra], owners: [...regions.map((_, i) => i), ...extraOwner], items: infos };
   }
-  return { surface: any ? surf : null, report, regions: [...regions, ...extra], items: infos };
+  // owners (0.12 #2167): which item each outline in `regions` belongs to (an item's further pieces come after every item's first)
+  return { surface: any ? surf : null, report, regions: [...regions, ...extra], owners: [...regions.map((_, i) => i), ...extraOwner], items: infos };
 }
 
 /** 0.10.1 #1977: what is left of a breakline when a region replaces the surface there: its runs of two or more points outside
@@ -238,7 +243,7 @@ function outsideRuns(b, inside, region) {
   return out;
 }
 
-function padPatch(surf, pad) {
+export function padPatch(surf, pad) {
   const dl = daylightPad(surf, pad, pad.options || {});
   if (dl.problems.length || !dl.rays.length) return { problems: dl.problems.length ? dl.problems : [t('grade.none')], region: null, points: [], breaklines: [], info: dl };
   const region = dl.daylight, padZ = Number(pad.z), bl = [], zv = (p) => (Number.isFinite(p.z) ? p.z : padZ);
@@ -248,7 +253,12 @@ function padPatch(surf, pad) {
   return { problems: [], region, points: [], breaklines: bl, info: dl };
 }
 
-export function gridVolume(base, top, { cell, region = null, bounds = null, maxCells = 4e6 } = {}) {
+// Pass 163: in Chromium 148's Maglev compiler (the middle JIT tier) the first call of this function over two far-apart outlines added
+// the fill of only one of them to the total (the cell count was right; the rows, a later call, were right). Reproduced in the lab
+// browser every time and gone with --no-maglev; it was `regions.some((poly) => ...)` inside the hot loop. The loop now calls a plain
+// function with a for loop (insideAny). Keep closures out of this loop; bin/test-civilcraft-ttbasis.mjs and
+// tools/civilcraft-test/browser-pass163-b.mjs check total = sum of rows on the first call.
+export function gridVolume(base, top, { cell, region = null, bounds = null, maxCells = 4e6, not = null } = {}) {   // not (0.12 #2167): outlines whose cells are left out (they belong to an object on top)
   const ba = base.bounds, bb = top.bounds;
   let b = bounds || { minX: Math.max(ba.minX, bb.minX), minY: Math.max(ba.minY, bb.minY), maxX: Math.min(ba.maxX, bb.maxX), maxY: Math.min(ba.maxY, bb.maxY) };
   const regions = region ? (Array.isArray(region[0]) ? region : [region]).filter(Boolean) : null;
@@ -269,7 +279,8 @@ export function gridVolume(base, top, { cell, region = null, bounds = null, maxC
     const y = (j + 0.5) * c;
     for (let i = i0; i < i1; i++) {
       const x = (i + 0.5) * c;
-      if (regions && !regions.some((poly) => pointInPoly(x, y, poly))) continue;
+      if (regions && !insideAny(x, y, regions)) continue;
+      if (not && not.length && insideAny(x, y, not)) continue;
       const z0 = base.elevationAt(x, y), z1 = top.elevationAt(x, y);
       if (z0 === null || z1 === null) continue;
       cells++;

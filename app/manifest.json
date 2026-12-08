@@ -19,7 +19,8 @@
     "@noble/hashes/sha2.js": "/assets/vendor/noble-hashes/current/sha2.js",
     "@noble/hashes/utils.js": "/assets/vendor/noble-hashes/current/utils.js",
     "@noble/ciphers/": "/assets/vendor/noble-ciphers/current/",
-    "pdfjs-dist": "/assets/vendor/pdfjs/current/build/pdf.min.mjs"
+    "pdfjs-dist": "/assets/vendor/pdfjs/current/build/pdf.min.mjs",
+    "web-e57/": "/assets/vendor/web-e57/current/"
   },
   "pdfWorker": "/assets/vendor/pdfjs/current/build/pdf.worker.min.mjs",
   "phone": { "hint": "[data-toolhint]" },
@@ -44,11 +45,12 @@
     "live"
   ],
   "input": "input-civilcraft.js",
+  "inputGroup": "keys",
   "workspaces": {
     "layouts": [
       "docked",
       "toolbox",
-      "autorev", "duncan", "vector", "sketch", "rhino", "pro-cad1", "pro-cad2", "pro-cad3", "pro-cad4", "drafting"
+      "autorev", "duncan", "vector", "sketch", "rhino", "pro-cad1", "pro-cad2", "pro-cad3", "pro-cad4", "drafting", "simple"
     ],
     "adapter": "workspace-civilcraft.js"
   },

@@ -30,6 +30,7 @@ import * as B from './solid.js';
 import * as RV from './reverse.js';
 import * as BL from './blend.js';
 import * as CG from './cage.js';
+import * as TW from './tween.js';   // DC.131
 
 const { fail } = C;
 
@@ -43,6 +44,7 @@ export const COMMANDS = Object.freeze({
   'curve.rebuild': { label: 'nurbs.cmd.rebuild', needs: [{ kind: 'curve', n: 1 }], options: { count: 8, degree: 3 } },
   'curve.match': { label: 'nurbs.cmd.match_curve', needs: [{ kind: 'end', n: 2 }], options: { continuity: 'G2' } },
   'curve.blend': { label: 'nurbs.cmd.blend_curve', needs: [{ kind: 'end', n: 2 }], options: { continuity: 'G2', bulge: [1, 1] } },
+  'curve.tween': { label: 'nurbs.cmd.curve_tween', needs: [{ kind: 'curve', n: 2 }], options: { copies: 3, match: 'param', refit: false, tol: 0.01 } },   // DC.131
   'curve.join': { label: 'nurbs.cmd.join', needs: [{ kind: 'curve', n: 2 }], options: { tol: 0.01 } },
   'curve.split': { label: 'nurbs.cmd.split', needs: [{ kind: 'curve', n: 1 }], options: { at: 0.5 } },
   'surface.loft': { label: 'nurbs.cmd.loft', needs: [{ kind: 'curve', n: 2 }], options: { degree: 3 } },
@@ -64,6 +66,12 @@ export const COMMANDS = Object.freeze({
   'surface.trimCurve': { label: 'nurbs.cmd.trim_curve', needs: [{ kind: 'surface', n: 1 }, { kind: 'curve', n: 1 }], options: { hole: false, tol: 0.1 } },
   'surface.trimRect': { label: 'nurbs.cmd.trim_rect', needs: [{ kind: 'surface', n: 1 }], options: { u0: 0.25, u1: 0.75, v0: 0.25, v1: 0.75, hole: false } },
   'surface.trimCircle': { label: 'nurbs.cmd.trim_circle', needs: [{ kind: 'surface', n: 1 }], options: { u: 0.5, v: 0.5, r: 0.25, hole: true } },
+  // 0.13 ORS4.37: turn the surface's normal round (the parametrisation runs the other way along u: the same shape, the other side is the front)
+  'surface.reverseNormal': { label: 'nurbs.cmd.reverse_normal', needs: [{ kind: 'surface', n: 1 }], options: {} },
+  // 0.13 MW.41: a flat face from closed flat curves (outer curves start faces, curves inside are holes), trim.js planarFill
+  'surface.planar': { label: 'nurbs.cmd.planar', needs: [{ kind: 'curve', n: 1 }], more: 'curve', options: { tol: 0.01 } },
+  // 0.13 MW.118: keep the curve of a surface at a typed place as a curve of its own (dir 'u' = a curve that RUNS along u, i.e. v is fixed)
+  'surface.isocurve': { label: 'nurbs.cmd.isocurve', needs: [{ kind: 'surface', n: 1 }], options: { dir: 'u', at: 0.5, count: 1, ends: false } },
   'surface.untrim': { label: 'nurbs.cmd.untrim', needs: [{ kind: 'surface', n: 1 }], options: {} },
   // solids bounded by the surfaces, and Booleans on them (0.9 DC.54, solid.js): primitives, a solid from closing faces, union / subtract / intersect
   'solid.box': { label: 'nurbs.cmd.solid_box', needs: [], options: { corner: [0, 0, 0], size: [100, 60, 40] } },
@@ -125,6 +133,12 @@ export function run(doc, id, args = {}, env = {}) {
     case 'curve.rebuild': { const [c] = curves(1); const r = F.rebuild(c, o.count, o.degree); out = replaced(doc, o.curves[0], r.curve); report = { deviation: r.deviation.max }; break; }
     case 'curve.match': { const r = M.matchCurve(geo(doc, o.curve, 'curve'), o.end, geo(doc, o.target, 'curve'), o.targetEnd, { continuity: o.continuity }); out = replaced(doc, o.curve, r.curve); report = r.report; break; }
     case 'curve.blend': { const r = M.blendCurve(geo(doc, o.a, 'curve'), o.endA, geo(doc, o.b, 'curve'), o.endB, { continuity: o.continuity, bulge: o.bulge }); [out, ids[0]] = addNew(doc, 'curve', r.curve, o.name); report = r.report; break; }
+    case 'curve.tween': {   // DC.131: count new curves between the two picked ones (both stay)
+      const [a, b] = curves(2); const r = TW.tween(a, b, o.copies, { match: o.match, refit: !!o.refit, tol: o.tol });
+      out = doc; ids = [];
+      r.curves.forEach((c, i) => { const x = D.add(out, 'curve', c, { name: (o.name || 'Tween') + ' ' + (i + 1) }); out = x.doc; ids.push(x.id); });
+      report = { tween: { count: r.curves.length, match: r.match, reversed: r.reversed, deviation: r.deviation } }; break;
+    }
     case 'curve.join': { const c = C.join(curves(2), o.tol); [out, ids[0]] = addNew(doc, 'curve', c, o.name); break; }
     case 'curve.split': { const [c] = curves(1); const [a, b] = C.split(c, at(c, o.at)); out = replaced(doc, o.curves[0], a); [out, ids[0]] = addNew(out, 'curve', b, o.name); break; }
     case 'surface.loft': { const r = K.loft(curves(2), { degree: o.degree }); [out, ids[0]] = addNew(doc, 'surface', r.surface, o.name); report = r.report; break; }
@@ -159,6 +173,42 @@ export function run(doc, id, args = {}, env = {}) {
           : TR.circleLoop(s, o.u, o.v, o.r, 96);
       out = D.setTrim(doc, o.surface, TR.addLoop(s, it.trim || null, loop, { hole: !!o.hole }));
       report = { area: TR.area(s, D.item(out, o.surface).trim, { tol: 0.05 }) }; break;
+    }
+    case 'surface.planar': {
+      const names = (o.curves || []).map((c) => c);
+      const r = TR.planarFill(curves(1), { tol: o.tol, names });
+      out = doc; ids = [];
+      r.surfaces.forEach((f, i) => { const x = D.add(out, 'surface', f.surface, { name: (o.name || 'Flat surface') + (r.surfaces.length > 1 ? ' ' + (i + 1) : '') }); out = D.setTrim(x.doc, x.id, f.trim); ids.push(x.id); });
+      report = { planar: { faces: r.surfaces.length, flatness: r.report.flatness, normal: r.report.plane.normal, areas: ids.map((id) => TR.area(D.item(out, id).surface, D.item(out, id).trim, { tol: 0.05 })) } }; break;
+    }
+    case 'surface.reverseNormal': {
+      const s = geo(doc, o.surface, 'surface'), it = D.item(doc, o.surface), hit = B.solidOf(doc, o.surface);
+      if (hit) fail('nurbs.err.reverse_solid', { id: o.surface, solid: hit.id });   // a face of a solid keeps pointing out of it
+      const [ua, ub] = S.domainU(s), flip = ([u, v]) => [ua + ub - u, v];
+      out = replaced(doc, o.surface, S.reverse(s, 'u'));
+      if (it.trim) out = D.setTrim(out, o.surface, { outer: it.trim.outer ? it.trim.outer.map(flip) : null, holes: (it.trim.holes || []).map((h) => h.map(flip)) });
+      report = { flipped: true };
+      break;
+    }
+    case 'surface.isocurve': {
+      const s = geo(doc, o.surface, 'surface'), it = D.item(doc, o.surface);
+      if (!['u', 'v', 'both'].includes(o.dir)) fail('nurbs.err.iso_dir');
+      if (!Number.isInteger(o.count) || o.count < 1 || o.count > 64) fail('nurbs.err.iso_count');
+      if (o.count === 1 && !(typeof o.at === 'number' && o.at >= 0 && o.at <= 1)) fail('nurbs.err.iso_at');
+      const shares = o.count === 1 ? [o.at]
+        : Array.from({ length: o.count }, (_, i) => (o.ends ? i / (o.count - 1) : (i + 1) / (o.count + 1)));
+      const along = o.dir === 'both' ? ['u', 'v'] : [o.dir];
+      out = doc; ids = [];
+      for (const d of along) {
+        // a curve that runs along u has v fixed: isoCurve(s, 'v', t) (surface.js: isoCurve(s, 'u', t) is the curve at u = t, running in v)
+        const [a, b] = d === 'u' ? S.domainV(s) : S.domainU(s);
+        shares.forEach((sh, i) => {
+          const t = sh >= 1 ? b : a + (b - a) * sh;
+          const nm = (o.name || 'Isocurve ' + d) + (shares.length > 1 ? ' ' + (i + 1) : '');
+          const x = D.add(out, 'curve', S.isoCurve(s, d === 'u' ? 'v' : 'u', t), { name: nm }); out = x.doc; ids.push(x.id);
+        });
+      }
+      report = { isocurve: { count: ids.length, trimmed: !!it.trim } }; break;
     }
     case 'surface.untrim': { geo(doc, o.surface, 'surface'); out = D.setTrim(doc, o.surface, null); break; }
     case 'solid.box': { const r = B.box(doc, { corner: o.corner, size: o.size, name: o.name }); out = r.doc; report = r.report; ids = B.solid(out, r.id).faces; break; }

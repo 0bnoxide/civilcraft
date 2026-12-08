@@ -13,6 +13,8 @@
  *   landscape_schedule      read  the plant schedule: counts by species and planting size
  *   landscape_grade         edit  add a platform / berm / swale / grading area (with spot elevations) — one undo step → its
  *                                 cut and fill and any problems
+ *   landscape_objects       read  every object with an id — plants, beds, hedges, grading, hardscape, planted areas, free forms — for the ids landscape_delete needs
+ *   landscape_delete        edit  delete one landscape object by id — one undo step → {deleted, undo}; an unknown id is refused, nothing changes
  *   landscape_irrigation_check  read  zones, flow, pressure needed at each valve and at the supply, worst-case head,
  *                                 precipitation, run time, problems, bill of materials — a calculation aid, not a design
  * (These are the MCP tools the track names landscape.plant, landscape.grade and landscape.irrigation.check: MCP names here
@@ -41,6 +43,7 @@ export function landscapeTools(app) {
   };
   const edit = (label, fn) => { const r = P().change(label, (s) => { if (!s.landscape) s.landscape = emptyLandscape(); fn(s.landscape); }); app.changed?.(); return r; };
   const nid = () => P().nextId('l');
+  const KINDS = { plants: 'plant', beds: 'bed', hedges: 'hedge', grading: 'grading', hardscape: 'hardscape', areas: 'area', freeform: 'freeform' };   // landscape list → what an assistant sees
   return [
     {
       name: 'landscape_plants_find', group: 'read', title: 'Find plants',
@@ -53,7 +56,7 @@ export function landscapeTools(app) {
     },
     {
       name: 'landscape_plant', group: 'edit', title: 'Place plants',
-      description: 'Place plants: single plants at points, a planting bed (closed outline, mix by percent, optional spacing in metres) or a hedge (a line). One undo step. Plants sit on the ground (they follow later grading).',
+      description: 'Place plants: single plants at points, a planting bed (closed outline, mix by percent, optional spacing in meters) or a hedge (a line). One undo step. Plants sit on the ground (they follow later grading).',
       inputSchema: { type: 'object', properties: {
         species: { type: 'string', description: 'A plant key (from landscape_plants_find) or a name.' },
         points: { type: 'array', items: XY, maxItems: 1000, description: 'Single plants of `species`.' },
@@ -113,7 +116,34 @@ export function landscapeTools(app) {
         if (!rec) throw new Error(a.kind === 'swale' ? 'A swale needs a line of at least two points.' : 'Needs an outline of at least three points.');
         edit('Assistant: grade', (l) => { l.grading = [...(l.grading || []), rec]; });
         const g = p.graded(), item = g.items?.find((x) => x.id === id), v = p.volumes()?.items?.find((x) => x.id === id);
-        return { id, kind: rec.kind, problems: item?.problems || [], cut: v ? r3(v.cut) : 0, fill: v ? r3(v.fill) : 0, units: p.state.units === 'm' ? 'cubic metres' : 'cubic feet' };
+        return { id, kind: rec.kind, problems: item?.problems || [], cut: v ? r3(v.cut) : 0, fill: v ? r3(v.fill) : 0, units: p.state.units === 'm' ? 'cubic meters' : 'cubic feet' };
+      },
+    },
+    {
+      name: 'landscape_objects', group: 'read', title: 'List landscape objects',
+      description: 'List the landscape objects of the open site that have an id: single plants, planting beds, hedges, grading objects (platform, berm, swale, area), hardscape, planted areas and free forms. Use the ids with landscape_delete. Optional kind filter.',
+      inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: Object.values(KINDS) }, limit: { type: 'integer', minimum: 1, maximum: 5000 } }, additionalProperties: false },
+      run: (a) => {
+        const L = P().state.landscape || emptyLandscape(), rows = [];
+        for (const [list, kind] of Object.entries(KINDS)) {
+          if (a.kind && a.kind !== kind) continue;
+          for (const o of L[list] || []) rows.push({ id: o.id, kind, ...(list === 'grading' || list === 'hardscape' || list === 'areas' ? { type: o.kind } : {}), name: o.name || o.key || null });
+        }
+        return { total: rows.length, objects: rows.slice(0, a.limit || 500) };
+      },
+    },
+    {
+      name: 'landscape_delete', group: 'edit', title: 'Delete a landscape object',
+      description: 'Delete one landscape object by id (an id from landscape_objects, or the id landscape_grade / landscape_plant answered with). One undo step. An unknown id is refused and nothing changes. Returns {deleted, undo}.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string', minLength: 1, maxLength: 40 } }, required: ['id'], additionalProperties: false },
+      run: (a) => {
+        const id = String(a.id || '');
+        const L0 = P().state.landscape;
+        const list = Object.keys(KINDS).find((k) => (L0?.[k] || []).some((o) => o.id === id));
+        if (!list) throw new Error(`No landscape object "${id}". Use landscape_objects to see the ids. Nothing was deleted.`);
+        const o = L0[list].find((x) => x.id === id), label = 'Assistant: delete landscape object';
+        edit(label, (l) => { l[list] = l[list].filter((x) => x.id !== id); });
+        return { deleted: { id, kind: KINDS[list], ...(o.kind && list !== 'plants' ? { type: o.kind } : {}), name: o.name || o.key || null }, undo: label };
       },
     },
     {

@@ -24,7 +24,7 @@ export function writeIfcNetworks(ctx) {
       put(site, el); members.push(el); counts.pipes++;
       qto([el], 'Qto_PipeSegmentBaseQuantities', [['Length', 'len', p.len]], ptag);
       // i18n-ignore: IFC file data
-      pset([el], 'CadCraft_Pipe', [['InvertUpstream', p.a.z, 'len'], ['InvertDownstream', p.b.z, 'len'], ['InsideDiameter', p.dia, 'pos'], ['Diameter', p.diaText, 'label'], ['Slope', p.slope, 'ratio'], ['MinimumCover', p.cover, 'len'], ['From', p.from, 'label'], ['To', p.to, 'label'], ['Note', 'Body = the inside diameter (wall thickness is not modelled)', 'text']], ptag);
+      pset([el], 'CadCraft_Pipe', [['InvertUpstream', p.a.z, 'len'], ['InvertDownstream', p.b.z, 'len'], ['InsideDiameter', p.dia, 'pos'], ['Diameter', p.diaText, 'label'], ['Slope', p.slope, 'ratio'], ['MinimumCover', p.cover, 'len'], ['From', p.from, 'label'], ['To', p.to, 'label'], ['Note', 'Body = the inside diameter (wall thickness is not modeled)', 'text']], ptag);
     }
     for (const s of net.structures) {
       const stag = 'struct|' + s.id, at = w.ent('IfcAxis2Placement3D', { Location: w.pt([lx(s.x), ly(s.y), lz(s.bottom)]) });
@@ -60,7 +60,7 @@ export function writeIfcNetworks(ctx) {
       qto([el], 'Qto_PipeSegmentBaseQuantities', [['Length', 'len', p.len]], ptag);
       pset([el], 'CadCraft_WaterMain', [['Diameter', p.diaText, 'label'], ['InsideDiameter', p.dia, 'pos'], ['Cover', p.cover, 'len'], ['Note', 'Laid at the ground less the cover (a design aid: the invert is not surveyed).', 'label']], ptag);   // i18n-ignore: IFC file data
     }
-    const KIND = { hydrant: ['IfcFireSuppressionTerminal', 'FIREHYDRANT', 'Hydrant'], valve: ['IfcValve', 'ISOLATING', 'Gate valve'], airvalve: ['IfcValve', 'AIRRELEASE', 'Air valve'], blowoff: ['IfcValve', 'FLUSHING', 'Blow-off'], meter: ['IfcFlowMeter', 'WATERMETER', 'Water meter'],
+    const KIND = { hydrant: ['IfcFireSuppressionTerminal', 'FIREHYDRANT', 'Hydrant'], valve: ['IfcValve', 'ISOLATING', 'Gate valve'], airvalve: ['IfcValve', 'AIRRELEASE', 'Air valve'], blowoff: ['IfcValve', 'FLUSHING', 'Blow-off'], meter: ['IfcFlowMeter', 'WATERMETER', 'Water meter'],   // i18n-ignore: IFC file data (names written into the model)
       tee: ['IfcPipeFitting', 'JUNCTION', 'Tee'], cross: ['IfcPipeFitting', 'JUNCTION', 'Cross'], bend: ['IfcPipeFitting', 'BEND', 'Bend'], reducer: ['IfcPipeFitting', 'TRANSITION', 'Reducer'], cap: ['IfcPipeFitting', 'OBSTRUCTION', 'Cap'] };   // i18n-ignore: IFC file data
     for (const f of wat.fixtures) {
       const k = KIND[f.kind]; if (!k) continue;

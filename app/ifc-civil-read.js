@@ -48,7 +48,6 @@
  */
 
 import { IfcFile } from './ifc/model.js';
-import { GeoCtx } from './ifc/geo-ctx.js';
 import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
@@ -59,128 +58,57 @@ import { transitionShape, transitionAt, cubicParamFor, buildAlignment, cleanEqua
 import { railDefaults, cleanRail } from './rail.js';
 import { MAX_MORE_PROFILES } from './project.js';   // Slice 4
 
+export { segEnd, KIND_OF };
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-const M_PER = { m: 1, ft: 1200 / 3937 };
+/** CivilCraft's notes come through its translations. */
+export const layoutToPis = (h) => layoutToPisX(h, t);
+export const layoutToPvis = (v, start = 0) => layoutToPvisX(v, start, t);
 
-// ---------------------------------------------------------------------------- layouts → PIs / PVIs
-
-/** Where a horizontal segment ends: { x, y, dir }. r0 / r1 signed (+ = turns left), 0 = straight. */
-export function segEnd(s) {
-  const k0 = s.r0 ? 1 / s.r0 : 0, k1 = s.r1 ? 1 / s.r1 : 0;
-  if (s.type === 'LINE' || (!k0 && !k1)) return { x: s.x + Math.cos(s.dir) * s.len, y: s.y + Math.sin(s.dir) * s.len, dir: s.dir };
-  if (s.type === 'CIRCULARARC' || Math.abs(k0 - k1) < 1e-15) {
-    const sg = Math.sign(k0), r = Math.abs(1 / k0), cx = s.x - sg * Math.sin(s.dir) * r, cy = s.y + sg * Math.cos(s.dir) * r, turn = s.len * k0;
-    const a0 = Math.atan2(s.y - cy, s.x - cx);
-    return { x: cx + Math.cos(a0 + turn) * r, y: cy + Math.sin(a0 + turn) * r, dir: s.dir + turn };
-  }
-  const kind = KIND_OF[s.type] || 'clothoid';
-  if (kind === 'cubic') {
-    // the cubic parabola y = x³ / 6RLp along its tangent (Lp from the length along the curve); out of a curve: walked back from its end
-    const R = 1 / Math.max(Math.abs(k0), Math.abs(k1)), Lp = cubicParamFor(R, s.len), q = transitionAt('cubic', s.len, R, Lp);
-    const rot = (a, u, v) => [u * Math.cos(a) - v * Math.sin(a), u * Math.sin(a) + v * Math.cos(a)];
-    if (!k0) { const sg = Math.sign(k1), [dx, dy] = rot(s.dir, q.x, sg * q.y); return { x: s.x + dx, y: s.y + dy, dir: s.dir + sg * q.th }; }
-    const sg = Math.sign(k0), d1 = s.dir + sg * q.th, [dx, dy] = rot(d1 + Math.PI, q.x, -sg * q.y);
-    return { x: s.x - dx, y: s.y - dy, dir: d1 };
-  }
-  // a transition: curvature k0 + (k1 − k0)·f(u) (alignment.js shapes; the clothoid f(u) = u), heading dir + L·(k0·u + (k1 − k0)·F(u)); Simpson's rule
-  const F = transitionShape(kind).F, n = 400, hs = s.len / n, th = (u) => s.dir + s.len * (k0 * (u / s.len) + (k1 - k0) * F(Math.min(1, u / s.len)));
-  let x = 0, y = 0;
-  for (let i = 0; i <= n; i++) { const wgt = i === 0 || i === n ? 1 : i % 2 ? 4 : 2, a = th(i * hs); x += wgt * Math.cos(a); y += wgt * Math.sin(a); }
-  return { x: s.x + (x * hs) / 3, y: s.y + (y * hs) / 3, dir: th(s.len) };
-}
-
-/** IFC 4.3 horizontal transition types → alignment.js kinds (the rail builder's TRANSITIONS). */
-export const KIND_OF = { CLOTHOID: 'clothoid', CUBIC: 'cubic', BLOSSCURVE: 'bloss', HELMERTCURVE: 'helmert', COSINECURVE: 'sinehalf', SINECURVE: 'sine' };
-
-function cross(p, d1, q, d2) {
-  const ux = Math.cos(d1), uy = Math.sin(d1), vx = Math.cos(d2), vy = Math.sin(d2), den = ux * vy - uy * vx;
-  if (Math.abs(den) < 1e-12) return null;
-  const s = ((q.x - p.x) * vy - (q.y - p.y) * vx) / den;
-  return { x: p.x + ux * s, y: p.y + uy * s };
-}
-const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
-
-export function layoutToPis(h0) {
-  const h = (h0 || []).filter((s) => s.len > 1e-9);
-  const notes = [];
-  if (!h.length) return { pis: null, notes: [t('ifc.in.al.empty')] };
-  const straight = (s) => s.type === 'LINE' || (!s.r0 && !s.r1);
-  if (!straight(h[0]) || !straight(h[h.length - 1])) return { pis: null, notes: [t('ifc.in.al.endcurve')] };
-  const pis = [{ x: h[0].x, y: h[0].y, r: 0 }];
-  let i = 0;
-  while (i < h.length) {
-    const s = h[i];
-    if (straight(s)) {
-      const nx = h[i + 1];
-      if (nx && straight(nx) && Math.abs(angDiff(nx.dir, s.dir)) > 1e-9) { const e = segEnd(s); pis.push({ x: e.x, y: e.y, r: 0 }); }   // an angle point
-      i++;
-      continue;
+// the rail arithmetic stays here (it needs alignment.js / rail.js): the hooks readAlignments calls for a railway
+const HOOKS = {
+  cant({ pis, start, cant, own, pu }) {
+    // 0.7.1 71.26 / B: a railway — each curve's applied cant from the constant cant over its middle (the outer rail's height over the
+    // inner one, mm), the rail settings CivilCraft wrote (CadCraft_Alignment.RailSettings), else the defaults with the file's rail head distance
+    const al = buildAlignment({ pis, start });
+    for (const c of al.curves || []) {
+      const mid = (c.sc + c.cs) / 2 - start, sg = cant.segs.find((q) => q.type === 'CONSTANTCANT' && q.d0 <= mid + 1e-6 && mid <= q.d0 + q.len + 1e-6);
+      if (sg) { const E = c.ccw ? sg.sr - sg.sl : sg.sl - sg.sr; if (Math.abs(E) > 1e-6) pis[c.piIndex].cant = Math.round(E * 1000) / 1000; }
     }
-    // a curve group: [clothoid 0 → R] [arc R] [clothoid R → 0], between two straights
-    const before = h[i - 1], group = [];
-    while (i < h.length && !straight(h[i])) group.push(h[i++]);
-    const after = h[i];
-    const types = group.map((g) => g.type).join(',');
-    const TR = '(?:' + Object.keys(KIND_OF).join('|') + ')';
-    const ok = new RegExp('^(' + TR + ',)?(CIRCULARARC)?(,' + TR + ')?$').test(types.replace(/^,|,$/g, ''));
-    let R = 0, ls1 = 0, ls2 = 0, bad = !ok || !before || !after, kind = null;
-    const lenOf = (g, r) => (KIND_OF[g.type] === 'cubic' ? cubicParamFor(r, g.len) : g.len);   // the cubic's PI length is along its tangent
-    for (const g of group) {
-      if (g.type === 'CIRCULARARC') { if (R && Math.abs(Math.abs(g.r0) - R) > 1e-6) bad = true; R = Math.abs(g.r0); }
-      else if (KIND_OF[g.type]) {
-        if (kind && kind !== KIND_OF[g.type]) notes.push(t('ifc.in.al.mixedtr'));
-        kind = kind || KIND_OF[g.type];
-        if (!g.r0 && g.r1) { if (ls1 || group.indexOf(g) !== 0) bad = true; R = R || Math.abs(g.r1); ls1 = lenOf(g, R); if (Math.abs(Math.abs(g.r1) - R) > 1e-6) bad = true; }
-        else if (g.r0 && !g.r1) { if (group.indexOf(g) !== group.length - 1) bad = true; R = R || Math.abs(g.r0); ls2 = lenOf(g, R); if (Math.abs(Math.abs(g.r0) - R) > 1e-6) bad = true; }
-        else bad = true;   // a spiral between two curves
-      } else bad = true;
-    }
-    if (bad || !(R > 0)) return { pis: null, notes: [t('ifc.in.al.compound')] };
-    const last = group[group.length - 1], e = segEnd(last);
-    const pi = cross({ x: group[0].x, y: group[0].y }, group[0].dir, { x: e.x, y: e.y }, e.dir);
-    if (!pi) return { pis: null, notes: [t('ifc.in.al.compound')] };
-    pis.push({ x: pi.x, y: pi.y, r: R, ...(ls1 ? { ls1 } : {}), ...(ls2 ? { ls2 } : {}), ...(kind && kind !== 'clothoid' ? { tr: kind } : {}) });
-  }
-  const e = segEnd(h[h.length - 1]);
-  pis.push({ x: e.x, y: e.y, r: 0 });
-  return { pis, notes };
-}
-
-export function layoutToPvis(v0, start = 0) {
-  const v = (v0 || []).filter((s) => s.len > 1e-9).sort((a, b) => a.d0 - b.d0);
-  const notes = [];
-  if (!v.length) return { pvis: [], notes };
-  const pvis = [{ sta: start + v[0].d0, z: v[0].z0, L: 0 }];
-  v.forEach((s, i) => {
-    if (s.type === 'CIRCULARARC') notes.push(t('ifc.in.al.vcircle'));
-    if (s.type === 'CLOTHOID') notes.push(t('ifc.in.al.vclothoid'));
-    if (s.type !== 'CONSTANTGRADIENT') { pvis.push({ sta: start + s.d0 + s.len / 2, z: s.z0 + (s.g0 * s.len) / 2, L: s.len }); return; }
-    const nx = v[i + 1];
-    if (nx && nx.type === 'CONSTANTGRADIENT' && Math.abs(nx.g0 - s.g0) > 1e-12) pvis.push({ sta: start + s.d0 + s.len, z: s.z0 + s.g0 * s.len, L: 0 });
-  });
-  const l = v[v.length - 1], zEnd = l.type === 'CONSTANTGRADIENT' ? l.z0 + l.g0 * l.len : l.z0 + ((l.g0 + l.g1) / 2) * l.len;
-  pvis.push({ sta: start + l.d0 + l.len, z: zEnd, L: 0 });
-  return { pvis, notes: [...new Set(notes)] };
-}
+    return cleanRail(own || { ...railDefaults(pu), base: Math.round(cant.base * 1000) / 1000 }, pu);
+  },
+  rail: (raw, pu) => cleanRail(raw, pu),
+};
 
 // ---------------------------------------------------------------------------- reading
 
-function props(f, g) {
-  // object id → { psetName: { prop: value } }
-  const out = new Map();
-  for (const rel of f.ofType('IFCRELDEFINESBYPROPERTIES')) {
-    const def = g.ref(g.a(rel, 'RelatingPropertyDefinition'));
-    if (def === null || g.t(def) !== 'IFCPROPERTYSET') continue;
-    const name = g.str(g.a(def, 'Name')) || '', vals = {};
-    for (const p of g.refs(g.a(def, 'HasProperties'))) if (g.t(p) === 'IFCPROPERTYSINGLEVALUE') { const v = g.a(p, 'NominalValue'); vals[g.str(g.a(p, 'Name'))] = v && typeof v === 'object' && 'typed' in v ? (typeof v.value === 'object' && v.value && 'enum' in v.value ? v.value.enum === 'T' : v.value) : null; }
-    for (const o of g.refs(g.a(rel, 'RelatedObjects'))) { if (!out.has(o)) out.set(o, {}); out.get(o)[name] = vals; }
+/**
+ * civilcraft#7: an IFC 4.3 alignment's vertical layout is clipped to the stretch the horizontal alignment covers, so a design profile
+ * that runs before the start or past the end would come back clipped. CivilCraft also writes the whole PVI table in pset CadCraft_Alignment
+ * (as IFC4 / IFC2x3 do); when that table gives the same profile as the layout over the stretch the layout covers (within 1 cm), the table
+ * is the profile that comes back. An edited file (the layout and the table disagree) keeps what the layout says.
+ */
+function fullProfiles(fr, list) {
+  const { g, P, k } = fr, byGid = new Map();
+  for (const [id, sets] of P) if (typeof sets.CadCraft_Alignment?.PVIs === 'string') byGid.set(g.str(g.a(id, 'GlobalId')), sets.CadCraft_Alignment.PVIs);
+  for (const a of list) {
+    const txt = a.from === 'layout' && a.gid ? byGid.get(a.gid) : null;
+    if (!txt) continue;
+    const num = (q) => q.split(',').map(Number);
+    const tab = txt.split(';').filter(Boolean).map(num).map(([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k }));
+    if (tab.length < 2 || tab.some((q) => !fin(q.sta) || !fin(q.z) || !fin(q.L))) continue;
+    const full = buildProfile(tab);
+    if (!full.ok) continue;
+    if (a.pvis.length >= 2) {
+      const lay = buildProfile(a.pvis);
+      if (!lay.ok) continue;
+      const lo = Math.max(lay.start, full.start), hi = Math.min(lay.end, full.end);
+      if (!(hi - lo > 1e-9)) continue;
+      let worst = 0;
+      for (let i = 0; i <= 64; i++) { const s = lo + (hi - lo) * i / 64, u = lay.elevationAt(s), v = full.elevationAt(s); worst = Math.max(worst, u === null || v === null ? Infinity : Math.abs(u - v)); }
+      if (!(worst <= 0.01)) continue;
+    }
+    a.pvis = tab;
   }
-  return out;
-}
-function nests(f, g) {
-  const out = new Map();
-  for (const rel of f.ofType('IFCRELNESTS')) { const o = g.ref(g.a(rel, 'RelatingObject')); if (o === null) continue; if (!out.has(o)) out.set(o, []); out.get(o).push(...g.refs(g.a(rel, 'RelatedObjects'))); }
-  return out;
 }
 
 export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles = 2_000_000 } = {}) {

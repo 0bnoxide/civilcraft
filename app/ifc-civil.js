@@ -8,6 +8,8 @@
  * USERDEFINED with the meaning kept in ObjectType. So the same code writes all three schemas, and a slip shows in the Node test.
  *
  *   writeCivilIfc(model, { schema, now, seed }) → { text, schema, counts, unit, origin }
+ *     { parts: true } (0.13 PERF.79, for millions of points; IFC4 and IFC4X3 only) → { chunks (a TextChunks: .output(type) is the string while it fits, else a Blob), … } and no `text`: a surface of
+ *     `bigFrom` points or more (default 100,000) is written a block of points at a time instead of as one list entity, the same bytes as the one-string output, so no string of the whole file is made.
  *     model   ifc-civil-model.js civilIfcModel(project) (project units, absolute coordinates)
  *     schema  'IFC4X3_ADD2' (default) | 'IFC4' (ADD2 TC1) | 'IFC2X3' (TC1)
  *   SCHEMAS · SCHEMA_INFO[schema] = { label, file, losses: [lang keys] } (what the export dialog says each schema loses)
@@ -48,7 +50,6 @@
  * CadCraft_Site keeps the origin.
  */
 
-import { schemaFor } from './ifc/schema.js';
 import { stepString as S, stepList as L, stepBool as B } from './ifc/step.js';   // 0.11 PERF.73: one copy of the token helpers
 import { guid } from './landscape/ifc-landscape.js';
 import { fileUnit, FT_US_M } from './ifc-massing.js';
@@ -56,7 +57,10 @@ import { footOf } from './units.js';
 import { writeIfcSite } from './ifc-civil-site.js';
 import { writeIfcNetworks } from './ifc-civil-networks.js';
 import { writeIfcCorridors } from './ifc-civil-corridors.js';
-import { writeIfcAlignments } from './ifc-civil-align.js';
+import { writeIfcAlignments, parabolaLength } from './ifc/align-write.js';   // 2026-11: the alignment writer is shared (lib/ifc)
+import { W, R, E, fin, words, PROP_T, makePset } from './ifc/writer.js';   // and so is the STEP writer
+import { TextChunks } from './chunks.js';   // 0.13 PERF.79: the file of a very large surface written in parts
+export { parabolaLength };
 
 export const SCHEMAS = ['IFC4X3_ADD2', 'IFC4', 'IFC2X3'];
 export const SCHEMA_INFO = {
@@ -65,73 +69,16 @@ export const SCHEMA_INFO = {
   IFC2X3: { key: 'IFC2X3', file: '2x3', losses: ['ifc.loss.4.align', 'ifc.loss.2.proxy', 'ifc.loss.2.geo', 'ifc.loss.2.mesh'] },
 };
 
-const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-const R = (v, d = 6) => { if (!fin(v)) return '0.'; let s = (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toFixed(d).replace(/(\.\d*?)0+$/, '$1'); if (!s.includes('.')) s += '.'; return s === '-0.' ? '0.' : s; };
-const E = (v) => '.' + String(v).toUpperCase().replace(/[^A-Z0-9_]/g, '') + '.';
-const words = (s) => String(s).toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
-
-/** The STEP writer over one schema's table. */
-class W {
-  constructor(name) {
-    this.name = name; this.s = schemaFor(SCHEMA_INFO[name].key);
-    this.lines = []; this.n = 0; this.cache = new Map(); this.enums = new Map();
-    this.x4 = name === 'IFC4X3_ADD2'; this.x2 = name === 'IFC2X3';
-  }
-  has(cls) { const e = this.s.entity(cls.toUpperCase()); return !!e && !e.abstract; }
-  add(s) { this.n++; this.lines.push('#' + this.n + '=' + s + ';'); return '#' + this.n; }
-  once(s) { if (!this.cache.has(s)) this.cache.set(s, this.add(s)); return this.cache.get(s); }
-  enumValues(tname) {
-    if (!this.enums.has(tname)) { const t = this.s.table.typ[tname]; this.enums.set(tname, t && t[1] === 'e' ? new Set(String(t[2]).split(';')) : null); }
-    return this.enums.get(tname);
-  }
-  /** One entity: `a` = attribute name → Part 21 text (null / undefined = unset). `a._ot` = the ObjectType / ElementType to use when an
-   *  enumeration value falls back to USERDEFINED (else the value in words). Attributes the schema does not have are left out. */
-  line(cls, a = {}) {
-    const up = cls.toUpperCase(), e = this.s.entity(up);
-    if (!e || e.abstract) throw new Error(cls + ' is not an entity of ' + this.name);   // i18n-ignore: a programming error (tests)
-    const v = { ...a };
-    for (const at of e.attrs) {
-      const x = v[at.name];
-      if (at.t.base !== 'e' || !at.t.tname || typeof x !== 'string') continue;
-      const m = /^\.([A-Z0-9_]+)\.$/.exec(x), ok = m && this.enumValues(at.t.tname);
-      if (!ok || ok.has(m[1])) continue;
-      if (ok.has('USERDEFINED')) {
-        v[at.name] = '.USERDEFINED.';
-        for (const k of ['ObjectType', 'ElementType']) if (e.index.has(k) && (v[k] == null || v[k] === '$')) v[k] = S(a._ot || words(m[1]));
-      } else v[at.name] = ok.has('NOTDEFINED') ? '.NOTDEFINED.' : null;
-    }
-    // a USERDEFINED predefined type needs its ObjectType / ElementType (the schemas' CorrectPredefinedType rules)
-    if (v.PredefinedType === '.USERDEFINED.') for (const k of ['ObjectType', 'ElementType']) if (e.index.has(k) && (v[k] == null || v[k] === '$')) v[k] = S(a._ot || v.Name?.slice?.(1, -1) || 'Element');
-    const vals = e.attrs.map((at) => {
-      if (e.derived.has(at.name)) return '*';
-      const x = v[at.name];
-      if (x == null || x === '$') { if (!at.t.opt) throw new Error(e.name + '.' + at.name + ' is required in ' + this.name); return '$'; }   // i18n-ignore: a programming error (tests)
-      return x;
-    });
-    return up + '(' + vals.join(',') + ')';
-  }
-  ent(cls, a) { return this.add(this.line(cls, a)); }
-  one(cls, a) { return this.once(this.line(cls, a)); }
-  pt(p) { return this.one('IfcCartesianPoint', { Coordinates: L(p.map((v) => R(v))) }); }
-  dir(d) { return this.one('IfcDirection', { DirectionRatios: L(d.map((v) => R(v, 12))) }); }
-}
-
 function triArea(P, a, b, c) {
   const ux = P[b * 3] - P[a * 3], uy = P[b * 3 + 1] - P[a * 3 + 1], uz = P[b * 3 + 2] - P[a * 3 + 2], vx = P[c * 3] - P[a * 3], vy = P[c * 3 + 1] - P[a * 3 + 1], vz = P[c * 3 + 2] - P[a * 3 + 2];
   return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
-}
-/** Length of y = A + Bx + Cx² over 0 … L (closed form; a straight line when C = 0). */
-export function parabolaLength(B, C, Lh) {
-  if (Math.abs(C) < 1e-15) return Lh * Math.hypot(1, B);
-  const F = (x) => { const d = B + 2 * C * x, r = Math.hypot(1, d); return (d * r + Math.asinh(d)) / (4 * C); };
-  return F(Lh) - F(0);
 }
 /** The middle of everything, rounded to 100 units (z stays 0: elevations are written as they are). */
 export function fileOrigin(m) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const see = (x, y) => { if (fin(x) && fin(y)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } };
   for (const a of m.alignments) for (const q of a.poly) see(q.x, q.y);
-  for (const s of m.surfaces) for (const q of s.pts) see(q.x, q.y);
+  for (const s of m.surfaces) { if (s.mesh) { for (let i = 0; i < s.mesh.pos.length; i += 3) see(s.mesh.pos[i], s.mesh.pos[i + 1]); } else for (const q of s.pts) see(q.x, q.y); }   // 0.13 PERF.79: typed surfaces are read where they are
   for (const p of m.pads) for (let i = 0; i < (p.top?.pos.length || 0); i += 3) see(p.top.pos[i], p.top.pos[i + 1]);
   for (const s of m.network?.structures || []) see(s.x, s.y);
   for (const r of m.parcels) for (const q of r.pts) see(q.x, q.y);
@@ -141,7 +88,10 @@ export function fileOrigin(m) {
   return { x: Math.round((x0 + x1) / 200) * 100, y: Math.round((y0 + y1) / 200) * 100, z: 0 };
 }
 
-export function writeCivilIfc(model, { schema = 'IFC4X3_ADD2', now = new Date(), seed = model.name || 'site', origin = null, projectPsets = [] } = {}) {
+/** PERF.79: points per piece of a surface written in parts, and the default size from which a surface is. */
+const BLOCK = 20000, BIG_FROM = 100000;
+
+export function writeCivilIfc(model, { schema = 'IFC4X3_ADD2', now = new Date(), seed = model.name || 'site', origin = null, projectPsets = [], parts = false, bigFrom = BIG_FROM } = {}) {
   if (!SCHEMA_INFO[schema]) throw new Error('Unknown IFC schema ' + schema);   // i18n-ignore: a programming error
   const w = new W(schema), X4 = w.x4, X2 = w.x2, units = model.units, crs = model.crs;
   const o = origin || fileOrigin(model), lx = (x) => x - o.x, ly = (y) => y - o.y, lz = (z) => z - o.z;
@@ -179,19 +129,7 @@ export function writeCivilIfc(model, { schema = 'IFC4X3_ADD2', now = new Date(),
   const project = root('IfcProject', 'project', { Name: S(model.name || 'Site'), RepresentationContexts: L([geomCtx]), UnitsInContext: ua });
 
   // ---- property sets and quantities
-  const T = {
-    len: (v) => 'IFCLENGTHMEASURE(' + R(v) + ')', pos: (v) => 'IFCPOSITIVELENGTHMEASURE(' + R(Math.max(v, 1e-6)) + ')', area: (v) => 'IFCAREAMEASURE(' + R(v) + ')',
-    vol: (v) => 'IFCVOLUMEMEASURE(' + R(v) + ')', ratio: (v) => 'IFCRATIOMEASURE(' + R(v, 9) + ')', label: (s) => 'IFCLABEL(' + S(String(s).slice(0, 255)) + ')', text: (s) => 'IFCTEXT(' + S(s) + ')',
-    bool: (v) => 'IFCBOOLEAN(' + B(v) + ')', speed: (v) => 'IFCLINEARVELOCITYMEASURE(' + R(v, 9) + ')', int: (v) => 'IFCINTEGER(' + Math.round(v) + ')', count: (v) => 'IFCCOUNTMEASURE(' + Math.round(v) + ')', real: (v) => 'IFCREAL(' + R(v) + ')',
-  };
-  const pset = (objs, name, props, tag) => {
-    const ps = props.filter(([, v]) => v != null && v !== '' && !(typeof v === 'number' && !fin(v))).map(([k, v, f]) => w.ent('IfcPropertySingleValue', { Name: S(k), NominalValue: T[f](v) }));
-    if (!ps.length || !objs.length) return null;
-    const set = root('IfcPropertySet', 'pset|' + tag + '|' + name, { Name: S(name), HasProperties: L(ps) });
-    counts.psets++;
-    root('IfcRelDefinesByProperties', 'rdp|' + tag + '|' + name, { RelatedObjects: L(objs), RelatingPropertyDefinition: set });
-    return set;
-  };
+  const T = PROP_T, pset = makePset(w, root, counts);
   const QK = { len: ['IfcQuantityLength', 'LengthValue', (v) => R(v)], area: ['IfcQuantityArea', 'AreaValue', (v) => R(m2(v))], vol: ['IfcQuantityVolume', 'VolumeValue', (v) => R(m3(v))], count: ['IfcQuantityCount', 'CountValue', (v) => R(v)], kg: ['IfcQuantityWeight', 'WeightValue', (v) => R(v)] };
   const qto = (objs, name, qs, tag) => {
     const list = qs.filter(([, , v]) => fin(v)).map(([k, kind, v]) => { const [cls, attr, f] = QK[kind]; return w.ent(cls, { Name: S(k), [attr]: f(v) }); });
@@ -204,10 +142,38 @@ export function writeCivilIfc(model, { schema = 'IFC4X3_ADD2', now = new Date(),
   // ---- geometry helpers (local coordinates)
   const place = (rel, at = null) => w.ent('IfcLocalPlacement', { PlacementRelTo: rel, RelativePlacement: at || ax0 });
   const shape = (reps) => w.ent('IfcProductDefinitionShape', { Representations: L(reps.map(([c, ident, type, items]) => w.ent('IfcShapeRepresentation', { ContextOfItems: c, RepresentationIdentifier: S(ident), RepresentationType: S(type), Items: L(items) }))) });
+  // PERF.79: a very large surface's lists are not made as strings here: the entity line carries a token and the generator writes the list into the output (see the end)
+  const lazy = [], lazyTok = (gen) => { lazy.push(gen); return '@@LZ' + (lazy.length - 1) + '@@'; };
   /** A triangle mesh (project coordinates) as a body item: [rep type, item]. */
   const tess = (mesh, { tin = false } = {}) => {
     const P = mesh.pos, I = mesh.idx, n = P.length / 3;
     counts.triangles += I.length / 3;
+    if (!X2 && parts && n >= bigFrom) {
+      const nt = I.length / 3;
+      const coords = w.ent('IfcCartesianPointList3D', { CoordList: lazyTok(function* () {
+        yield '(';
+        for (let a0 = 0; a0 < n; a0 += BLOCK) {
+          const a1 = Math.min(n, a0 + BLOCK), rows = new Array(a1 - a0);
+          for (let i = a0; i < a1; i++) rows[i - a0] = '(' + R(lx(P[i * 3])) + ',' + R(ly(P[i * 3 + 1])) + ',' + R(lz(P[i * 3 + 2])) + ')';
+          yield (a0 ? ',' : '') + rows.join(',');
+        }
+        yield ')';
+      }) });
+      const tris = lazyTok(function* () {
+        yield '(';
+        for (let a0 = 0; a0 < nt; a0 += BLOCK) {
+          const a1 = Math.min(nt, a0 + BLOCK), rows = new Array(a1 - a0);
+          for (let i = a0; i < a1; i++) rows[i - a0] = '(' + (I[i * 3] + 1) + ',' + (I[i * 3 + 1] + 1) + ',' + (I[i * 3 + 2] + 1) + ')';
+          yield (a0 ? ',' : '') + rows.join(',');
+        }
+        yield ')';
+      });
+      if (tin && X4) {
+        const flags = lazyTok(function* () { yield '('; for (let a0 = 0; a0 < nt; a0 += BLOCK * 8) yield (a0 ? ',' : '') + new Array(Math.min(nt, a0 + BLOCK * 8) - a0).fill('0').join(','); yield ')'; });
+        return ['Tessellation', w.ent('IfcTriangulatedIrregularNetwork', { Coordinates: coords, Closed: '.F.', CoordIndex: tris, Flags: flags })];
+      }
+      return ['Tessellation', w.ent('IfcTriangulatedFaceSet', { Coordinates: coords, Closed: B(!!mesh.closed), CoordIndex: tris })];
+    }
     if (!X2) {
       const pts = [];
       for (let i = 0; i < n; i++) pts.push('(' + R(lx(P[i * 3])) + ',' + R(ly(P[i * 3 + 1])) + ',' + R(lz(P[i * 3 + 2])) + ')');
@@ -310,5 +276,21 @@ export function writeCivilIfc(model, { schema = 'IFC4X3_ADD2', now = new Date(),
   const view = X2 ? 'CoordinationView_V2.0' : 'ReferenceView';
   const head = ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [" + view + "]'),'2;1');",
     'FILE_NAME(' + S((model.name || 'site') + '.ifc') + ",'" + stamp + "',(''),(''),'CivilCraft 0.7.1','CivilCraft','');", "FILE_SCHEMA(('" + schema + "'));", 'ENDSEC;', 'DATA;'];   // i18n-ignore: file header
+  if (parts) {
+    // the file as a TextChunks (separator '', every line carries its own newline): a line with a token is cut at the tokens and each generator's pieces go in between
+    const out = new TextChunks('');
+    for (const l of head) out.add(l + '\n');
+    for (const l of w.lines) {
+      if (!l.includes('@@LZ')) { out.add(l + '\n'); continue; }
+      const bits = l.split(/@@LZ(\d+)@@/);   // text, id, text, id, …, text
+      for (let i = 0; i < bits.length; i++) {
+        if (i % 2 === 0) { if (bits[i]) out.add(bits[i]); } else for (const piece of lazy[+bits[i]]()) out.add(piece);
+      }
+      out.add('\n');
+    }
+    out.add('ENDSEC;\nEND-ISO-10303-21;\n');
+    out.finish();
+    return { chunks: out, schema, counts, unit, origin: o, georef: geo, tags };
+  }
   return { text: [...head, ...w.lines, 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n'), schema, counts, unit, origin: o, georef: geo, tags };
 }
