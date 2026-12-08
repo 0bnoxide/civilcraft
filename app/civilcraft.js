@@ -748,10 +748,10 @@ function init(root) {
     const gr = graded();
     const padsOut = s.pads.map((p) => { const g = gr.items?.find((x) => x.id === p.id); return { name: p.name, pts: p.pts, z: Number(p.z), daylight: g?.daylight || [], daylightRuns: g?.shown?.daylight || null, outlineRuns: g?.shown?.outline || null, rays: (g?.shown?.rays || g?.rays || []).filter((r) => r.kind !== 'wall'), walls: g?.walls || [] }; });   // shown: 0.12 #2167 (what is left once objects on top and clip boundaries are taken away)   // walls: 0.7.1 71.22
     const breaklines = sh.tag === 'eg' ? ST.project.egBreaklines() : [];
-    const bnd = s.surface.boundary;
+    const bnd = s.surface.boundary, vis = visibleTable(ST.project);   // labelled points too leave a hidden group out
     const scene = planScene({
       edgesOf: sh.tag === 'fg' && (s.merge?.clips || []).length ? edgesNoWalls : null,   // FX.776: a clip boundary's step is not drawn as triangles
-      units: s.units, points: ST.project.points, pointTable: visibleTable(ST.project), surface: sh.s,   // pointTable: 0.11, the points as one item past 2,000,000
+      units: s.units, points: vis === ST.project.pointTable ? ST.project.points : vis, pointTable: vis, surface: sh.s,   // pointTable: 0.11, the points as one item past 2,000,000
       contours: { interval: Number(d.interval), major: Number(d.major), list: sh.s ? ST.project.contours(sh.s, sh.tag) : [] },
       breaklines: bnd ? [...breaklines, { name: 'boundary', pts: [...bnd, bnd[0]] }] : breaklines,
       alignments: [...s.alignments.filter((a) => !a.construction).map((a) => ({ name: a.name, alignment: ST.project.alignment(a), pis: a.pis })), ...oaUi.sceneAlignments()],   // WB.11: the offset alignments are drawn like any alignment   // 0.13 FX.800: a construction alignment is drawn below, as a dashed construction line

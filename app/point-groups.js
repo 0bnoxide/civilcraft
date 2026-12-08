@@ -195,10 +195,10 @@ export function visibleTable(project) {
   if (!hidden.length) return T;
   const key = T.version + '|' + JSON.stringify(hidden);
   const c = VIS.get(project);
-  if (c && c.key === key) return c.table;
+  if (c && c.src === T && c.key === key) return c.table;   // the table itself too: a replaced point file starts again at version 0
   const ms = hidden.map(matcher), keep = [];
   for (const p of T) if (!ms.some((m) => m(p))) keep.push(p);
   const table = PointTable.from(keep);
-  VIS.set(project, { key, table });
+  VIS.set(project, { key, src: T, table });
   return table;
 }
