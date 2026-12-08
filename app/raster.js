@@ -9,7 +9,7 @@
  *             geotransform, cell corners; pixel-is-point files shifted half a cell so nodes stay at cell centers),
  *             pixelIsPoint, cell (cell size, file units, when square and north-up), nodata, scale, offset,
  *             crs (state.crs shape | null), code, crsNote, zUnit ('m'|'ft'|'ftUS'|null — what the file says),
- *             zUnitFrom, notes[], stats: { min, max, sampled } | null }
+ *             zUnitFrom, notes[], stats: { min, max, sampled } | null, mask (matching TIFF validity image or null) }
  *   await readWindow(src, { c0, r0, c1, r1, step, signal, progress(fraction) }) → grid { c0, r0, step, nx, ny, z }
  *     every step-th cell of the window (z: Float64Array, NaN = nodata, scale/offset applied, file units); reads rows in
  *     bands (GeoTIFF readRasters({window}) on the File; ASCII streamed) — never the whole file at once
@@ -84,8 +84,68 @@ function gdalMeta(xml) {
   return out;
 }
 
-async function openGeoTiff(file) {
-  const { image } = await openTiff(file);
+const TIFF_OVERVIEW = 1, TIFF_MASK = 4;
+
+async function findValidityMask(tiff, image, fileSize) {
+  const parent = image.fileDirectory;
+  const readDirectory = (offset) => {
+    if (!Number.isSafeInteger(offset) || offset < (tiff.bigTiff ? 16 : 8) || offset >= fileSize || offset === tiff.firstIFDOffset) {
+      throw new Error('Invalid TIFF image directory offset');
+    }
+    return tiff.parser.parseFileDirectoryAt(offset);
+  };
+  let mask = null, maskOffset;
+  const considerMask = (directory, offset, type) => {
+    if ((type & (TIFF_OVERVIEW | TIFF_MASK)) !== TIFF_MASK || offset === maskOffset) return;
+    if (mask) throw new Error('Multiple TIFF validity masks for the elevation image');
+    mask = directory;
+    maskOffset = offset;
+  };
+
+  // A later full image in the main chain owns its own mask.
+  const seen = new Set();
+  let nextPage = parent.nextIFDByteOffset;
+  while (nextPage) {
+    if (seen.has(nextPage)) throw new Error('Repeated TIFF image directory');
+    seen.add(nextPage);
+    const directory = await readDirectory(nextPage);
+    const type = tagNum(directory, 'NewSubfileType', 0);
+    if (!(type & (TIFF_OVERVIEW | TIFF_MASK))) break;
+    considerMask(directory, nextPage, type);
+    nextPage = directory.nextIFDByteOffset;
+  }
+
+  // SubIFDs can be listed by offset, linked to siblings, or both.
+  const finishedChildren = new Set();
+  for (const value of (await parent.loadValue('SubIFDs')) ?? []) {
+    const chain = new Set();
+    let offset = Number(value);
+    while (offset !== 0 && offset !== nextPage && !finishedChildren.has(offset)) {
+      if (chain.has(offset)) throw new Error('Repeated TIFF child image directory');
+      chain.add(offset);
+      const directory = await readDirectory(offset);
+      considerMask(directory, offset, tagNum(directory, 'NewSubfileType', 0));
+      offset = directory.nextIFDByteOffset;
+    }
+    for (const child of chain) finishedChildren.add(child);
+  }
+  if (!mask) return null;
+
+  const { GeoTIFFImage } = await geotiff();
+  const matched = new GeoTIFFImage(mask, tiff.littleEndian, tiff.cache, tiff.source);
+  if (matched.getWidth() !== image.getWidth() || matched.getHeight() !== image.getHeight()) {
+    throw new Error('TIFF validity mask dimensions differ from the elevation image');
+  }
+  if (matched.getSamplesPerPixel() !== 1 || tagNum(mask, 'BitsPerSample') !== 1 || tagNum(mask, 'SampleFormat', 1) !== 1) {
+    throw new Error('TIFF validity mask must have one unsigned one-bit sample per pixel');
+  }
+  // The bundled decoder reads packed samples most-significant bit first.
+  if (tagNum(mask, 'FillOrder', 1) !== 1) throw new Error('Unsupported TIFF validity mask bit order');
+  return matched;
+}
+
+async function openGeoTiff(file, { readMask = false } = {}) {
+  const { tiff, image } = await openTiff(file);
   const fd = image.fileDirectory;
   const width = image.getWidth(), height = image.getHeight();
   if (!(width > 0 && height > 0) || width > LIMITS.dim || height > LIMITS.dim) throw new Error(t('raster.bad_size', { w: width, h: height }));
@@ -121,10 +181,16 @@ async function openGeoTiff(file) {
   if (!zUnit && g.zUnit) { zUnit = g.zUnit; zUnitFrom = t('raster.zfrom.key'); }
   if (meta.unit && !zUnit) notes.push(t('raster.unknown_unit', { unit: meta.unit.slice(0, 40) }));
   const stats = Number.isFinite(Number(meta.items.STATISTICS_MINIMUM)) && Number.isFinite(Number(meta.items.STATISTICS_MAXIMUM)) ? { min: Number(meta.items.STATISTICS_MINIMUM) * scale + offset, max: Number(meta.items.STATISTICS_MAXIMUM) * scale + offset, sampled: false } : null;
+  let mask = null;
+  if (readMask) {
+    try { mask = await findValidityMask(tiff, image, file.size); } catch (e) {
+      throw new Error(t('raster.read_failed', { reason: String(e?.message || e).slice(0, 80) }));
+    }
+  }
   return {
-    kind: 'geotiff', name: file.name, size: file.size, file, image, width, height, bands, dtype, gt, pixelIsPoint,
+    kind: 'geotiff', name: file.name, size: file.size, file, image, mask, width, height, bands, dtype, gt, pixelIsPoint,
     cell: gt[2] === 0 && gt[4] === 0 && Math.abs(gt[1] + gt[5]) < 1e-9 * Math.abs(gt[1]) ? gt[1] : null,
-    nodata, scale, offset, crs: g.crs, code: g.code, crsNote: g.note, zUnit, zUnitFrom, notes, stats,
+    nodata, scale, offset, crs: g.crs, code: g.code, crsNote: g.note, zUnit, zUnitFrom, notes, stats: mask ? null : stats,
     tileHeight: image.getTileHeight ? image.getTileHeight() : 1,
   };
 }
@@ -179,7 +245,7 @@ export async function openRaster(files) {
   if (!main) throw new Error(t('raster.no_grid'));
   if (main.size > LIMITS.fileBytes) throw new Error(t('raster.too_big', { name: main.name, mb: (main.size / 1048576).toFixed(0), max: String(LIMITS.fileBytes / 1048576) }));
   if (/\.asc$/i.test(main.name)) return openAsc(list);
-  return openGeoTiff(main);
+  return openGeoTiff(main, { readMask: true });
 }
 
 // ---------------------------------------------------------------- reading
@@ -204,7 +270,8 @@ export async function readWindow(src, { c0 = 0, r0 = 0, c1 = src.width, r1 = src
   return grid;
 }
 
-function cleanValue(src, v) {
+function cleanValue(src, v, valid) {
+  if (valid === 0) return NaN;
   if (src.nodata != null && (v === src.nodata || (Number.isNaN(src.nodata) && Number.isNaN(v)))) return NaN;
   if (!Number.isFinite(v)) return NaN;
   // float32 files often store nodata as the float32 rounding of a double (−3.4028235e38): compare at float32 too
@@ -212,11 +279,24 @@ function cleanValue(src, v) {
   return v * src.scale + src.offset;
 }
 
+async function readElevationSamples(src, options) {
+  const opts = { ...options, samples: [0] };
+  const data = await src.image.readRasters(opts);
+  const mask = src.mask ? await src.mask.readRasters(opts) : null;
+  if (src.mask && (mask?.width !== data.width || mask?.height !== data.height || mask?.[0]?.length !== data[0].length)) {
+    throw new Error('TIFF validity mask samples do not match the elevation window');
+  }
+  return [data[0], mask?.[0]];
+}
+
 async function readTiff(src, grid, c1, r1, signal, progress) {
   const { c0, r0, step, nx, ny, z } = grid, width = c1 - c0;
-  const put = (row, data, rowInData) => {
+  const put = (row, data, mask, rowInData) => {
     const j = (row - r0) / step, base = rowInData * width;
-    for (let i = 0; i < nx; i++) z[j * nx + i] = cleanValue(src, data[base + i * step]);
+    for (let i = 0; i < nx; i++) {
+      const k = base + i * step;
+      z[j * nx + i] = cleanValue(src, data[k], mask?.[k]);
+    }
   };
   // rows in bands of ≤ ~4 M cells; when the step skips whole bands of the file's blocks, read only the rows needed
   const bandRows = Math.max(1, Math.min(r1 - r0, Math.floor(4e6 / width)));
@@ -224,16 +304,16 @@ async function readTiff(src, grid, c1, r1, signal, progress) {
     for (let j = 0; j < ny; j++) {
       aborted(signal);
       const row = r0 + j * step;
-      const [data] = await src.image.readRasters({ window: [c0, row, c1, row + 1], samples: [0], signal: signal || undefined });
-      put(row, data, 0);
+      const [data, mask] = await readElevationSamples(src, { window: [c0, row, c1, row + 1], signal: signal || undefined });
+      put(row, data, mask, 0);
       if (progress && j % 16 === 0) { progress(j / ny); await tick(); }
     }
   } else {
     for (let rs = r0; rs < r1; rs += bandRows) {
       aborted(signal);
       const re = Math.min(r1, rs + bandRows);
-      const [data] = await src.image.readRasters({ window: [c0, rs, c1, re], samples: [0], signal: signal || undefined });
-      for (let row = rs; row < re; row++) if ((row - r0) % step === 0) put(row, data, row - rs);
+      const [data, mask] = await readElevationSamples(src, { window: [c0, rs, c1, re], signal: signal || undefined });
+      for (let row = rs; row < re; row++) if ((row - r0) % step === 0) put(row, data, mask, row - rs);
       if (progress) { progress((re - r0) / (r1 - r0)); await tick(); }
     }
   }
@@ -281,10 +361,16 @@ async function readAsc(src, grid, c1, r1, signal, progress) {
 export async function sampleStats(src, { signal } = {}) {
   if (src.stats) return src.stats;
   let min = Infinity, max = -Infinity, sampled = true;
-  if (src.kind === 'geotiff') {
+  if (src.mask) {
+    if (src.width * src.height > LIMITS.readCells) return null;
+    const step = Math.ceil(Math.max(src.width, src.height) / 256);
+    const { z } = await readWindow(src, { step, signal });
+    for (const v of z) { if (v < min) min = v; if (v > max) max = v; }
+    sampled = step > 1;
+  } else if (src.kind === 'geotiff') {
     const w = Math.min(256, src.width), h = Math.min(256, src.height);
     const [data] = await src.image.readRasters({ samples: [0], width: w, height: h, resampleMethod: 'nearest', signal: signal || undefined });
-    for (let i = 0; i < data.length; i++) { const v = cleanValue(src, data[i]); if (v < min) min = v; if (v > max) max = v; }
+    for (const sample of data) { const v = cleanValue(src, sample); if (v < min) min = v; if (v > max) max = v; }
     sampled = w < src.width || h < src.height;
   } else {
     if (src.size > 20e6) return null;
