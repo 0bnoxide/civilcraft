@@ -123,6 +123,9 @@ ok(!co.error && co.pts.length === ck.pts.length, 'a reading far outside the heig
   ok(back.points.find((r) => r[0] === '1000')?.[5]?.v === dense[0].v && back.points[0][5].v === rows[0][5].v && back.surface.method === 'cokriging', 'the second reading and the method are saved and read back (project file)');
   const re = PJ.Project.fromJSON(back).project;
   ok(re.egPointsWithSecond().length === 330, 'a reopened project still has all 330');
+  // a design point with a second reading and no height: its reading is no ground reading
+  const dp = PJ.Project.fromJSON({ ...obj, points: [...rows, ['D1', 50, 50, null, 'R', { src: 'design', v: 99 }], ['D2', 60, 60, 101, 'R', { src: 'design', v: 98 }]] }).project;
+  ok(dp.points.find((p) => p.n === 'D1')?.blk?.v === 99 && dp.egPointsWithSecond().length === 330 && !dp.egPointsWithSecond().some((p) => p.v === 99 || p.v === 98), 'design points\' readings stay on them but are not given to cokriging', dp.egPointsWithSecond().length);
   // block points: the attribute named is kept on the point as blk.v; a text that is no number is left off and counted
   const refs = [0, 1, 2].map((i) => ({ block: 'WELL', layer: 'W', handle: 'h' + i, x: i, y: i, z: 0, attrs: { PT: String(i + 1), DEPTH: ['12.5', 'dry', '7,25 m'][i] } }));
   const bp = BP.pointsFromBlocks(refs, { blocks: ['WELL'], z: 'none', number: 'attr:PT', second: 'attr:DEPTH' });

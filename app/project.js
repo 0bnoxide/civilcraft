@@ -778,8 +778,9 @@ export class Project {
   egPointsWithSecond() {
     const out = this.egPoints().map((p) => (p.blk && Number.isFinite(p.blk.v) ? { ...p, v: p.blk.v } : p));
     for (const b of this._pts.blocks) {
-      if (b.irr) for (const o of b.irr.values()) if (o && o.blk && Number.isFinite(o.blk.v) && (o.z === null || o.z === undefined)) out.push({ x: o.x, y: o.y, z: null, v: o.blk.v });
-      if (b.bk) for (const [k, blk] of b.bk) if (blk && Number.isFinite(blk.v) && b.z[k] !== b.z[k] && !(b.irr && b.irr.has(k))) out.push({ x: b.x[k], y: b.y[k], z: null, v: blk.v });
+      // a design point's reading is no ground reading (egRows leaves design points out too)
+      if (b.irr) for (const o of b.irr.values()) if (o && o.blk && o.blk.src !== 'design' && Number.isFinite(o.blk.v) && (o.z === null || o.z === undefined)) out.push({ x: o.x, y: o.y, z: null, v: o.blk.v });
+      if (b.bk) for (const [k, blk] of b.bk) if (blk && blk.src !== 'design' && Number.isFinite(blk.v) && b.z[k] !== b.z[k] && !(b.irr && b.irr.has(k))) out.push({ x: b.x[k], y: b.y[k], z: null, v: blk.v });
     }
     return out;
   }
