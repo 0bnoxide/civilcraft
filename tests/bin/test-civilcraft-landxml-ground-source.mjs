@@ -1,0 +1,300 @@
+#!/usr/bin/env node
+/* SPDX-License-Identifier: Apache-2.0 */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public_html');
+const app = path.join(root, 'assets/apps/civilcraft/dev');
+const read = (name) => JSON.parse(fs.readFileSync(path.join(app, name), 'utf8'));
+const { imports } = read('manifest.json');
+const wkts = read('crs-wkt.json');
+registerHooks({ resolve(spec, ctx, next) {
+  return imports[spec] ? { url: pathToFileURL(path.join(root, imports[spec])).href, shortCircuit: true } : next(spec, ctx);
+} });
+const mod = (name) => import(pathToFileURL(path.join(app, name)).href);
+(await mod('i18n.js')).init({ strings: read('lang/en.json') });
+const { mountFiles } = await mod('files-ui.js');
+const { civilTools } = await mod('civil-agent.js');
+const { Project } = await mod('project.js');
+const { readLandXml, writeLandXml } = await mod('landxml.js');
+const { surfaceFromFaces } = await mod('tin.js');
+const { byCode, crsFromEntry, setCatalog } = await mod('crs.js');
+const { createNative } = await mod('ifc-native-ui.js');
+const { reprojectProject } = await mod('crs-pick.js');
+setCatalog(read('crs-db.json'));
+
+const grid = crsFromEntry(byCode(2256)), origin = [1000000, 250000];
+const ground = { ...grid, local: { scale: 1.001, rotation: 0, from: origin, to: origin } };
+const first = { x: 1010000, y: 250000, z: 100 };
+const pts = [first, { x: first.x + 100, y: first.y, z: 101 }, { x: first.x, y: first.y + 100, z: 102 }];
+const tin = { pts, faces: [[0, 1, 2]] };
+const surface = surfaceFromFaces(tin).surface;
+const fixture = (crs, withTin = true) => writeLandXml({
+  name: 'Synthetic survey', units: 'ft', foot: 'ft', crs,
+  ...(withTin ? { surfaces: [{ name: 'Synthetic TIN', surface }] } : { points: [{ ...first, n: '1', d: '' }] }),
+});
+const declared = readLandXml(fixture(ground)).coordinateSystem.ground;
+const warning = /could not confirm the original local ground frame/i;
+const labelWarning = /uses the original LandXML local ground declaration.+active project coordinate system/i;
+const withWkt = (xml, wkt) => xml.replace('<CoordinateSystem ', '<CoordinateSystem ogcWktCode="' + wkt.replaceAll('"', '&quot;') + '" ');
+
+function harness(project = new Project(), confirmDiscard = async () => true) {
+  const downloads = [], statuses = [], dialogs = [];
+  const ctx = {
+    project, eg: () => ctx.project.eg(), view: { fit() {}, invalidateScene() {} }, busy() {}, rebind() {}, refresh() {},
+    say: (msg) => statuses.push(msg), confirmDiscard,
+    gisLoad: async () => {}, gisReg: { extents: [], landxmlCrs: (cs, file, p) => { p.state.crs = crsFromEntry(byCode(cs.epsgCode)); } },
+    fileHost: { kind: 'browser', download: (blob, name) => downloads.push(new File([blob], name)) },
+    nativeUi: async () => native, ifcUi: async () => ({ showImport: (data, file, options) => dialogs.push({ data, options }) }),
+  };
+  const files = mountFiles(ctx);
+  const native = createNative({
+    host: ctx.fileHost, project: () => ctx.project, target: () => null, fileStem: files.fileStem, say: ctx.say, busy: ctx.busy,
+    async openProjectText(text, file) { const before = ctx.project; await files.openProject(text, file); return ctx.project !== before; },
+  });
+  const assistant = civilTools({ project: () => ctx.project, download: files.download }).find((tool) => tool.name === 'landxml_export');
+  return {
+    ctx, dialogs,
+    async open(xml) { await files.openFile(new File([xml], 'survey.xml')); await setImmediate(); },
+    async outputs() {
+      files.exportLandXml();
+      const menu = { xml: await downloads.at(-1).text(), status: statuses.at(-1) };
+      const result = await assistant.run({});
+      return { menu, assistant: { xml: await downloads.at(-1).text(), status: result.warning || '' } };
+    },
+    async reopenPair() {
+      assert.equal(await files.saveProject(), true);
+      const pair = downloads.slice(-2);
+      assert.match(pair[0].name, /\.civilcraft\.json$/);
+      assert.match(pair[1].name, /\.ifc$/);
+      const before = ctx.project;
+      assert.equal(await native.openFiles(pair), true);
+      assert.notEqual(ctx.project, before);
+      assert.deepEqual(ctx.project.nativeWarnings, []);
+      return JSON.parse(await pair[0].text());
+    },
+  };
+}
+
+test('ground declaration is source-only on Open, paired reopen, and both export paths', async () => {
+  const h = harness();
+  await h.open(fixture(ground));
+  const provenance = h.ctx.project.state.landXmlSource;
+  assert.equal(provenance.ground.coordinateSystem.desc, declared);
+  assert.equal(provenance.ground.linearUnit, 'foot');
+  assert.match(provenance.ground.fingerprint, /^[a-f0-9]{64}$/);
+  const fresh = await h.outputs();
+  const saved = await h.reopenPair();
+  assert.deepEqual(saved.landXmlSource, provenance);
+  assert.equal(saved.crs ?? null, null);
+  assert.equal(h.ctx.project.state.crs, null);
+  assert.deepEqual(h.ctx.project.state.landXmlSource, provenance);
+  assert.deepEqual(h.ctx.project.state.surface.tin.pts[0], first);
+  const reopened = await h.outputs();
+  const existing = harness();
+  await existing.open(fixture(grid));
+  assert.equal(existing.ctx.project.state.crs.code, 2256);
+  for (const { xml, status } of [fresh.menu, fresh.assistant, reopened.menu, reopened.assistant]) {
+    const d = readLandXml(xml);
+    assert.equal(d.coordinateSystem.ground, declared);
+    assert.equal(d.coordinateSystem.epsgCode, 2256);
+    assert.deepEqual(d.surfaces[0].pts[0], first);
+    assert.doesNotMatch(status, warning);
+    await existing.open(xml);
+    assert.match(existing.dialogs.at(-1).options.block, /ground coordinates.+grid coordinates/i);
+  }
+});
+
+test('an earlier ground open cannot replace a newer project', async () => {
+  const approval = Promise.withResolvers(), asked = Promise.withResolvers();
+  let firstRequest = true;
+  const h = harness(new Project(), () => {
+    if (!firstRequest) return true;
+    firstRequest = false;
+    asked.resolve();
+    return approval.promise;
+  });
+  const pending = h.open(fixture(ground));
+  await asked.promise;
+  await h.open(fixture(null));
+  const newer = h.ctx.project;
+  newer.change('Edit newer project', (s) => { s.surface.desc = 'Keep this edit'; });
+  approval.resolve(true);
+  await pending;
+  assert.equal(h.ctx.project, newer);
+  assert.equal(newer.state.surface.desc, 'Keep this edit');
+  assert.equal(newer.state.landXmlSource, undefined);
+});
+
+test('the first Undo after File Open keeps the original source declaration', async () => {
+  const h = harness();
+  await h.open(fixture(ground));
+  const provenance = h.ctx.project.state.landXmlSource;
+  h.ctx.project.change('Assign a grid CRS', (s) => { s.crs = grid; });
+  h.ctx.project.undo();
+  assert.equal(h.ctx.project.state.crs, null);
+  assert.deepEqual(h.ctx.project.state.landXmlSource, provenance);
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    assert.equal(readLandXml(xml).coordinateSystem.ground, declared);
+    assert.doesNotMatch(status, warning);
+  }
+});
+
+test('editing a surface description keeps the declared ground frame', async () => {
+  const h = harness();
+  await h.open(fixture(ground));
+  h.ctx.project.change('Describe the survey surface', (s) => { s.surface.desc = 'Surveyed TIN'; });
+  await h.reopenPair();
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    const d = readLandXml(xml);
+    assert.equal(d.surfaces[0].desc, 'Surveyed TIN');
+    assert.equal(d.coordinateSystem.ground, declared);
+    assert.doesNotMatch(status, warning);
+  }
+});
+
+async function expectUncertain(h) {
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    assert.equal(readLandXml(xml).coordinateSystem, null);
+    assert.match(status, warning);
+  }
+}
+
+test('mixed geometry and changed native coordinates suppress the declaration with a warning', async () => {
+  const h = harness();
+  await h.open(fixture(ground));
+  const saved = JSON.parse(JSON.stringify(h.ctx.project.toJSON()));
+  saved.surface.tin.pts[0].x += 10;
+  await expectUncertain(harness(Project.fromJSON(saved).project));
+
+  const editedDeclaration = JSON.parse(JSON.stringify(h.ctx.project.toJSON()));
+  editedDeclaration.landXmlSource.ground.coordinateSystem.desc = declared.replace('1.001', '1.002');
+  await expectUncertain(harness(Project.fromJSON(editedDeclaration).project));
+
+  h.ctx.project.change('Add another TIN', (s) => {
+    s.moreSurfaces = [{ id: 'ts2', name: 'Imported other TIN', tin: { pts: pts.map((p) => ({ ...p, x: p.x + 10 })), faces: tin.faces } }];
+  });
+  await expectUncertain(h);
+  await h.reopenPair();
+  await expectUncertain(h);
+});
+
+test('assigning a grid CRS preserves the proved ground declaration and warns on a mixed export', async () => {
+  const h = harness();
+  await h.open(fixture(ground));
+  h.ctx.project.change('Assign a grid CRS', (s) => { s.crs = grid; });
+  await h.reopenPair();
+  assert.equal(h.ctx.project.state.crs.code, 2256);
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    const d = readLandXml(xml);
+    assert.equal(d.coordinateSystem.ground, declared);
+    assert.deepEqual(d.surfaces[0].pts[0], first);
+    assert.match(status, labelWarning);
+  }
+
+  h.ctx.project.setPoints([{ x: first.x + 10, y: first.y, z: first.z, n: 'Grid control' }], 'grid.csv');
+  await expectUncertain(h);
+});
+
+test('conversion invalidates the source fingerprint with or without a change in the control coordinates', async () => {
+  for (const offset of [0, 10]) {
+    const h = harness();
+    await h.open(fixture(ground, false));
+    h.ctx.project.editPoints('Convert coordinates', (points, s) => {
+      const result = reprojectProject(s, points, (x, y) => [x + offset, y]);
+      assert.equal(result.refused, null);
+      assert.equal(result.moved, 1);
+      s.crs = grid;
+      return result.points;
+    });
+    assert.equal(h.ctx.project.state.landXmlSource.ground.fingerprint, null);
+    await h.reopenPair();
+    assert.equal(h.ctx.project.state.crs.code, 2256);
+    assert.equal(h.ctx.project.points[0].x, first.x + offset);
+    await expectUncertain(h);
+  }
+});
+
+test('incomplete ground metadata or changed units stays source-only and warns on export', async () => {
+  for (const scale of ['-1.001', '1e+308']) {
+    const incomplete = harness();
+    await incomplete.open(fixture(ground).replace('+ 1.001', '+ ' + scale));
+    assert.equal(incomplete.ctx.project.state.landXmlSource.ground.coordinateSystem, null);
+    await expectUncertain(incomplete);
+  }
+
+  const units = harness();
+  await units.open(fixture(ground));
+  units.ctx.project.change('Different foot definition', (s) => { s.foot = 'ftUS'; });
+  await expectUncertain(units);
+});
+
+test('malformed, conflicting, and unresolved base identifiers are withheld on both export paths', async () => {
+  for (const xml of [
+    withWkt(fixture(ground), 'PROJCS[broken'),
+    withWkt(fixture(ground), wkts[4326]),
+    fixture(ground).replace('epsgCode="2256"', 'epsgCode="999999"'),
+  ]) {
+    const h = harness();
+    await h.open(xml);
+    await h.reopenPair();
+    assert.equal(h.ctx.project.state.landXmlSource.ground.coordinateSystem, null);
+    assert.equal(h.ctx.project.state.landXmlSource.ground.linearUnit, 'foot');
+    assert.equal(h.ctx.project.state.crs, null);
+    await expectUncertain(h);
+  }
+});
+
+test('a validated WKT-only ground declaration survives both exporters', async () => {
+  const h = harness();
+  await h.open(withWkt(fixture(ground).replace(' epsgCode="2256"', ''), wkts[2256]));
+  await h.reopenPair();
+  assert.equal(h.ctx.project.state.crs, null);
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    assert.equal(readLandXml(xml).coordinateSystem.ogcWktCode, wkts[2256]);
+    assert.equal(readLandXml(xml).coordinateSystem.ground, declared);
+    assert.doesNotMatch(status, warning);
+  }
+});
+
+test('both exporters keep the rail gauge, pivot, cant, and design speed', async () => {
+  const { project } = Project.fromJSON({
+    format: 'civilcraft-project', version: 1, units: 'm',
+    alignments: [{
+      id: 'a1', name: 'Synthetic rail', start: 0, pvis: [],
+      pis: [
+        { x: 0, y: 0 }, { x: 300, y: 0, r: 400, ls1: 80, ls2: 80, tr: 'bloss', cant: 110 },
+        { x: 300 + 300 * Math.cos(0.7), y: 300 * Math.sin(0.7) },
+      ],
+      rail: { on: true, gauge: 1520, pivot: 'centre' }, design: { speed: 100, unit: 'km/h' },
+    }],
+  });
+  for (const { xml } of Object.values(await harness(project).outputs())) {
+    const [alignment] = readLandXml(xml).alignments;
+    assert.equal(alignment.cant.gauge, 1520);
+    assert.equal(alignment.cant.pivot, 'centre');
+    assert.equal(alignment.cant.speed, 100);
+    assert.equal(alignment.pis.find((p) => p.r > 0).cant, 110);
+  }
+});
+
+for (const [name, cs] of [['unlabeled', null], ['compatible grid', grid]]) {
+  test(name + ' keeps the ordinary Open, paired reopen and export behavior', async () => {
+    const h = harness();
+    await h.open(fixture(cs));
+    assert.equal(h.ctx.project.state.landXmlSource, undefined);
+    await h.reopenPair();
+    for (const { xml, status } of Object.values(await h.outputs())) {
+      const d = readLandXml(xml);
+      assert.equal(d.coordinateSystem?.epsgCode ?? null, cs ? 2256 : null);
+      assert.equal(d.coordinateSystem?.ground, undefined);
+      assert.deepEqual(d.surfaces[0].pts[0], first);
+      assert.doesNotMatch(status, warning);
+    }
+  });
+}
