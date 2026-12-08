@@ -58,7 +58,8 @@ function sameLinearUnit(source, options) {
 }
 
 export async function landXmlGroundSource(project, coordinateSystem, linearUnit, file) {
-  const coordinates = coordinateSystem.invalid ? null : { ...coordinateSystem, desc: coordinateSystem.ground };
+  const at = coordinateSystem.desc?.indexOf(coordinateSystem.ground) ?? -1, note = at > 0 ? coordinateSystem.desc.slice(0, at).trim() : '';   // the file's own text before the ground declaration
+  const coordinates = coordinateSystem.invalid ? null : { ...coordinateSystem, desc: coordinateSystem.ground, ...(note ? { note } : {}) };
   const source = cleanLandXmlSource({ ...project.state.landXmlSource, file, ground: { coordinateSystem: coordinates, linearUnit } });
   const ground = source.ground;
   if (!ground.coordinateSystem) return source;
