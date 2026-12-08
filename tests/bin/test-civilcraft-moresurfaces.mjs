@@ -141,6 +141,12 @@ try {
     u.state.surface.tin = { pts: new Array(5e6 + 1), faces: [] };   // only its length is read before the refusal
     ok(u.useExtraAsGround(fgId).problem === 'toobig' && u.extraList().length === 2 && u.undoStack.length === steps3, 'an old ground of 5,000,001 points: refused, not kept short');
     u.state.surface.tin = tin0;
+    // a surface over 5 million points offered as an extra (a referenced ground): left out whole, never kept cut short; the others in the same call go in
+    const n0 = u.extraList().length, small = { name: 'Small', pts: [{ x: E0, y: N0, z: 1 }, { x: E0 + 10, y: N0, z: 1 }, { x: E0, y: N0 + 10, z: 1 }], faces: [[0, 1, 2]] };
+    const huge = new Array(5e6 + 1).fill(small.pts[0]); huge[1] = small.pts[1]; huge[2] = small.pts[2];   // one shared point object: cheap, and every entry valid (cleanTin would keep the first 5 million)
+    const got = u.addExtraSurfaces('add', [{ name: 'Huge', pts: huge, faces: [[0, 1, 2], [0, 1, 5e6]] }, small]);
+    ok(got.length === 1 && u.extraList().length === n0 + 1 && u.extraList().at(-1).name === 'Small' && !u.extraList().some((m) => m.name === 'Huge'), 'a 5,000,001-point surface is left out, not truncated; the small one is taken', got);
+    u.undo();
   }
   {
     // the existing ground built from points, with a drawn breakline; a grading family targets FG Top, another was run on the ground

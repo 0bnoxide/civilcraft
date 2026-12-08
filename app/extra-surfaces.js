@@ -126,6 +126,7 @@ export function installExtraSurfaces(Project) {
     let pts = total(this);
     for (const it of items || []) {
       if (list.length >= MAX_EXTRA) break;
+      if (!it || !Array.isArray(it.pts) || it.pts.length > MAX_EXTRA_POINTS) continue;   // too big for one extra: left out, never cut short (cleanTin would keep its first 5 million)
       const tin = cleanTin({ pts: it.pts, faces: it.faces, sourceVertical: it.sourceVertical });
       if (!tin || pts + tin.pts.length > MAX_TOTAL_POINTS) continue;
       pts += tin.pts.length;

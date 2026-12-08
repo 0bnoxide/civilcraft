@@ -12302,6 +12302,7 @@
   "co.what.corridor": "{n} corridors on this alignment from {file}.",
   "co.what.nocorridor": "Corridors: not brought. The corridors on this alignment are this file's own.",
   "co.what.notbrought": "{n} targets and clip boundaries in the corridors of {file} point at other objects there (feature lines, other alignments, pads) and are not brought.",
+  "co.ground.skipped": "{n} ground surfaces of {file} were not brought: each holds more than 5 million points, or they would take the extra surfaces past their limits.",
   "co.what.changes": "When the source file changes: save it, then press Reload from the file and pick it again. The alignment, ground and corridors here are replaced by the source's, and the sample lines and section views here follow.",
   "co.what.missing": "If the file cannot be found or read, or does not hold this alignment, nothing here changes: the last copy of the alignment, its ground and its corridors stay as they were. The file is picked each time, so moving or renaming it breaks nothing.",
   "co.err.missing2": "{name} is not in {file}. Nothing changed: the last copy of the alignment, its ground and its corridors stay as they were.",
