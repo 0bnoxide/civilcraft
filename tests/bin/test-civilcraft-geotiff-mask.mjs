@@ -48,21 +48,22 @@ async function dem(width, height, values, { tiled = false, nodata = false } = {}
 }
 
 /** Append a classic TIFF directory containing packed, deflated mask samples. */
-function maskIFD(base, width, height, holes, { tiled = false, subtype = 4 } = {}) {
+function maskIFD(base, width, height, holes, { tiled = false, subtype = 4, fillOrder = 1 } = {}) {
   const blockWidth = tiled ? 16 : width, blockHeight = tiled ? 16 : 7;
   const stride = Math.ceil(blockWidth / 8), blocks = [];
   for (let y = 0; y < height; y += blockHeight) for (let x = 0; x < width; x += blockWidth) {
     const rows = tiled ? blockHeight : Math.min(blockHeight, height - y);
     const bits = Buffer.alloc(rows * stride);
     for (let r = 0; r < Math.min(rows, height - y); r++) for (let c = 0; c < Math.min(blockWidth, width - x); c++) {
-      if (!holes.has((y + r) * width + x + c)) bits[r * stride + (c >> 3)] |= 0x80 >> (c & 7);
+      const bit = fillOrder === 1 ? 0x80 >> (c & 7) : 1 << (c & 7);
+      if (!holes.has((y + r) * width + x + c)) bits[r * stride + (c >> 3)] |= bit;
     }
-    blocks.push(deflateSync(bits));
+    blocks.push(fillOrder === 1 ? deflateSync(bits) : bits);
   }
   const n = blocks.length, ifdAt = base.length + (base.length & 1);
   const tags = [
-    [254, 4, 1, subtype], [256, 4, 1, width], [257, 4, 1, height], [258, 3, 1, 1], [259, 3, 1, 8],
-    [262, 3, 1, subtype & 4 ? 4 : 1], [277, 3, 1, 1], [284, 3, 1, 1],
+    [254, 4, 1, subtype], [256, 4, 1, width], [257, 4, 1, height], [258, 3, 1, 1], [259, 3, 1, fillOrder === 1 ? 8 : 1],
+    [262, 3, 1, subtype & 4 ? 4 : 1], [266, 3, 1, fillOrder], [277, 3, 1, 1], [284, 3, 1, 1],
     ...(tiled ? [[322, 4, 1, blockWidth], [323, 4, 1, blockHeight]] : [[278, 4, 1, blockHeight]]),
   ];
   const tablesAt = ifdAt + 2 + (tags.length + 2) * 12 + 4;
@@ -91,6 +92,31 @@ function maskIFD(base, width, height, holes, { tiled = false, subtype = 4 } = {}
     pixelAt += block.length + (block.length & 1);
   });
   return result;
+}
+
+/** Use the space freed by GDAL_NODATA to attach the appended directories as SubIFDs. */
+function asSubIFDs(bytes) {
+  const ifd = bytes.readUInt32LE(4), count = bytes.readUInt16LE(ifd);
+  const end = ifd + 2 + count * 12, children = [];
+  let link = end;
+  while (bytes.readUInt32LE(link)) {
+    const child = bytes.readUInt32LE(link);
+    children.push(child);
+    bytes.writeUInt32LE(0, link);
+    link = child + 2 + bytes.readUInt16LE(child) * 12;
+  }
+  let tag = ifd + 2;
+  while (tag < end && bytes.readUInt16LE(tag) < 330) tag += 12;
+  bytes.copy(bytes, tag + 12, tag, end + 4);
+  bytes.writeUInt16LE(count + 1, ifd);
+  bytes.writeUInt16LE(330, tag);
+  bytes.writeUInt16LE(13, tag + 2);
+  bytes.writeUInt32LE(children.length, tag + 4);
+  bytes.writeUInt32LE(children.length === 1 ? children[0] : bytes.length, tag + 8);
+  if (children.length === 1) return bytes;
+  const offsets = Buffer.alloc(children.length * 4);
+  children.forEach((child, i) => offsets.writeUInt32LE(child, i * 4));
+  return Buffer.concat([bytes, offsets]);
 }
 
 const open = (bytes) => openRaster(new File([bytes], 'synthetic.tif'));
@@ -154,6 +180,25 @@ test('a reduced mask and a following image’s mask cannot replace the selected 
   const later = maskIFD(base, 5, 5, new Set(), { subtype: 0 });
   const unpaired = await readWindow(await open(maskIFD(later, 5, 5, new Set([12]))));
   assert.equal(unpaired.z[12], 100);
+});
+
+test('the selected image can reference a full-resolution mask through SubIFDs', async () => {
+  const values = flat(5, 5);
+  values[6] = values[12] = 0;
+  for (const overview of [false, true]) {
+    const primary = await dem(5, 5, values);
+    const base = overview ? maskIFD(primary, 3, 3, new Set([0]), { subtype: 5 }) : primary;
+    const src = await open(asSubIFDs(maskIFD(base, 5, 5, new Set([12]))));
+    const { z } = await readWindow(src);
+    assert.equal(z[0], 100);
+    assert.equal(z[6], 0);
+    assert.equal(z[12], NaN);
+  }
+});
+
+test('a mask with reversed bit order is refused before reading elevation samples', async () => {
+  const base = await dem(5, 5, flat(5, 5));
+  await assert.rejects(open(maskIFD(base, 5, 5, new Set([12]), { fillOrder: 2 })), /validity mask.*bit order/i);
 });
 
 test('wrong-size and duplicate full-resolution masks are reported', async () => {

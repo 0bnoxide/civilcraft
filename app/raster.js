@@ -86,28 +86,52 @@ function gdalMeta(xml) {
 
 const TIFF_OVERVIEW = 1, TIFF_MASK = 4;
 
-async function findValidityMask(tiff, image) {
+async function findValidityMask(tiff, image, fileSize) {
+  const parent = image.fileDirectory;
+  const readDirectory = (offset) => {
+    if (!Number.isSafeInteger(offset) || offset < (tiff.bigTiff ? 16 : 8) || offset >= fileSize || offset === tiff.firstIFDOffset) {
+      throw new Error('Invalid TIFF image directory offset');
+    }
+    return tiff.parser.parseFileDirectoryAt(offset);
+  };
+  let mask = null, maskOffset;
+  const considerMask = (directory, offset, type) => {
+    if ((type & (TIFF_OVERVIEW | TIFF_MASK)) !== TIFF_MASK || offset === maskOffset) return;
+    if (mask) throw new Error('Multiple TIFF validity masks for the elevation image');
+    mask = directory;
+    maskOffset = offset;
+  };
+
+  // A TIFF can attach masks and overviews directly to their image (SubIFDs) or in the main directory chain.
+  for (const value of (await parent.loadValue('SubIFDs')) ?? []) {
+    const offset = Number(value);
+    if (offset === 0) continue;
+    const directory = await readDirectory(offset);
+    considerMask(directory, offset, tagNum(directory, 'NewSubfileType', 0));
+  }
   const seen = new Set();
-  let directory = image.fileDirectory, mask = null;
-  for (let index = 1; directory.nextIFDByteOffset; index++) {
-    const offset = directory.nextIFDByteOffset;
+  for (let offset = parent.nextIFDByteOffset; offset;) {
     if (seen.has(offset)) throw new Error('Repeated TIFF image directory');
     seen.add(offset);
-    const candidate = await tiff.getImage(index);
-    directory = candidate.fileDirectory;
+    const directory = await readDirectory(offset);
     const type = tagNum(directory, 'NewSubfileType', 0);
-    if (type & TIFF_OVERVIEW) continue;
-    if (!(type & TIFF_MASK)) break;   // a later full image owns its own mask
-    if (candidate.getWidth() !== image.getWidth() || candidate.getHeight() !== image.getHeight()) {
-      throw new Error('TIFF validity mask dimensions differ from the elevation image');
-    }
-    if (candidate.getSamplesPerPixel() !== 1 || tagNum(directory, 'BitsPerSample') !== 1) {
-      throw new Error('TIFF validity mask must have one one-bit sample per pixel');
-    }
-    if (mask) throw new Error('Multiple TIFF validity masks for the elevation image');
-    mask = candidate;
+    if (!(type & (TIFF_OVERVIEW | TIFF_MASK))) break;   // a later full image owns its own mask
+    considerMask(directory, offset, type);
+    offset = directory.nextIFDByteOffset;
   }
-  return mask;
+  if (!mask) return null;
+
+  const { GeoTIFFImage } = await geotiff();
+  const matched = new GeoTIFFImage(mask, tiff.littleEndian, tiff.cache, tiff.source);
+  if (matched.getWidth() !== image.getWidth() || matched.getHeight() !== image.getHeight()) {
+    throw new Error('TIFF validity mask dimensions differ from the elevation image');
+  }
+  if (matched.getSamplesPerPixel() !== 1 || tagNum(mask, 'BitsPerSample') !== 1 || tagNum(mask, 'SampleFormat', 1) !== 1) {
+    throw new Error('TIFF validity mask must have one unsigned one-bit sample per pixel');
+  }
+  // The bundled decoder reads packed samples most-significant bit first.
+  if (tagNum(mask, 'FillOrder', 1) !== 1) throw new Error('Unsupported TIFF validity mask bit order');
+  return matched;
 }
 
 async function openGeoTiff(file, { readMask = false } = {}) {
@@ -149,7 +173,7 @@ async function openGeoTiff(file, { readMask = false } = {}) {
   const stats = Number.isFinite(Number(meta.items.STATISTICS_MINIMUM)) && Number.isFinite(Number(meta.items.STATISTICS_MAXIMUM)) ? { min: Number(meta.items.STATISTICS_MINIMUM) * scale + offset, max: Number(meta.items.STATISTICS_MAXIMUM) * scale + offset, sampled: false } : null;
   let mask = null;
   if (readMask) {
-    try { mask = await findValidityMask(tiff, image); } catch (e) {
+    try { mask = await findValidityMask(tiff, image, file.size); } catch (e) {
       throw new Error(t('raster.read_failed', { reason: String(e?.message || e).slice(0, 80) }));
     }
   }
