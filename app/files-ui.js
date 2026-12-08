@@ -297,10 +297,7 @@ export function mountFiles(ctx) {
     if (flOff) notes.push(t('cv.lx.fl.off', { n: flOff }));
     p.undoStack = []; p.version++; p.saved = p.version;
     { const tin = p.state.surface.tin, nPts = tin && Array.isArray(tin.pts) ? tin.pts.length : p.points.length; if (nPts >= ASYNC_FROM) await primeWithStatus(p, nPts); }   // 0.11 PERF.33
-    if (cs?.ground) {
-      p.state.landXmlSource = landXmlGroundSource(p, cs, d.linearUnit, name);
-      p.undoStack = [];
-    }
+    if (cs?.ground) p.state.landXmlSource = await landXmlGroundSource(p, cs, d.linearUnit, name);
     performance.mark?.('cv-open:surface');
     ctx.project = p; rebind(); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
     refresh(); fitAll();

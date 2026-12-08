@@ -4662,6 +4662,7 @@
   "cv.lx.crs.ground": "The file declares local ground coordinates. Coordinates were kept as supplied and no coordinate system was assigned. Set the matching local system in GIS › Coordinates before combining this data with other files.",
   "cv.lx.source.ground": "The source LandXML declares local ground coordinates. Verify the source frame before assigning a project coordinate system.",
   "cv.lx.source.exportFrame": "CivilCraft could not confirm the original local ground frame for the exported geometry. The file has no coordinate system declaration. Verify the frame before combining the data.",
+  "cv.lx.source.exportLabel": "The file uses the original LandXML local ground declaration. Verify that it matches the active project coordinate system before combining the data.",
   "cv.surfaces.n": {
     "one": "{n} surface",
     "other": "{n} surfaces"

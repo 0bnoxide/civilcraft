@@ -29,18 +29,22 @@ function landXmlProjectOptions(project, includeWater) {
     profile: a.pvis.length >= 2 ? { name: project.designProfileName(a), profile: project.designProfile(a) } : null, more: project.otherProfiles(a),
     cant: a.rail?.on ? { plan: project.railPlan(a), rail: project.railAsm(a).rail.speed } : null,
   }));
-  return { name: s.name, units: s.units, foot: s.foot, crs: s.crs, points: project.points, surfaces, alignments, networks, features: s.features || [] };
+  const foot = footOf(s.units, s.crs, s.foot);
+  return { name: s.name, units: s.units, foot, crs: s.crs, points: project.points, surfaces, alignments, networks, features: s.features || [] };
 }
 
 const encoder = new TextEncoder();
 const basisDate = new Date(2000, 0, 1);
 
-/** Compare the coordinates and features the writer will actually export, without retaining another XML document. */
-function geometryDigest(options) {
+/** Bind the source declaration to the writer's geometry, without retaining another XML document. */
+function sourceFingerprint(source, options) {
   const hash = sha256.create();
+  hash.update(encoder.encode(JSON.stringify([source.coordinateSystem, source.linearUnit]) + '\n'));
   let part = '';
   const flush = () => { hash.update(encoder.encode(part)); part = ''; };
-  writeLandXmlLines({ ...options, name: '', date: basisDate, crs: null }, { push(line) {
+  const surfaces = options.surfaces.map((surface) => ({ ...surface, name: '', desc: '' }));
+  const alignments = options.alignments.map((a) => ({ ...a, eg: a.eg && { ...a.eg, name: '' } }));
+  writeLandXmlLines({ ...options, name: '', date: basisDate, crs: null, surfaces, alignments }, { push(line) {
     part += line + '\n';
     if (part.length >= 65536) flush();
   } });
@@ -48,17 +52,25 @@ function geometryDigest(options) {
   return bytesToHex(hash.digest());
 }
 
-function sameLinearUnit(source, project) {
-  const s = project.state;
-  const written = s.units === 'm' ? 'meter' : LANDXML_FOOT[footOf(s.units, s.crs, s.foot)];
+function sameLinearUnit(source, options) {
+  const written = options.units === 'm' ? 'meter' : LANDXML_FOOT[options.foot];
   return source.linearUnit && METRES_PER[source.linearUnit] === METRES_PER[written];
 }
 
-export function landXmlGroundSource(project, coordinateSystem, linearUnit, file) {
+export async function landXmlGroundSource(project, coordinateSystem, linearUnit, file) {
   const coordinates = coordinateSystem.invalid ? null : { ...coordinateSystem, desc: coordinateSystem.ground };
   const source = cleanLandXmlSource({ ...project.state.landXmlSource, file, ground: { coordinateSystem: coordinates, linearUnit } });
-  if (source.ground.coordinateSystem && sameLinearUnit(source.ground, project)) {
-    source.ground.geometry = geometryDigest(landXmlProjectOptions(project, true));
+  const ground = source.ground;
+  if (!ground.coordinateSystem) return source;
+  try {
+    const [{ crsFromLandXmlForOpen }, { loadCatalog, crsProblem }] = await Promise.all([import('./gis-read.js'), import('./crs.js')]);
+    await loadCatalog();
+    const { crs } = crsFromLandXmlForOpen(ground.coordinateSystem);
+    if (!crs || crsProblem(crs, project.state.units)) ground.coordinateSystem = null;
+  } catch { ground.coordinateSystem = null; }
+  if (ground.coordinateSystem && ground.linearUnit) {
+    const options = landXmlProjectOptions(project, true);
+    if (sameLinearUnit(ground, options)) ground.fingerprint = sourceFingerprint(ground, options);
   }
   return source;
 }
@@ -68,12 +80,14 @@ export function projectLandXml(project, { includeWater = false, date } = {}) {
   const options = landXmlProjectOptions(project, includeWater);
   const ground = project.state.landXmlSource?.ground;
   let sourceCoordinates = null, warning = '';
-  if (ground && !options.crs) {
-    if (ground.geometry && sameLinearUnit(ground, project)) {
+  if (ground) {
+    if (ground.fingerprint && sameLinearUnit(ground, options)) {
       const complete = !includeWater && project.state.water?.pipes?.length ? landXmlProjectOptions(project, true) : options;
-      if (geometryDigest(complete) === ground.geometry) sourceCoordinates = ground.coordinateSystem;
+      if (sourceFingerprint(ground, complete) === ground.fingerprint) sourceCoordinates = ground.coordinateSystem;
     }
     if (!sourceCoordinates) warning = t('cv.lx.source.exportFrame');
+    else if (options.crs) warning = t('cv.lx.source.exportLabel');
   }
-  return { xml: writeLandXmlChunks({ ...options, date, sourceCoordinates }), surfaces: options.surfaces.length, warning };
+  // A CRS assignment alone cannot establish the placement of ground-source geometry.
+  return { xml: writeLandXmlChunks({ ...options, crs: ground ? null : options.crs, date, sourceCoordinates }), surfaces: options.surfaces.length, warning };
 }

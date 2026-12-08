@@ -350,10 +350,10 @@ function cleanGroundSource(ground) {
   const wkt = sourceText(cs?.ogcWktCode, 20000);
   const ogcWktCode = /^(PROJCS|GEOGCS|PROJCRS|GEOGCRS|GEODCRS)\[/i.test(wkt) ? wkt : null;
   const unit = sourceText(ground.linearUnit, 24), linearUnit = Object.hasOwn(METRES_PER, unit) ? unit : null;
-  const coordinateSystem = values?.every(Number.isFinite) && values[2] > 0 && (name || epsgCode || ogcWktCode)
+  const coordinateSystem = values?.every(Number.isFinite) && values[2] > 0.5 && values[2] < 2 && (name || epsgCode || ogcWktCode)
     && (!cs.epsgCode || epsgCode) && (!cs.ogcWktCode || ogcWktCode) ? { name, epsgCode, ogcWktCode, desc } : null;
-  const geometry = coordinateSystem && linearUnit && typeof ground.geometry === 'string' && /^[a-f0-9]{64}$/.test(ground.geometry) ? ground.geometry : null;
-  return { coordinateSystem, linearUnit, geometry };
+  const fingerprint = coordinateSystem && linearUnit && typeof ground.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(ground.fingerprint) ? ground.fingerprint : null;
+  return { coordinateSystem, linearUnit, fingerprint };
 }
 
 /** Source history for a project. The file name and declarations are untrusted text. */

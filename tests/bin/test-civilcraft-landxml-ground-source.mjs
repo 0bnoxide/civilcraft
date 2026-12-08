@@ -12,6 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'p
 const app = path.join(root, 'assets/apps/civilcraft/dev');
 const read = (name) => JSON.parse(fs.readFileSync(path.join(app, name), 'utf8'));
 const { imports } = read('manifest.json');
+const wkts = read('crs-wkt.json');
 registerHooks({ resolve(spec, ctx, next) {
   return imports[spec] ? { url: pathToFileURL(path.join(root, imports[spec])).href, shortCircuit: true } : next(spec, ctx);
 } });
@@ -39,6 +40,8 @@ const fixture = (crs, withTin = true) => writeLandXml({
 });
 const declared = readLandXml(fixture(ground)).coordinateSystem.ground;
 const warning = /could not confirm the original local ground frame/i;
+const labelWarning = /uses the original LandXML local ground declaration.+active project coordinate system/i;
+const withWkt = (xml, wkt) => xml.replace('<CoordinateSystem ', '<CoordinateSystem ogcWktCode="' + wkt.replaceAll('"', '&quot;') + '" ');
 
 function harness(project = new Project()) {
   const downloads = [], statuses = [], dialogs = [];
@@ -84,7 +87,7 @@ test('ground declaration is source-only on Open, paired reopen, and both export 
   const provenance = h.ctx.project.state.landXmlSource;
   assert.equal(provenance.ground.coordinateSystem.desc, declared);
   assert.equal(provenance.ground.linearUnit, 'foot');
-  assert.match(provenance.ground.geometry, /^[a-f0-9]{64}$/);
+  assert.match(provenance.ground.fingerprint, /^[a-f0-9]{64}$/);
   const fresh = await h.outputs();
   const saved = await h.reopenPair();
   assert.deepEqual(saved.landXmlSource, provenance);
@@ -107,6 +110,19 @@ test('ground declaration is source-only on Open, paired reopen, and both export 
   }
 });
 
+test('editing a surface description keeps the declared ground frame', async () => {
+  const h = harness();
+  await h.open(fixture(ground));
+  h.ctx.project.change('Describe the survey surface', (s) => { s.surface.desc = 'Surveyed TIN'; });
+  await h.reopenPair();
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    const d = readLandXml(xml);
+    assert.equal(d.surfaces[0].desc, 'Surveyed TIN');
+    assert.equal(d.coordinateSystem.ground, declared);
+    assert.doesNotMatch(status, warning);
+  }
+});
+
 async function expectUncertain(h) {
   for (const { xml, status } of Object.values(await h.outputs())) {
     assert.equal(readLandXml(xml).coordinateSystem, null);
@@ -121,6 +137,10 @@ test('mixed geometry and changed native coordinates suppress the declaration wit
   saved.surface.tin.pts[0].x += 10;
   await expectUncertain(harness(Project.fromJSON(saved).project));
 
+  const editedDeclaration = JSON.parse(JSON.stringify(h.ctx.project.toJSON()));
+  editedDeclaration.landXmlSource.ground.coordinateSystem.desc = declared.replace('1.001', '1.002');
+  await expectUncertain(harness(Project.fromJSON(editedDeclaration).project));
+
   h.ctx.project.change('Add another TIN', (s) => {
     s.moreSurfaces = [{ id: 'ts2', name: 'Imported other TIN', tin: { pts: pts.map((p) => ({ ...p, x: p.x + 10 })), faces: tin.faces } }];
   });
@@ -129,30 +149,82 @@ test('mixed geometry and changed native coordinates suppress the declaration wit
   await expectUncertain(h);
 });
 
-test('a conversion invalidates the original basis even when control coordinates coincide', async () => {
+test('assigning a grid CRS preserves the proved ground declaration and warns on a mixed export', async () => {
   const h = harness();
-  await h.open(fixture(ground, false));
-  h.ctx.project.editPoints('Convert coordinates', (points, s) => {
-    const result = reprojectProject(s, points, (x, y) => [x, y]);
-    assert.equal(result.refused, null);
-    assert.equal(result.moved, 1);
-    return result.points;
-  });
-  assert.equal(h.ctx.project.state.landXmlSource.ground.geometry, null);
+  await h.open(fixture(ground));
+  h.ctx.project.change('Assign a grid CRS', (s) => { s.crs = grid; });
   await h.reopenPair();
+  assert.equal(h.ctx.project.state.crs.code, 2256);
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    const d = readLandXml(xml);
+    assert.equal(d.coordinateSystem.ground, declared);
+    assert.deepEqual(d.surfaces[0].pts[0], first);
+    assert.match(status, labelWarning);
+  }
+
+  h.ctx.project.setPoints([{ x: first.x + 10, y: first.y, z: first.z, n: 'Grid control' }], 'grid.csv');
   await expectUncertain(h);
 });
 
+test('conversion invalidates the source fingerprint with or without a change in the control coordinates', async () => {
+  for (const offset of [0, 10]) {
+    const h = harness();
+    await h.open(fixture(ground, false));
+    h.ctx.project.editPoints('Convert coordinates', (points, s) => {
+      const result = reprojectProject(s, points, (x, y) => [x + offset, y]);
+      assert.equal(result.refused, null);
+      assert.equal(result.moved, 1);
+      s.crs = grid;
+      return result.points;
+    });
+    assert.equal(h.ctx.project.state.landXmlSource.ground.fingerprint, null);
+    await h.reopenPair();
+    assert.equal(h.ctx.project.state.crs.code, 2256);
+    assert.equal(h.ctx.project.points[0].x, first.x + offset);
+    await expectUncertain(h);
+  }
+});
+
 test('incomplete ground metadata or changed units stays source-only and warns on export', async () => {
-  const incomplete = harness();
-  await incomplete.open(fixture(ground).replace('+ 1.001', '+ -1.001'));
-  assert.equal(incomplete.ctx.project.state.landXmlSource.ground.coordinateSystem, null);
-  await expectUncertain(incomplete);
+  for (const scale of ['-1.001', '1e+308']) {
+    const incomplete = harness();
+    await incomplete.open(fixture(ground).replace('+ 1.001', '+ ' + scale));
+    assert.equal(incomplete.ctx.project.state.landXmlSource.ground.coordinateSystem, null);
+    await expectUncertain(incomplete);
+  }
 
   const units = harness();
   await units.open(fixture(ground));
   units.ctx.project.change('Different foot definition', (s) => { s.foot = 'ftUS'; });
   await expectUncertain(units);
+});
+
+test('malformed, conflicting, and unresolved base identifiers are withheld on both export paths', async () => {
+  for (const xml of [
+    withWkt(fixture(ground), 'PROJCS[broken'),
+    withWkt(fixture(ground), wkts[4326]),
+    fixture(ground).replace('epsgCode="2256"', 'epsgCode="999999"'),
+  ]) {
+    const h = harness();
+    await h.open(xml);
+    await h.reopenPair();
+    assert.equal(h.ctx.project.state.landXmlSource.ground.coordinateSystem, null);
+    assert.equal(h.ctx.project.state.landXmlSource.ground.linearUnit, 'foot');
+    assert.equal(h.ctx.project.state.crs, null);
+    await expectUncertain(h);
+  }
+});
+
+test('a validated WKT-only ground declaration survives both exporters', async () => {
+  const h = harness();
+  await h.open(withWkt(fixture(ground).replace(' epsgCode="2256"', ''), wkts[2256]));
+  await h.reopenPair();
+  assert.equal(h.ctx.project.state.crs, null);
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    assert.equal(readLandXml(xml).coordinateSystem.ogcWktCode, wkts[2256]);
+    assert.equal(readLandXml(xml).coordinateSystem.ground, declared);
+    assert.doesNotMatch(status, warning);
+  }
 });
 
 for (const [name, cs] of [['unlabeled', null], ['compatible grid', grid]]) {
