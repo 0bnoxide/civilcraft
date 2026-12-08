@@ -10,7 +10,7 @@ import { primeSurface, primeFigures, parseProjectAsync, readLandXmlListsAsync, A
 import { Project, olderCopy, MAX_POINTS, MAX_MORE_PROFILES, MAX_MORE_SURFACES } from './project.js';
 /** 0.11 (the cap lifted, perf-finish-11 civil): the largest project file Open takes, in MB (measured: see docs/0.11-sessions/perf-finish-11-civil-cap.md). */
 export const OPEN_JSON_MB = 1024;
-import { cleanLandXmlSource, readLandXml, writeLandXmlChunks, scaleImport } from './landxml.js';
+import { cleanLandXmlSource, landXmlGroundDescription, readLandXml, writeLandXmlChunks, scaleImport } from './landxml.js';
 import { cleanRail, railDefaults } from './rail.js';
 import { cleanWater } from './water.js';
 import { waterFromNetwork, waterNetwork } from './water-objects.js';
@@ -135,17 +135,32 @@ export function mountFiles(ctx) {
     if (k !== 1) d = scaleImport(structuredClone(d), k);
     if (unit !== 'm' && d.foot && d.foot !== unit) notes.push(t('ifc.in.foot', { file: t('units.foot.' + d.foot), project: t('units.foot.' + unit) }));
     else if (Math.abs(k - 1) > 1e-12) notes.push(t('lx.in.unit', { file: d.linearUnit, project: projectUnitName(s) }));
-    // the systems: one the file names must be the project's (grid against grid, ground against ground); none in the file: as supplied
-    const cs = d.coordinateSystem;
+    const cs = d.coordinateSystem, crs = s.crs;
     if (!cs) notes.push(t('lx.in.nocrs'));
-    else if (s.crs && !block) {
-      const label = (x) => x?.trim().toLowerCase().replace(/\s+/g, ' ') || '', fileName = cs.name || (cs.epsgCode ? 'EPSG:' + cs.epsgCode : '?');
-      let fc = null;
-      try { const [{ crsFromLandXml }, { loadCatalog }] = await Promise.all([import('./gis-read.js'), import('./crs.js')]); await loadCatalog(); fc = crsFromLandXml(cs).crs; } catch { fc = null; }
-      const same = fc ? (fc.code && s.crs.code ? fc.code === s.crs.code : fc.proj4 === s.crs.proj4) : label(cs.name) === label(s.crs.name);
-      const ground = /coordinates are (ground|local)\b/i.test(cs.desc || '');   // landxml.js writes this for a ground or local system
-      if (!same) block = t('lx.in.crs.other', { file: name, crs: fileName, project: s.crs.name });
-      else if (ground !== !!s.crs.local) block = t(s.crs.local ? 'lx.in.crs.grid' : 'lx.in.crs.ground', { file: name, crs: s.crs.name });
+    else if (!block) {
+      if (cs.ground && !crs?.local) {
+        block = crs ? t('lx.in.crs.ground', { file: name, crs: crs.name }) : t('lx.in.crs.local', { file: name });
+      } else if (!crs) {
+        notes.push(t('lx.in.crs.project'));
+      } else {
+        const label = (x) => x?.trim().toLowerCase().replace(/\s+/g, ' ') || '';
+        const fileCrs = cs.epsgCode ? 'EPSG:' + cs.epsgCode : cs.name || '?';
+        const declaration = cs.epsgCode ? { epsgCode: cs.epsgCode } : cs.ogcWktCode ? { ogcWktCode: cs.ogcWktCode } : cs;
+        let fc = null;
+        try { const [{ crsFromLandXml }, { loadCatalog }] = await Promise.all([import('./gis-read.js'), import('./crs.js')]); await loadCatalog(); fc = crsFromLandXml(declaration).crs; } catch { fc = null; }
+        const otherCode = cs.epsgCode && crs.code && cs.epsgCode !== crs.code;
+        const sameBase = fc && (fc.code && crs.code ? fc.code === crs.code : fc.proj4 === crs.proj4);
+        if (otherCode || (fc && !sameBase)) block = t('lx.in.crs.other', { file: name, crs: fileCrs, project: crs.name });
+        else if (!fc) {
+          const warning = t('lx.in.crs.unverified', { file: name, crs: fileCrs });
+          if (!crs.local && !cs.epsgCode && !cs.ogcWktCode && label(cs.name) && label(cs.name) === label(crs.name)) notes.push(warning);
+          else block = warning;
+        } else if (crs.local) {
+          if (!cs.ground) block = t('lx.in.crs.grid', { file: name, crs: crs.name });
+          // shortcut: compare the full CivilCraft declaration at export precision until other local formats are supported
+          else if (k !== 1 || cs.ground !== landXmlGroundDescription(crs.local)) block = t('lx.in.crs.local', { file: name });
+        }
+      }
     }
     const flat = d.surfaces.filter((x) => !x.faces.length).length;
     if (flat) notes.push(t('cv.lx.surfaces.notin', { n: flat }));
@@ -170,8 +185,9 @@ export function mountFiles(ctx) {
   async function newLandXml(d, name) {
     if (!(await confirmDiscard())) return;
     const p = new Project(), notes = [...d.notes];
-    const missingCrs = d.coordinateSystem ? '' : t('cv.lx.crs.missing');
-    if (missingCrs) notes.push(missingCrs);
+    const cs = d.coordinateSystem;
+    const crsNote = cs?.ground ? t('cv.lx.crs.ground') : cs ? '' : t('cv.lx.crs.missing');
+    if (crsNote) notes.push(crsNote);
     p.state.units = d.units || 'ft';
     if (p.state.units === 'ft' && d.foot) p.state.foot = d.foot;   // Slice 2: the foot the file named, kept for saving and export
     p.state.name = (d.name || name.replace(/\.[^.]+$/, '')).slice(0, 120);
@@ -248,9 +264,9 @@ export function mountFiles(ctx) {
     ctx.project = p; rebind(); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
     refresh(); fitAll();
     performance.mark?.('cv-open:shown');
-    say(t('cv.lx.opened', { file: name, points: t('cv.pts.n', { n: d.points.length, count: num(d.points.length) }), surfaces: t('cv.surfaces.n', { n: d.surfaces.length }), alignments: t('cv.als.n', { n: d.alignments.length }) }) + (missingCrs ? ' ' + missingCrs : ''));
+    say(t('cv.lx.opened', { file: name, points: t('cv.pts.n', { n: d.points.length, count: num(d.points.length) }), surfaces: t('cv.surfaces.n', { n: d.surfaces.length }), alignments: t('cv.als.n', { n: d.alignments.length }) }) + (crsNote ? ' ' + crsNote : ''));
     // GIS: the file's <CoordinateSystem> is offered as the project's system (gis-vector-ui.js)
-    if (d.coordinateSystem) gisLoad().then(() => ctx.gisReg.landxmlCrs?.(d.coordinateSystem, name, p)).catch(() => {});
+    if (cs && !cs.ground) gisLoad().then(() => ctx.gisReg.landxmlCrs?.(cs, name, p)).catch(() => {});
   }
 
   function importPoints(text, name, ownUnit = null) {   // ownUnit: the unit of a list the app itself supplies (the sample site)

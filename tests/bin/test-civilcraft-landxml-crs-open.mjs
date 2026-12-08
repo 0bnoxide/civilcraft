@@ -60,3 +60,81 @@ for (const [kind, declaration] of [
   }
   console.log('PASS', kind, 'declaration: report, status, unchanged ENZ and unit after reopen');
 }
+
+const { writeLandXml } = await mod('landxml.js');
+const { byCode, crsFromEntry, setCatalog } = await mod('crs.js');
+setCatalog(JSON.parse(fs.readFileSync(path.join(app, 'crs-db.json'), 'utf8')));
+const { surfaceFromFaces } = await mod('tin.js');
+const grid = crsFromEntry(byCode(2256));
+const local = { scale: 1.001, rotation: 0, from: [1000000, 250000], to: [1000000, 250000] };
+const ground = { ...grid, local };
+const points = coordinates.map(([n, x, y, z]) => ({ n, x, y, z }));
+const pts = [...points, { x: 656220, y: 164080, z: 3290 }];
+const surfaces = [{ name: 'Synthetic TIN', surface: surfaceFromFaces({ pts, faces: [[0, 1, 2]] }).surface }];
+const xmlFor = (crs, withPoints = true) => writeLandXml({ name: 'Synthetic survey', units: 'ft', foot: 'ft', points: withPoints ? points : [], surfaces, crs });
+const groundNote = I18N.t('cv.lx.crs.ground');
+const fileName = 'synthetic.landxml';
+
+function openHarness(project = new Project()) {
+  const offers = [], shown = [], imports = [];
+  const ctx = {
+    project, view: { fit() {}, invalidateScene() {} }, say: (message) => shown.push(message),
+    busy() {}, confirmDiscard: async () => true, refresh() {}, rebind() {}, eg: () => ({}),
+    gisLoad: async () => {},
+    gisReg: { extents: [], landxmlCrs: (cs) => offers.push(cs) },
+    ifcUi: async () => ({ showImport: (data, name, options) => imports.push(options) }),
+  };
+  const { openFile } = mountFiles(ctx);
+  const open = async (xml) => {
+    await openFile(new File([xml], fileName));
+    await new Promise(setImmediate);
+  };
+  return { ctx, open, offers, shown, imports };
+}
+
+for (const [kind, xml] of [
+  ['writer ground', xmlFor(ground)],
+  ['writer local after a long description', xmlFor({ ...ground, local: { ...local, rotation: 0.25 }, desc: 'a'.repeat(500) })],
+  ['ground with no base identifier', xmlFor(ground).replace(/<CoordinateSystem[^>]+>/, '<CoordinateSystem desc="Coordinates are local. Details unavailable."/>')],
+]) {
+  const { ctx, open, offers, shown } = openHarness();
+  await open(xml);
+  assert.deepEqual(offers, [], kind + ' cannot offer the base grid');
+  assert.equal(ctx.project.state.crs, null);
+  assert.deepEqual(values(ctx.project), coordinates, kind + ' keeps the input ENZ');
+  assert.ok(ctx.lastReport?.includes(groundNote));
+  assert.ok(shown.at(-1).includes(groundNote));
+  console.log('PASS', kind, 'fresh File Open with ground warning');
+}
+
+const localMismatch = I18N.t('lx.in.crs.local', { file: fileName });
+const unverified = (crs) => I18N.t('lx.in.crs.unverified', { file: fileName, crs });
+for (const [kind, target, source, expectedBlock, expectedNote] of [
+  ['known grid to grid', grid, grid, ''],
+  ['known grid to unspecified project', null, grid, '', I18N.t('lx.in.crs.project')],
+  ['same declared local frame', ground, ground, ''],
+  ['ground to grid with the same EPSG', grid, ground, I18N.t('lx.in.crs.ground', { file: fileName, crs: grid.name })],
+  ['grid to ground with the same EPSG', ground, grid, I18N.t('lx.in.crs.grid', { file: fileName, crs: grid.name })],
+  ['ground with no established target frame', null, ground, localMismatch],
+  ['different local scale', ground, { ...ground, local: { ...local, scale: 1.002 } }, localMismatch],
+  ['different local rotation', ground, { ...ground, local: { ...local, rotation: 0.25 } }, localMismatch],
+  ['different local origin', ground, { ...ground, local: { ...local, from: [1000001, 250000] } }, localMismatch],
+  ['different grid origin', ground, { ...ground, local: { ...local, to: [1000001, 250000] } }, localMismatch],
+  ['unresolved EPSG with a matching name', grid, { ...grid, code: 999999 }, I18N.t('lx.in.crs.other', { file: fileName, crs: 'EPSG:999999', project: grid.name })],
+  ['matching unresolved name', { ...grid, code: null, name: 'Site grid A' }, { name: ' site  GRID A ' }, '', unverified(' site  GRID A ')],
+  ['different unresolved name', { ...grid, code: null, name: 'Site grid A' }, { name: 'Site grid B' }, unverified('Site grid B')],
+]) {
+  const project = new Project();
+  project.state.crs = target;
+  project.state.foot = 'ft';
+  project.setPoints(points.slice(0, 1), 'existing-control');
+  const { ctx, open, imports } = openHarness(project);
+  await open(xmlFor(source, false));
+  assert.equal(imports.length, 1, kind);
+  assert.equal(imports[0].block, expectedBlock, kind);
+  assert.deepEqual(imports[0].notes, expectedNote ? [expectedNote] : [], kind);
+  assert.equal(ctx.project, project, 'the preflight must leave the project open');
+  assert.equal(project.state.crs, target, 'the preflight must leave the CRS alone');
+  assert.deepEqual(values(project), coordinates.slice(0, 1), 'the preflight must leave ENZ alone');
+  console.log('PASS', kind, 'existing-project preflight');
+}

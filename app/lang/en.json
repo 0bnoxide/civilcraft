@@ -719,6 +719,9 @@
     "lx.in.crs.other": "Import dialog note (Import is off); {file} = file, {crs} = the system the file names, {project} = the project's system.",
     "lx.in.crs.grid": "Import dialog note (Import is off): the project is in ground (or local) coordinates, the file in grid; {crs} = the project's system.",
     "lx.in.crs.ground": "Import dialog note (Import is off): the file is in ground (or local) coordinates, the project in grid; {crs} = the project's system.",
+    "lx.in.crs.local": "Import dialog note (Import is off). {file} is the LandXML filename.",
+    "lx.in.crs.unverified": "Import dialog note. {file} is the LandXML filename and {crs} is its declared system.",
+    "lx.in.crs.project": "Import dialog note when the current project has no coordinate system.",
     "lx.in.left": "Import dialog note; {points}, {nets}, {fl} = counts of points, pipe networks and feature lines in the file that are not imported into an existing project.",
     "in.al.moved": "Said after an import; {names} = alignments (quoted, comma-separated) whose plan was updated from the file.",
     "in.al.profile": "Said after an import; {names} = alignments (quoted) that got the file's design profile as another design profile.",
@@ -4650,6 +4653,7 @@
   "cv.lx.nets.more": "Only the first pipe network was opened; the file has {n} more.",
   "cv.lx.opened": "Opened {file}: {points}, {surfaces}, {alignments}.",
   "cv.lx.crs.missing": "The file has no usable horizontal coordinate system. Coordinates were kept as supplied. If you know the source system, set it in GIS › Coordinates.",
+  "cv.lx.crs.ground": "The file declares local ground coordinates. Coordinates were kept as supplied and no coordinate system was assigned. Set the matching local system in GIS > Coordinates before combining this data with other files.",
   "cv.surfaces.n": {
     "one": "{n} surface",
     "other": "{n} surfaces"
@@ -6839,6 +6843,9 @@
   "lx.in.crs.other": "{file} is in {crs}, the project in {project}: it cannot be imported. Open it as a new project, or convert it first.",
   "lx.in.crs.grid": "This project is in ground coordinates of {crs}, the file in grid coordinates: it cannot be imported. Open it as a new project.",
   "lx.in.crs.ground": "{file} is in ground coordinates, this project in grid coordinates of {crs}: it cannot be imported. Open it as a new project.",
+  "lx.in.crs.local": "CivilCraft could not match the local ground frame from {file} to this project. Check the scale, rotation and both origins, or open it as a new project.",
+  "lx.in.crs.unverified": "CivilCraft could not verify that the coordinate system from {file} ({crs}) matches this project. Check both systems before combining the files.",
+  "lx.in.crs.project": "This project has no coordinate system. Verify that it uses the same coordinate frame as the file before importing.",
   "lx.in.left": "Not imported into a project that has work: points ({points}), pipe networks ({nets}), feature lines ({fl}). Open the file as a new project to use them.",
   "in.al.moved": "Alignments updated from the file: {names}. Their stations may have moved: check the corridors, sample lines and profiles along them.",
   "in.al.profile": "The file's design profile was added to {names}: as another profile, or as the design profile where there was none.",

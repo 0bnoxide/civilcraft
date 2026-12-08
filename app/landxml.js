@@ -19,7 +19,7 @@
  *                   desc (crs.desc, the opened file's own; ground/local coordinates: the scale and base, so a reader knows they are not grid)>
  *   readLandXml(text, { fast = true, cut = null } = {}) → { units, linearUnit, foot, name, points, surfaces, alignments, networks, coordinateSystem, notes }
  *     foot        Slice 2: 'ft' (linearUnit foot) | 'ftUS' (USSurveyFoot) | null (metres, or a foot not named)
- *     coordinateSystem  null | { name, epsgCode (number | null), ogcWktCode (text | null), desc } (GIS: offered as the
+ *     coordinateSystem  null | { name, epsgCode (number | null), ogcWktCode (text | null), desc, ground? } (GIS: offered as the
  *                       project's system when opened)
  *     sourceVertical?  { verticalDatum?, verticalCoordinateSystemName? }, unverified declarations from the source header
  *     surfaces    [{ name, desc, pts:[{x,y,z}|null], faces:[[i,j,k]], breaklines:[{name,pts}], boundary:[{x,y}]|null }]
@@ -53,6 +53,11 @@ const num = (v, d = 6) => {
   const s = (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toFixed(d);
   return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
 };
+// i18n-ignore: LandXML desc attribute (file content)
+export function landXmlGroundDescription(local) {
+  const l = local;
+  return l ? `Coordinates are ${l.rotation ? 'local (assumed)' : 'ground'} coordinates, not grid: grid = (${num(l.to[0], 4)}, ${num(l.to[1], 4)}) + ${num(l.scale, 10)} × rotate ${num(l.rotation, 8)}° × (point − (${num(l.from[0], 4)}, ${num(l.from[1], 4)}))` : '';
+}
 /** The <Spiral> element(s) of a spiral between two curves (alignment.js io 'cs'): see the writer. */
 function csSpirals(e) {
   const pieces = e.k1 * e.k2 < 0 ? [[0, e.k1 / (e.k1 - e.k2)], [e.k1 / (e.k1 - e.k2), 1]] : [[0, 1]];
@@ -119,10 +124,7 @@ export function writeLandXmlChunks({ name = 'CivilCraft project', units = 'ft', 
   else L.push(`    <Imperial areaUnit="squareFoot" linearUnit="${LANDXML_FOOT[footOf(units, crs, foot)]}" volumeUnit="cubicYard" temperatureUnit="fahrenheit" pressureUnit="inHG" diameterUnit="inch" angularUnit="decimal degrees" directionUnit="decimal degrees"/>`);   // Slice 2: the project's foot, international or US survey
   L.push('  </Units>');
   if (crs && crs.name) {   // GIS: the project's coordinate system (docs/GIS-SPEC.md §2)
-    const l = crs.local;
-    // i18n-ignore: LandXML desc attribute (file content)
-    const ground = l ? `Coordinates are ${l.rotation ? 'local (assumed)' : 'ground'} coordinates, not grid: grid = (${num(l.to[0], 4)}, ${num(l.to[1], 4)}) + ${num(l.scale, 10)} × rotate ${num(l.rotation, 8)}° × (point − (${num(l.from[0], 4)}, ${num(l.from[1], 4)}))` : '';
-    const desc = [crs.desc, ground].filter(Boolean).join(' ');   // crs.desc: the opened file's own note
+    const desc = [crs.desc, landXmlGroundDescription(crs.local)].filter(Boolean).join(' ');   // crs.desc: the opened file's own note
     const wkt = crs.code == null && /^(PROJCS|GEOGCS)\[/i.test(crs.proj4 || '') ? crs.proj4 : '';
     L.push(`  <CoordinateSystem name="${esc(crs.name)}"` + (crs.code ? ` epsgCode="${esc(String(crs.code))}"` : '') + (wkt ? ` ogcWktCode="${esc(wkt)}"` : '') + (desc ? ` desc="${esc(desc)}"` : '') + '/>');
   }
@@ -404,8 +406,10 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
   if (csEl) {
     const a = csEl.attrs, code = String(a.epsgCode || '').match(/^\s*(?:EPSG:)?(\d{3,6})\s*$/i);
     const wkt = String(a.ogcWktCode || '').trim();
-    out.coordinateSystem = { name: String(a.name || a.projectedCoordinateSystemName || a.horizontalCoordinateSystemName || '').slice(0, 200), epsgCode: code ? Number(code[1]) : null, ogcWktCode: wkt && wkt.length <= 20000 ? wkt : null, desc: String(a.desc || '').slice(0, 500) };
-    if (!out.coordinateSystem.epsgCode && !out.coordinateSystem.ogcWktCode && !out.coordinateSystem.name) out.coordinateSystem = null;
+    const desc = String(a.desc || ''), groundAt = desc.search(/\bcoordinates are (?:ground|local)\b/i);
+    const ground = groundAt < 0 ? '' : desc.slice(groundAt).trim().slice(0, 500);
+    out.coordinateSystem = { name: String(a.name || a.projectedCoordinateSystemName || a.horizontalCoordinateSystemName || '').slice(0, 200), epsgCode: code ? Number(code[1]) : null, ogcWktCode: wkt && wkt.length <= 20000 ? wkt : null, desc: desc.slice(0, 500), ...(ground ? { ground } : {}) };
+    if (!out.coordinateSystem.epsgCode && !out.coordinateSystem.ogcWktCode && !out.coordinateSystem.name && !ground) out.coordinateSystem = null;
   }
   const sourceVertical = declaredVerticalNames(root);
   if (sourceVertical) out.sourceVertical = sourceVertical;

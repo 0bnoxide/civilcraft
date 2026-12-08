@@ -554,7 +554,7 @@ export async function install(host) {
     return { points: r.points, crs: set, note: t(set ? 'vec.latlon.note.set' : 'vec.latlon.note', { crs: cname }) + (r.bad ? ' ' + t('vec.latlon.bad', { n: r.bad }) : '') };
   };
   reg.landxmlCrs = async (cs, name, project) => {
-    if (P() !== project) return;
+    if (P() !== project || cs.ground) return;   // a LandXML ground declaration is never a base grid offer
     const r = crsFromLandXml(cs);
     const s = project.state;
     if (!r.crs) { host.say(t('vec.lx.unknown', { file: name, why: r.why })); return; }
