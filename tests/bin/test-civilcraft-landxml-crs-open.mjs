@@ -62,22 +62,27 @@ for (const [kind, declaration] of [
 }
 
 const { writeLandXml } = await mod('landxml.js');
-const { byCode, crsFromEntry, setCatalog } = await mod('crs.js');
+const { byCode, crsFromEntry, crsFromPrj, setCatalog } = await mod('crs.js');
+const wkts = JSON.parse(fs.readFileSync(path.join(app, 'crs-wkt.json'), 'utf8'));
+const claimed2256 = (wkt) => wkt.slice(0, -1) + ',AUTHORITY["EPSG","2256"]]';
+assert.equal(crsFromPrj(claimed2256(wkts[2256])).crs.code, null, 'standalone WKT works before loading the catalog');
+console.log('PASS standalone WKT before loading the catalog');
 setCatalog(JSON.parse(fs.readFileSync(path.join(app, 'crs-db.json'), 'utf8')));
 const { surfaceFromFaces } = await mod('tin.js');
 const { install } = await mod('gis-vector-ui.js');
-const grid = crsFromEntry(byCode(2256));
+const grid = crsFromEntry(byCode(2256)), webMercator = crsFromEntry(byCode(3857)), california = crsFromEntry(byCode(2227));
 const local = { scale: 1.001, rotation: 0, from: [1000000, 250000], to: [1000000, 250000] };
 const ground = { ...grid, local };
 const points = coordinates.map(([n, x, y, z]) => ({ n, x, y, z }));
 const pts = [...points, { x: 656220, y: 164080, z: 3290 }];
 const surfaces = [{ name: 'Synthetic TIN', surface: surfaceFromFaces({ pts, faces: [[0, 1, 2]] }).surface }];
-const xmlFor = (crs, withPoints = true) => writeLandXml({ name: 'Synthetic survey', units: 'ft', foot: 'ft', points: withPoints ? points : [], surfaces, crs });
+const xmlFor = (crs, withPoints = true) => writeLandXml({ name: 'Synthetic survey', units: crs?.unit === 'm' ? 'm' : 'ft', foot: 'ft', points: withPoints ? points : [], surfaces, crs });
 const groundNote = I18N.t('cv.lx.crs.ground');
 const fileName = 'synthetic.landxml';
-const wkts = JSON.parse(fs.readFileSync(path.join(app, 'crs-wkt.json'), 'utf8'));
 const withWkt = (xml, wkt) => xml.replace('<CoordinateSystem ', '<CoordinateSystem ogcWktCode="' + wkt.replaceAll('"', '&quot;') + '" ');
-const claimed2256 = (wkt) => wkt.slice(0, -1) + ',AUTHORITY["EPSG","2256"]]';
+const spacedAuthority = wkts[2227].slice(0, -1) + ',AUTHORITY [ "EPSG" , "2256" ]]';
+const claimed3857 = (wkt) => wkt.slice(0, -1) + ',AUTHORITY["EPSG","3857"]]';
+const shiftedWebMercator = wkts[3857].replace('"False_Easting",0.0', '"False_Easting",200.0');
 const malformedWkt = 'PROJCS[broken,AUTHORITY["EPSG","2256"]]';
 const conflictingGrid = (xml) => xml.replace('<CoordinateSystem ', '<CoordinateSystem epsgCode="2227"/><CoordinateSystem ');
 const vendorHeader = (xml) => xml.replace('<CoordinateSystem ', '<v:CoordinateSystem xmlns:v="urn:vendor" epsgCode="2227"/><CoordinateSystem ');
@@ -133,6 +138,9 @@ for (const [kind, xml] of [
 for (const [kind, xml, note] of [
   ['EPSG conflicting with WKT', withWkt(xmlFor(grid), wkts[4326]), /identifiers are incomplete or disagree/],
   ['WKT grid contradicts its own authority', withWkt(xmlFor(grid), claimed2256(wkts[2227])), /identifiers are incomplete or disagree/],
+  ['WKT grid contradicts its authority with extra whitespace', withWkt(xmlFor(california), spacedAuthority), /identifiers are incomplete or disagree/],
+  ['UTM WKT claiming Web Mercator', withWkt(xmlFor(webMercator), claimed3857(wkts[32614])), /identifiers are incomplete or disagree/],
+  ['shifted WKT claiming Web Mercator', withWkt(xmlFor(webMercator), claimed3857(shiftedWebMercator)), /identifiers are incomplete or disagree/],
   ['unparseable WKT claiming a known EPSG', withWkt(xmlFor(grid), malformedWkt), /identifiers are incomplete or disagree/],
   ['conflicting grid headers', conflictingGrid(xmlFor(grid)), /no usable horizontal coordinate system/],
   ['ambiguous repeated description', repeatedDesc(xmlFor(ground)), /no usable horizontal coordinate system/],
@@ -156,9 +164,14 @@ for (const [kind, target, source, expectedBlock, expectedNote, editXml = (xml) =
   ['known grid to grid', grid, grid, ''],
   ['known grid to unspecified project', null, grid, '', I18N.t('lx.in.crs.project')],
   ['consistent explicit EPSG and WKT', grid, grid, '', null, (xml) => withWkt(xml, claimed2256(wkts[2256]))],
+  ['compatible spherical WKT', webMercator, webMercator, '', null, (xml) => withWkt(xml, wkts[3857])],
+  ['compatible spherical WKT with explicit authority', webMercator, webMercator, '', null, (xml) => withWkt(xml, claimed3857(wkts[3857]))],
+  ['UTM WKT claiming Web Mercator', webMercator, webMercator, unverified('EPSG:3857'), null, (xml) => withWkt(xml, claimed3857(wkts[32614]))],
+  ['shifted WKT claiming Web Mercator', webMercator, webMercator, unverified('EPSG:3857'), null, (xml) => withWkt(xml, claimed3857(shiftedWebMercator))],
   ['known grid with a foreign header', grid, grid, '', null, vendorHeader],
   ['conflicting grid headers', grid, grid, unverified('EPSG:2227'), null, conflictingGrid],
   ['WKT grid contradicts its authority', grid, grid, unverified('EPSG:2256'), null, (xml) => withWkt(xml, claimed2256(wkts[2227]))],
+  ['WKT grid contradicts its spaced authority', california, california, unverified('EPSG:2227'), null, (xml) => withWkt(xml, spacedAuthority)],
   ['unparseable WKT claiming a known EPSG', grid, grid, unverified('EPSG:2256'), null, (xml) => withWkt(xml, malformedWkt)],
   ['ground description alongside foreign attribute', grid, ground, I18N.t('lx.in.crs.ground', { file: fileName, crs: grid.name }), null, vendorDesc],
   ['ambiguous repeated description', grid, ground, unverified('EPSG:2256'), null, repeatedDesc],
@@ -183,6 +196,7 @@ for (const [kind, target, source, expectedBlock, expectedNote, editXml = (xml) =
 ]) {
   const project = new Project();
   project.state.crs = target;
+  project.state.units = target?.unit === 'm' ? 'm' : 'ft';
   project.state.foot = targetFoot;
   project.setPoints(points.slice(0, 1), 'existing-control');
   const { ctx, open, imports } = openHarness(project);
