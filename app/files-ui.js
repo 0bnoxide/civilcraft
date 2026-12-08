@@ -10,11 +10,12 @@ import { primeSurface, primeFigures, parseProjectAsync, readLandXmlListsAsync, A
 import { Project, olderCopy, MAX_POINTS, MAX_MORE_PROFILES } from './project.js';
 /** 0.11 (the cap lifted, perf-finish-11 civil): the largest project file Open takes, in MB (measured: see docs/0.11-sessions/perf-finish-11-civil-cap.md). */
 export const OPEN_JSON_MB = 1024;
-import { cleanLandXmlSource, readLandXml, writeLandXmlChunks, scaleImport } from './landxml.js';
+import { cleanLandXmlSource, landXmlGroundDescription, readLandXml, scaleImport } from './landxml.js';
+import { landXmlGroundSource, projectLandXml } from './landxml-project.js';
 import { compactTin } from './extra-surfaces.js';
 import { cleanRail, railDefaults } from './rail.js';
 import { cleanWater } from './water.js';
-import { waterFromNetwork, waterNetwork } from './water-objects.js';
+import { waterFromNetwork } from './water-objects.js';
 import { defaultNetwork, defaultStructDia, defaultPipeDia } from './pipes.js';
 import { cleanType } from './structs.js';
 import { cleanFeature } from './featureline.js';
@@ -132,24 +133,47 @@ export function mountFiles(ctx) {
    *  then the shared import dialog (applyIfcImport: same-name surfaces and alignments compared, one undo step). Points, pipe
    *  networks and feature lines stay out (counted in the notes); "Open as a new project" opens it as before. */
   async function landXmlInto(d, name) {
-    const p = ctx.project, s = p.state, notes = [], unit = footOf(s.units, s.crs, s.foot);
+    const p = ctx.project, s = p.state, version = p.version, notes = [], unit = footOf(s.units, s.crs, s.foot);
     let block = p.studioLiveBound ? t('lx.in.live') : '';   // shortcut: Studio Live never sends a TIN; the whole import is refused there
     const k = (METRES_PER[d.linearUnit] ?? (d.units === 'm' ? 1 : FOOT_M.ftUS)) / (unit === 'm' ? 1 : FOOT_M[unit]);
     const d0 = d;   // as read, for "Open as a new project"
     if (k !== 1) d = scaleImport(structuredClone(d), k);
     if (unit !== 'm' && d.foot && d.foot !== unit) notes.push(t('ifc.in.foot', { file: t('units.foot.' + d.foot), project: t('units.foot.' + unit) }));
     else if (Math.abs(k - 1) > 1e-12) notes.push(t('lx.in.unit', { file: d.linearUnit, project: projectUnitName(s) }));
-    // the systems: one the file names must be the project's (grid against grid, ground against ground); none in the file: as supplied
-    const cs = d.coordinateSystem;
+    const cs = d.coordinateSystem, crs = s.crs;
     if (!cs) notes.push(t('lx.in.nocrs'));
-    else if (s.crs && !block) {
-      const label = (x) => x?.trim().toLowerCase().replace(/\s+/g, ' ') || '', fileName = cs.name || (cs.epsgCode ? 'EPSG:' + cs.epsgCode : '?');
-      let fc = null;
-      try { const [{ crsFromLandXml }, { loadCatalog }] = await Promise.all([import('./gis-read.js'), import('./crs.js')]); await loadCatalog(); fc = crsFromLandXml(cs).crs; } catch { fc = null; }
-      const same = fc ? (fc.code && s.crs.code ? fc.code === s.crs.code : fc.proj4 === s.crs.proj4) : label(cs.name) === label(s.crs.name);
-      const ground = /coordinates are (ground|local)\b/i.test(cs.desc || '');   // landxml.js writes this for a ground or local system
-      if (!same) block = t('lx.in.crs.other', { file: name, crs: fileName, project: s.crs.name });
-      else if (ground !== !!s.crs.local) block = t(s.crs.local ? 'lx.in.crs.grid' : 'lx.in.crs.ground', { file: name, crs: s.crs.name });
+    else if (!block) {
+      const fileCrs = cs.epsgCode ? 'EPSG:' + cs.epsgCode : cs.name || '?';
+      const unverified = t('lx.in.crs.unverified', { file: name, crs: fileCrs });
+      if (cs.invalid) block = unverified;
+      else if (cs.ground && !crs?.local) {
+        block = crs ? t('lx.in.crs.ground', { file: name, crs: crs.name }) : t('lx.in.crs.local', { file: name });
+      } else {
+        let fc = null, sameBase = false;
+        try {
+          const [{ crsFromLandXmlForOpen, sameGridCrs }, { loadCatalog }] = await Promise.all([import('./gis-read.js'), import('./crs.js')]);
+          await loadCatalog();
+          fc = crsFromLandXmlForOpen(cs).crs;
+          sameBase = !!(fc && crs && sameGridCrs(fc, crs));
+        } catch { fc = null; }
+        const declaredId = cs.epsgCode || cs.ogcWktCode;
+        const otherCode = cs.epsgCode && crs?.code && cs.epsgCode !== crs.code;
+        if (otherCode || (fc && crs && !sameBase)) block = t('lx.in.crs.other', { file: name, crs: fileCrs, project: crs.name });
+        else if (!crs) {
+          if (declaredId && !fc) block = unverified;
+          else notes.push(t('lx.in.crs.project'));
+        } else if (!fc) {
+          const label = (x) => x?.trim().toLowerCase().replace(/\s+/g, ' ') || '';
+          if (!crs.local && !declaredId && label(cs.name) && label(cs.name) === label(crs.name)) notes.push(unverified);
+          else block = unverified;
+        } else if (crs.local) {
+          if (!cs.ground) block = t('lx.in.crs.grid', { file: name, crs: crs.name });
+          // shortcut: compare the full CivilCraft declaration at export precision until other local formats are supported
+          else if (fc.proj4 !== crs.proj4 || fc.axes !== crs.axes || !Object.hasOwn(METRES_PER, d.linearUnit)
+            || k !== 1 || cs.ground !== landXmlGroundDescription(crs.local)) block = t('lx.in.crs.local', { file: name });
+          else notes.unshift(t('lx.in.crs.local.declared'));
+        }
+      }
     }
     const flat = d.surfaces.filter((x) => !x.faces.length).length;
     if (flat) notes.push(t('cv.lx.surfaces.notin', { n: flat }));
@@ -161,8 +185,36 @@ export function mountFiles(ctx) {
       surfaces: d.surfaces.filter((x) => x.faces.length).map((x, i) => ({ ...x, id: i, kind: x === d.surfaces[0] ? 'eg' : 'terrain' })),   // the first is the existing ground, as when opened
       alignments: d.alignments.map((a) => ({ ...lxAlignment(a, s.units), ...(a.profiles.length > 1 ? { moreProfiles: a.profiles.slice(1, 1 + MAX_MORE_PROFILES).map((x) => ({ name: x.name.slice(0, 120), pvis: x.pvis })) } : {}) })),
     };
+    let stationBlock = '';
+    if (!block) {
+      const existing = new Map();
+      for (const a of s.alignments) if (!existing.has(a.name)) existing.set(a.name, a);
+      for (const a of r.alignments) {
+        const old = existing.get(a.name);
+        existing.delete(a.name);   // the merge only compares the first incoming alignment of each existing name
+        if (!old) continue;
+        const hasDesign = old.pvis?.length || old.moreProfiles?.length || old.corridor || old.corridors?.length || old.sampling
+          || s.geo?.turnouts?.some((x) => x.alignment === old.id);
+        if (!hasDesign) continue;
+        const before = old.start ?? 0;
+        // staStart is written to six decimals in the file unit.
+        if (Math.abs(a.start - before) <= 5e-7 * k + 1e-9) {
+          a.start = before;
+          continue;
+        }
+        stationBlock = t('lx.in.station.start', { name: old.name, before, after: a.start, unit: projectUnitName(s) });
+        break;
+      }
+    }
+    const current = () => ctx.project === p && p.version === version;
     const ui = await ifcUi?.();   // no import dialog (a bare harness): open as a new project
-    return ui ? ui.showImport(r, name, { notes, block, asNew: () => newLandXml(d0, name) }) : newLandXml(d0, name);
+    if (!current()) return;
+    if (!ui && stationBlock) return say(stationBlock);
+    const reason = block || stationBlock;
+    return ui ? ui.showImport(r, name, {
+      notes, block: reason, asNew: () => newLandXml(d0, name),
+      validate: () => reason || (current() ? '' : t('lx.in.stale', { file: name })),
+    }) : newLandXml(d0, name);
   }
   /** A LandXML alignment as the project keeps it (no id). */
   function lxAlignment(a, units) {
@@ -172,10 +224,12 @@ export function mountFiles(ctx) {
   }
 
   async function newLandXml(d, name) {
+    const before = ctx.project, version = before.version, generation = before.documentGeneration;
     if (!(await confirmDiscard())) return;
     const p = new Project(), notes = [...d.notes];
-    const missingCrs = d.coordinateSystem ? '' : t('cv.lx.crs.missing');
-    if (missingCrs) notes.push(missingCrs);
+    const cs = d.coordinateSystem;
+    const crsNote = cs?.ground ? t('cv.lx.crs.ground') : !cs || cs.invalid ? t('cv.lx.crs.missing') : '';
+    if (crsNote) notes.push(crsNote);
     p.state.units = d.units || 'ft';
     if (p.state.units === 'ft' && d.foot) p.state.foot = d.foot;   // Slice 2: the foot the file named, kept for saving and export
     p.state.name = (d.name || name.replace(/\.[^.]+$/, '')).slice(0, 120);
@@ -246,15 +300,18 @@ export function mountFiles(ctx) {
       (p.state.features ||= []).push(c);
     }
     if (flOff) notes.push(t('cv.lx.fl.off', { n: flOff }));
-    p.undoStack = []; p.version++; p.saved = p.version;
+    p.version++; p.saved = p.version;
     { const tin = p.state.surface.tin, nPts = tin && Array.isArray(tin.pts) ? tin.pts.length : p.points.length; if (nPts >= ASYNC_FROM) await primeWithStatus(p, nPts); }   // 0.11 PERF.33
+    if (cs?.ground) p.state.landXmlSource = await landXmlGroundSource(p, cs, d.linearUnit, name);
+    p.undoStack = [];
+    if (ctx.project !== before || before.version !== version || before.documentGeneration !== generation) return;
     performance.mark?.('cv-open:surface');
     ctx.project = p; rebind(); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
     refresh(); fitAll();
     performance.mark?.('cv-open:shown');
-    say(t('cv.lx.opened', { file: name, points: t('cv.pts.n', { n: d.points.length, count: num(d.points.length) }), surfaces: t('cv.surfaces.n', { n: d.surfaces.length }), alignments: t('cv.als.n', { n: d.alignments.length }) }) + (missingCrs ? ' ' + missingCrs : ''));
+    say(t('cv.lx.opened', { file: name, points: t('cv.pts.n', { n: d.points.length, count: num(d.points.length) }), surfaces: t('cv.surfaces.n', { n: d.surfaces.length }), alignments: t('cv.als.n', { n: d.alignments.length }) }) + (crsNote ? ' ' + crsNote : ''));
     // GIS: the file's <CoordinateSystem> is offered as the project's system (gis-vector-ui.js)
-    if (d.coordinateSystem) gisLoad().then(() => ctx.gisReg.landxmlCrs?.(d.coordinateSystem, name, p)).catch(() => {});
+    if (cs && !crsNote) gisLoad().then(() => ctx.gisReg.landxmlCrs?.(cs, name, p)).catch(() => {});
   }
 
   function importPoints(text, name, ownUnit = null) {   // ownUnit: the unit of a list the app itself supplies (the sample site)
@@ -379,25 +436,15 @@ export function mountFiles(ctx) {
   function exportLandXml() {
     const s = ctx.project.state, r = ctx.eg();
     if (!ctx.project.points.length && !r.surface && !s.alignments.length && !(s.features || []).some((f) => !f.construction) && !ctx.project.extraList().length) { say(t('cv.export.none')); return; }
-    const surfaces = [];
-    if (r.surface) surfaces.push({ name: s.surface.name || t('surface.eg'), desc: s.surface.desc || t('surface.eg'), surface: r.surface, breaklines: ctx.project.egBreaklines(), boundary: s.surface.boundary });
-    for (const x of ctx.project.otherSurfaces()) if (x.surface) surfaces.push({ name: x.name, desc: x.desc, surface: x.surface, breaklines: x.breaklines, boundary: x.boundary });   // Slice 3: the other surfaces a file brought
-    const g = ctx.graded();
-    if (g.surface) surfaces.push({ name: t('cv.lx.proposed'), desc: t('cv.lx.proposed.desc', { n: s.pads.length }), surface: g.surface });
-    const xml = writeLandXmlChunks({
-      name: s.name, units: s.units, foot: s.foot, points: ctx.project.points, surfaces, crs: s.crs,   // GIS: <CoordinateSystem> when the project has one; foot: Slice 2
-      alignments: s.alignments.map((a) => ({ name: a.name, alignment: ctx.project.alignment(a), eg: r.surface ? { name: s.surface.name || t('surface.eg'), pts: ctx.project.egProfile(a) } : null, profile: a.pvis.length >= 2 ? { name: ctx.project.designProfileName(a), profile: ctx.project.designProfile(a) } : null, more: ctx.project.otherProfiles(a), cant: a.rail?.on ? { plan: ctx.project.railPlan(a), rail: a.rail, speed: ctx.project.railAsm(a).rail.speed } : null })),   // cant: CV.1 2026-11-12
-      features: (s.features || []).filter((f) => !f.construction),   // 0.6 WL.24; 0.13 FX.800: construction elements are design aids, never sent out
-      networks: [...(s.water?.pipes?.length ? [waterNetwork(cleanWater(s.water, s.units), s.units, { zAt: (x, y) => { const z = (ctx.graded().surface || ctx.eg().surface)?.elevationAt(x, y); return Number.isFinite(z) ? z : null; } })] : []), ...(s.network ? [{ ...s.network, structures: s.network.structures.map((x) => { const i = ctx.project.networkCheck().structs.get(x.id); return { ...x, rimShown: i?.rim ?? null, sump: i?.sump ?? null }; }) }] : [])],
-    });
+    const { xml, surfaces, warning } = projectLandXml(ctx.project, { includeWater: true });
     download(xml.output('application/xml'), fileStem() + '.xml', 'application/xml');
     const skipped = s.alignments.filter((a) => !ctx.project.alignment(a).ok).length;
     const als = t('cv.als.n', { n: s.alignments.length - skipped });
-    const list = [t('cv.pts.n', { n: ctx.project.points.length, count: num(ctx.project.points.length) }), t('cv.surfaces.n', { n: surfaces.length }), skipped ? t('cv.lx.als.skipped', { alignments: als, n: skipped }) : als];
+    const list = [t('cv.pts.n', { n: ctx.project.points.length, count: num(ctx.project.points.length) }), t('cv.surfaces.n', { n: surfaces }), skipped ? t('cv.lx.als.skipped', { alignments: als, n: skipped }) : als];
     if (s.network) list.push(t('cv.lx.network'));
     if ((s.features || []).some((f) => !f.construction)) list.push(t('cv.lx.features', { n: s.features.filter((f) => !f.construction).length }));   // 0.6 WL.24
     const fm = footMismatch(s);   // Slice 2: the file says the project's foot; its coordinate system uses the other
-    say(t('cv.lx.exported', { list: list.join(', ') }) + (fm ? ' ' + footWarning(fm) : ''));
+    say([t('cv.lx.exported', { list: list.join(', ') }), fm ? footWarning(fm) : '', warning].filter(Boolean).join(' '));
   }
 
   function extentsAll() {

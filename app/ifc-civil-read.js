@@ -15,11 +15,12 @@
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
- *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, egDiff, graded, live, big,
+ *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, ambiguous, egDiff, graded, live, big,
  *     families, alMoved, alProfiles, alSame, alFull }   one undo step (setTin when a TIN becomes the existing ground); `eg` = the index in r.surfaces to use as the existing
  *     ground, or -1 (none); the other surfaces are kept as the project's extra surfaces (extra-surfaces.js, as a LandXML file's are:
  *     named, saved and exported, not used for design; up to MAX_EXTRA in the project) unless `keep` is false. One whose name
- *     the project already has is compared by geometry (sameTin): unchanged (`same`) it is skipped; changed, the project's surface
+ *     the project already has is compared by geometry (sameTin) when there is one match on each side (else `ambiguous`, left as it is):
+ *     unchanged (`same`) it is skipped; changed, the project's surface
  *     takes its TIN and description (`updated`, a new id; grading families aimed at it follow, `families` = those run on the old
  *     version), except the existing ground (`egDiff`: never updated here), a grading family's output (`graded`) and in Studio Live
  *     (`live`). `dup` = a name the file holds twice. With `refs`, the other surfaces not kept and the elements become project.ifcRefs
@@ -52,7 +53,8 @@ import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
 import { FOOT_M } from './units.js';
 import { cleanTinVerticalSource } from './landxml.js';
-import { MAX_EXTRA, MAX_EXTRA_POINTS, MAX_TOTAL_POINTS, cleanTin, cleanSurfaceExtras } from './extra-surfaces.js';
+import { MAX_EXTRA, MAX_EXTRA_POINTS, MAX_TOTAL_POINTS, cleanTin, cleanSurfaceExtras, extraName } from './extra-surfaces.js';
+import { cleanGroundSurfaceName } from './project.js';
 import { hash64Parts } from './ifc-native.js';
 import { buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
@@ -311,18 +313,27 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   const rest = (x) => ({ ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), ...(x.breaklines?.length ? { breaklines: x.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts })) } : {}), ...(x.boundary ? { boundary: x.boundary } : {}) });
   // the other surfaces kept as the project's own (named, saved and exported), as many as the project has room for; one whose
   // name the project already has (the same file opened again) is compared, not added twice
-  const ground = eg >= 0 ? r.surfaces[eg]?.name.slice(0, 120) : s.surface.tin || project.eg().surface ? s.surface.name : null;   // the ground after the import
-  const mine = new Map();
-  for (const x of project.extraList()) if (!x.ref && !mine.has(x.name)) mine.set(x.name, x);   // 0.13: a surface referenced from another file is left alone
-  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), fresh = [], updates = [], same = [], graded = [], live = [], seen = new Set();
-  let egDiff = null, dup = 0;
+  const groundName = eg >= 0 ? r.surfaces[eg]?.name : s.surface.tin || project.eg().surface ? s.surface.name : null;   // the ground after the import
+  const ground = groundName == null ? null : cleanGroundSurfaceName(groundName);
+  const matchesGround = (surface) => ground !== null && cleanGroundSurfaceName(surface.name) === ground;
+  const mine = new Map();   // saved name → its surface, or null when several have it
+  for (const x of project.extraList()) if (!x.ref) mine.set(x.name, mine.has(x.name) ? null : x);   // 0.13: a surface referenced from another file is left alone
+  const others = r.surfaces.filter((x, i) => i !== eg && x.faces.length), incoming = new Map();
+  for (const x of keep ? others : []) if (!matchesGround(x)) { const nm = extraName(x.name); incoming.set(nm, (incoming.get(nm) || 0) + 1); }
+  const fresh = [], updates = [], same = [], graded = [], live = [], ambiguous = new Set();
+  let egDiff = null, dup = 0, groundSeen = false;
   for (const x of keep ? others : []) {
-    const nm = x.name.slice(0, 120), old = mine.get(nm);
-    if (nm !== ground && !old) { fresh.push(x); continue; }
-    if (seen.has(nm) || (nm === ground && eg >= 0)) { dup++; continue; }
-    seen.add(nm);
-    if (sameTin(x, nm === ground ? groundTin(project) : project.xtins.get(old.id))) same.push(nm);
-    else if (nm === ground) egDiff = nm;   // the existing ground never changes here: the import dialog offers the file's
+    if (matchesGround(x)) {
+      if (groundSeen || eg >= 0) { dup++; continue; }
+      groundSeen = true;
+      if (sameTin(x, groundTin(project))) same.push(ground);
+      else egDiff = ground;   // the existing ground never changes here: the import dialog offers the file's
+      continue;
+    }
+    const nm = extraName(x.name), old = mine.get(nm);
+    if (old === undefined) { fresh.push(x); continue; }
+    if (old === null || incoming.get(nm) > 1) { ambiguous.add(nm); continue; }   // which saved TIN a file's surface replaces is not clear
+    if (sameTin(x, project.xtins.get(old.id))) same.push(nm);
     else if (old.gradingFamily) graded.push(nm);
     else if (project.studioLiveBound) live.push(nm);   // shortcut: Studio Live never sends a TIN, so other windows could not follow
     else updates.push({ x, old });
@@ -426,6 +437,6 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
   return { alignments: added, eg: !!surf, kept: taken.length, left: fresh.length - taken.length, dup, refs: list.length,
-    updated: updates.map(({ old }) => old.name), same, egDiff, graded, live, big, families,
+    updated: updates.map(({ old }) => old.name), same, ambiguous: [...ambiguous], egDiff, graded, live, big, families,
     alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof || x.extra.length).map(({ old }) => old.name), alSame, alFull };
 }

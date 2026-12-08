@@ -70,6 +70,9 @@ export function compactTin({ pts, faces }) {
   return { pts: out, faces: fs };
 }
 
+/** The name an extra surface is saved under (fork #36: IFC re-import matches by it). */
+export const extraName = (name) => cleanText(name, 120).trim() || t('xs.name.default');
+
 /** 0.13 FX.803: a surface that came from another project file along with a referenced alignment: { file, name, at, role: 'ground' | 'extra' } (untrusted). */
 export function cleanSurfaceRef(r) {
   if (!r || typeof r !== 'object') return null;
@@ -93,7 +96,7 @@ export function cleanExtraList(list, nextId) {
     let id = /^sf\d{1,16}$/.test(String(x.id)) ? String(x.id) : '';
     if (!id || seen.has(id)) { do id = nextId(); while (seen.has(id)); }
     seen.add(id);
-    const name = cleanText(x.name, 120).trim() || t('xs.name.default');
+    const name = extraName(x.name);
     const ref = cleanSurfaceRef(x.ref);
     items.push({ meta: { id, name, ...(FROMS.includes(x.from) ? { from: x.from } : {}), ...(ref ? { ref } : {}), show: x.show !== false, nPts: tin.pts.length, nTris: tin.faces.length, ...cleanSurfaceExtras(x), ...(x.gradingFamily === true ? { gradingFamily: true } : {}) }, tin });
   }
@@ -128,7 +131,7 @@ export function installExtraSurfaces(Project) {
       pts += tin.pts.length;
       const id = this.nextId('sf');
       const ref = cleanSurfaceRef(it.ref);
-      list.push({ id, name: cleanText(it.name, 120).trim() || t('xs.name.default'), ...(FROMS.includes(it.from) ? { from: it.from } : {}), ...(ref ? { ref } : {}), show: true, nPts: tin.pts.length, nTris: tin.faces.length, ...cleanSurfaceExtras(it) });
+      list.push({ id, name: extraName(it.name), ...(FROMS.includes(it.from) ? { from: it.from } : {}), ...(ref ? { ref } : {}), show: true, nPts: tin.pts.length, nTris: tin.faces.length, ...cleanSurfaceExtras(it) });
       map.set(id, tin); ids.push(id); taken.push(it);
     }
     if (!list.length) delete st.surfaces;

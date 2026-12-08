@@ -3,6 +3,8 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { t } from './i18n.js';
 import { FEATURE_DEFAULTS } from './featureline.js';
+import { compareTinVolumes } from './grading.js';
+import { surfaceFromFaces } from './tin.js';
 import { buildGradingFamily, cleanGradingRecipe, gradingParentProblem, MAX_GRADING_STEPS } from './grading-family.js';
 import { MAX_TOTAL_POINTS } from './extra-surfaces.js';
 
@@ -69,7 +71,8 @@ export function previewGradingFamily(project, id, input, maxSurfaces, maxFeature
   const parents = state.features.filter((f) => f.id === id);
   const parent = parents.length === 1 && !isGradingOutput(state, id) ? parents[0] : null;
   const parentProblem = gradingParentProblem(parent, input);
-  let preview, plan;
+  const token = { project, id, recipe, version: project.version, generation: project.documentGeneration };
+  let preview;
   if (!recipe || parentProblem) preview = failedPreview(parentProblem || 'numbers');
   else {
     const ground = recipe.targetId === 'eg' ? project.eg()
@@ -79,12 +82,38 @@ export function previewGradingFamily(project, id, input, maxSurfaces, maxFeature
     if (!preview.problem) {
       const old = project.gradingFamily(id)?.run;
       const daylight = preview.ties.some((tie) => tie.kind !== 'flat');
-      plan = checkOutputs(project, id, recipe, old, daylight, maxSurfaces, maxFeatures, preview.tin.pts.length);
-      if (plan.problem) preview.problem = plan.problem;
+      token.plan = checkOutputs(project, id, recipe, old, daylight, maxSurfaces, maxFeatures, preview.tin.pts.length);
+      if (token.plan.problem) preview.problem = token.plan.problem;
+      else if (recipe.startTaper || recipe.endTaper) {
+        token.takeoffProblem = 'measuring';
+        preview.takeoff = (active = () => true) => measureTaper(preview, ground.surface, token, active);
+      }
     }
   }
-  proposalPreviews.set(preview, { project, id, recipe, plan, version: project.version, generation: project.documentGeneration });
+  proposalPreviews.set(preview, token);
   return freezePreview(preview);
+}
+
+const currentPreview = ({ project, version, generation }) =>
+  version === project.version && generation === project.documentGeneration;
+
+async function measureTaper(preview, ground, token, active) {
+  const current = () => active() && currentPreview(token) && !token.project.studioLiveBound;
+  const pause = async () => { await new Promise((resume) => setTimeout(resume, 0)); return current(); };
+  if (!await pause()) return { problem: 'stale' };
+
+  let proposed, result;
+  try {
+    proposed = surfaceFromFaces(preview.tin).surface;
+    if (proposed?.nT === preview.tin.faces.length) result = await compareTinVolumes(ground, proposed, pause);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+  }
+  if (!current()) return { problem: 'stale' };
+  // Ground outside the proposed strip is expected. Coverage inside it must be complete.
+  const complete = result?.status === 'ok' && result.coveredArea >= proposed.stats().area2d * (1 - 1e-9);
+  token.takeoffProblem = complete ? null : 'taper-volume';
+  return complete ? { ...result, problem: null } : { problem: token.takeoffProblem };
 }
 
 function freezePreview(value) {
@@ -123,9 +152,8 @@ function checkOutputs(project, parentId, recipe, run, daylight, maxSurfaces, max
 export function applyGradingFamily(project, preview) {
   if (project.studioLiveBound) return { problem: 'live' };
   const token = proposalPreviews.get(preview);
-  if (!token || token.project !== project || token.version !== project.version
-    || token.generation !== project.documentGeneration) return { problem: 'stale' };
-  if (preview.problem) return { problem: preview.problem };
+  if (!token || token.project !== project || !currentPreview(token)) return { problem: 'stale' };
+  if (preview.problem || token.takeoffProblem) return { problem: preview.problem || token.takeoffProblem };
   const { id, recipe, plan } = token;
   const { run, ids, surface, daylight } = plan;
   const changed = project.change(t('fl.family.apply.undo'), (state) => {

@@ -37,7 +37,7 @@ import { groupKey } from './points.js';
 import { parcelArea, perimeter, areaWords, legalDescription } from './parcels.js';
 import { gridVolume } from './grading.js';
 import { sampleSurface } from './profile.js';
-import { writeLandXml } from './landxml.js';
+import { projectLandXml } from './landxml-project.js';
 import { UNITS, formatStation } from './units.js';
 import { t } from './i18n.js';
 
@@ -63,19 +63,8 @@ export function filterPoints(points, a) {
 
 /** The project as LandXML, as Export › LandXML writes it (civilcraft.js exportLandXml): points, the existing ground and the
  *  graded surface, alignments with their ground and design profiles, feature lines, the pipe network. */
-export function landXmlOf(p, { date } = {}) {
-  const s = p.state, r = p.eg();
-  const surfaces = [];
-  if (r.surface) surfaces.push({ name: s.surface.name || t('surface.eg'), desc: s.surface.desc || t('surface.eg'), surface: r.surface, breaklines: p.egBreaklines(), boundary: s.surface.boundary });
-  for (const x of p.otherSurfaces()) if (x.surface) surfaces.push({ name: x.name, desc: x.desc, surface: x.surface, breaklines: x.breaklines, boundary: x.boundary });   // Slice 3: the other surfaces a file brought
-  const g = p.graded();
-  if (g.surface) surfaces.push({ name: t('cv.lx.proposed'), desc: t('cv.lx.proposed.desc', { n: s.pads.length }), surface: g.surface });
-  return writeLandXml({
-    name: s.name, units: s.units, foot: s.foot, points: p.points, surfaces, crs: s.crs, ...(date ? { date } : {}),   // foot: Slice 2
-    alignments: s.alignments.map((a) => ({ name: a.name, alignment: p.alignment(a), eg: r.surface ? { name: s.surface.name || t('surface.eg'), pts: p.egProfile(a) } : null, profile: a.pvis.length >= 2 ? { name: p.designProfileName(a), profile: p.designProfile(a) } : null, more: p.otherProfiles(a), cant: a.rail?.on ? { plan: p.railPlan(a), rail: a.rail, speed: p.railAsm(a).rail.speed } : null })),   // cant: CV.1 2026-11-12
-    features: (s.features || []).filter((f) => !f.construction),   // 0.13 FX.800
-    networks: s.network ? [{ ...s.network, structures: s.network.structures.map((x) => { const i = p.networkCheck().structs.get(x.id); return { ...x, rimShown: i?.rim ?? null, sump: i?.sump ?? null }; }) }] : [],
-  });
+export function landXmlOf(project, { date } = {}) {
+  return projectLandXml(project, { date }).xml.string();
 }
 
 const PATH = { type: 'string', minLength: 1, maxLength: 4096, description: 'Studio: a file inside the folders the person allowed (Settings › CivilCraft › Assistants › Folders); without it the file downloads as the button would.' };
@@ -274,8 +263,9 @@ function moreTools(app, P, findAl) {
         const p = P();
         if (!p.points.length && !p.eg().surface && !p.state.alignments.length && !(p.state.features || []).length) throw new Error('The site has nothing to export yet.');
         if (a.path && !/\.xml$/i.test(a.path)) throw new Error('LandXML is written to a .xml file.');
-        const bytes = new TextEncoder().encode(landXmlOf(p));
-        return { bytes: bytes.length, ...(await out(bytes, stem(p) + '.xml', 'application/xml', a)) };
+        const { xml, warning } = projectLandXml(p);
+        const bytes = new TextEncoder().encode(xml.string());
+        return { bytes: bytes.length, ...(await out(bytes, stem(p) + '.xml', 'application/xml', a)), ...(warning ? { warning } : {}) };
       },
     },
     {

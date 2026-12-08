@@ -19,7 +19,7 @@
  *                   desc (crs.desc, the opened file's own; ground/local coordinates: the scale and base, so a reader knows they are not grid)>
  *   readLandXml(text, { fast = true, cut = null } = {}) → { units, linearUnit, foot, name, points, surfaces, alignments, networks, coordinateSystem, notes }
  *     foot        Slice 2: 'ft' (linearUnit foot) | 'ftUS' (USSurveyFoot) | null (metres, or a foot not named)
- *     coordinateSystem  null | { name, epsgCode (number | null), ogcWktCode (text | null), desc } (GIS: offered as the
+ *     coordinateSystem  null | { name, epsgCode (number | null), ogcWktCode (text | null), desc, ground?, invalid? } (GIS: offered as the
  *                       project's system when opened)
  *     sourceVertical?  { verticalDatum?, verticalCoordinateSystemName? }, unverified declarations from the source header
  *     surfaces    [{ name, desc, pts:[{x,y,z}|null], faces:[[i,j,k]], breaklines:[{name,pts}], boundary:[{x,y}]|null }]
@@ -53,6 +53,10 @@ const num = (v, d = 6) => {
   const s = (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toFixed(d);
   return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
 };
+// i18n-ignore: LandXML desc attribute (file content)
+export function landXmlGroundDescription(l) {
+  return l ? `Coordinates are ${l.rotation ? 'local (assumed)' : 'ground'} coordinates, not grid: grid = (${num(l.to[0], 4)}, ${num(l.to[1], 4)}) + ${num(l.scale, 10)} × rotate ${num(l.rotation, 8)}° × (point − (${num(l.from[0], 4)}, ${num(l.from[1], 4)}))` : '';
+}
 /** The <Spiral> element(s) of a spiral between two curves (alignment.js io 'cs'): see the writer. */
 function csSpirals(e) {
   const pieces = e.k1 * e.k2 < 0 ? [[0, e.k1 / (e.k1 - e.k2)], [e.k1 / (e.k1 - e.k2), 1]] : [[0, 1]];
@@ -104,12 +108,23 @@ export function cantXml({ name = '', plan, rail, units = 'm', speed = null, spee
   return L.join('\n');
 }
 
+function coordinateSystemXml({ name, epsgCode, ogcWktCode, desc }) {
+  return '  <CoordinateSystem' + (name ? ` name="${esc(name)}"` : '') + (epsgCode ? ` epsgCode="${esc(String(epsgCode))}"` : '')
+    + (ogcWktCode ? ` ogcWktCode="${esc(ogcWktCode)}"` : '') + (desc ? ` desc="${esc(desc)}"` : '') + '/>';
+}
+
 // i18n-ignore: the default <Project name> written into the file (file content)
 export function writeLandXml(o) { return writeLandXmlChunks(o).string(); }
 
 /** writeLandXml as TextChunks (PERF.26): the same lines, kept as parts so a file past V8's 512 MB string limit can be written: `.blob(type)`, `.pipe(write)`, `.parts`. */
-export function writeLandXmlChunks({ name = 'CivilCraft project', units = 'ft', foot = null, points = [], surfaces = [], alignments = [], networks = [], features = [], date = new Date(), crs = null }) {
-  const L = new TextChunks('\n');
+export function writeLandXmlChunks(options) {
+  const lines = new TextChunks('\n');
+  writeLandXmlLines(options, lines);
+  return lines.finish(true);
+}
+
+/** Write through the same line sink for download and the source-coordinate check. */
+export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', foot = null, points = [], surfaces = [], alignments = [], networks = [], features = [], date = new Date(), crs = null, sourceCoordinates = null }, L) {
   const pad = (x) => String(x).padStart(2, '0');
   const ds = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
   const ts = pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
@@ -120,13 +135,10 @@ export function writeLandXmlChunks({ name = 'CivilCraft project', units = 'ft', 
   else L.push(`    <Imperial areaUnit="squareFoot" linearUnit="${LANDXML_FOOT[footOf(units, crs, foot)]}" volumeUnit="cubicYard" temperatureUnit="fahrenheit" pressureUnit="inHG" diameterUnit="inch" angularUnit="decimal degrees" directionUnit="decimal degrees"/>`);   // Slice 2: the project's foot, international or US survey
   L.push('  </Units>');
   if (crs && crs.name) {   // GIS: the project's coordinate system (docs/GIS-SPEC.md §2)
-    const l = crs.local;
-    // i18n-ignore: LandXML desc attribute (file content)
-    const ground = l ? `Coordinates are ${l.rotation ? 'local (assumed)' : 'ground'} coordinates, not grid: grid = (${num(l.to[0], 4)}, ${num(l.to[1], 4)}) + ${num(l.scale, 10)} × rotate ${num(l.rotation, 8)}° × (point − (${num(l.from[0], 4)}, ${num(l.from[1], 4)}))` : '';
-    const desc = [crs.desc, ground].filter(Boolean).join(' ');   // crs.desc: the opened file's own note
+    const desc = [crs.desc, landXmlGroundDescription(crs.local)].filter(Boolean).join(' ');   // crs.desc: the opened file's own note
     const wkt = crs.code == null && /^(PROJCS|GEOGCS)\[/i.test(crs.proj4 || '') ? crs.proj4 : '';
-    L.push(`  <CoordinateSystem name="${esc(crs.name)}"` + (crs.code ? ` epsgCode="${esc(String(crs.code))}"` : '') + (wkt ? ` ogcWktCode="${esc(wkt)}"` : '') + (desc ? ` desc="${esc(desc)}"` : '') + '/>');
-  }
+    L.push(coordinateSystemXml({ name: crs.name, epsgCode: crs.code, ogcWktCode: wkt, desc }));
+  } else if (sourceCoordinates) L.push(coordinateSystemXml(sourceCoordinates));
   L.push(`  <Project name="${esc(name)}"/>`);
   L.push('  <Application name="CivilCraft" manufacturer="CadCraft" version="lab" manufacturerURL="https://getcadcraft.com"/>');
 
@@ -300,7 +312,6 @@ export function writeLandXmlChunks({ name = 'CivilCraft project', units = 'ft', 
     L.push('  </PlanFeatures>');
   }
   L.push('</LandXML>');
-  return L.finish(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -329,25 +340,48 @@ export function cleanTinVerticalSource(source) {
   return verticalNames(source, usable ? datum : '');
 }
 
+const GROUND_NUMBER = '(-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)';
+const GROUND_TRANSFORM = new RegExp('^Coordinates are (?:ground|local \\(assumed\\)) coordinates, not grid: grid = \\('
+  + GROUND_NUMBER + ', ' + GROUND_NUMBER + '\\) \\+ ' + GROUND_NUMBER + ' × rotate ' + GROUND_NUMBER
+  + '° × \\(point − \\(' + GROUND_NUMBER + ', ' + GROUND_NUMBER + '\\)\\)$', 'i');
+
+function cleanGroundSource(ground) {
+  if (!ground || typeof ground !== 'object' || Array.isArray(ground)) return null;
+  const cs = ground.coordinateSystem;
+  const desc = sourceText(cs?.desc, 500), values = desc.match(GROUND_TRANSFORM)?.slice(1).map(Number);
+  const name = sourceText(cs?.name, 200), code = cs?.epsgCode;
+  const epsgCode = Number.isInteger(code) && code >= 100 && code <= 999999 ? code : null;
+  const wkt = sourceText(cs?.ogcWktCode, 20000);
+  const ogcWktCode = /^(PROJCS|GEOGCS|PROJCRS|GEOGCRS|GEODCRS)\[/i.test(wkt) ? wkt : null;
+  const unit = sourceText(ground.linearUnit, 24), linearUnit = Object.hasOwn(METRES_PER, unit) ? unit : null;
+  const coordinateSystem = values?.every(Number.isFinite) && values[2] > 0.5 && values[2] < 2 && (name || epsgCode || ogcWktCode)
+    && (!cs.epsgCode || epsgCode) && (!cs.ogcWktCode || ogcWktCode) ? { name, epsgCode, ogcWktCode, desc } : null;
+  const fingerprint = coordinateSystem && linearUnit && typeof ground.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(ground.fingerprint) ? ground.fingerprint : null;
+  return { coordinateSystem, linearUnit, fingerprint };
+}
+
 /** Source history for a project. The file name and declarations are untrusted text. */
 export function cleanLandXmlSource(source) {
-  if (typeof source?.file !== 'string') return null;
-  const file = sourceText(source.file.split(/[\\/]/).pop(), 255);
-  if (!file || file === '.' || file === '..') return null;
-  const names = verticalNames(source, sourceText(source.verticalDatum, VERTICAL_NAME_LIMIT));
-  return names ? { file, ...names } : null;
+  const file = typeof source?.file === 'string' ? sourceText(source.file.split(/[\\/]/).pop(), 255) : '';
+  const named = file && file !== '.' && file !== '..';
+  const names = named ? verticalNames(source, sourceText(source.verticalDatum, VERTICAL_NAME_LIMIT)) : null;
+  const ground = cleanGroundSource(source?.ground);
+  return names || ground ? { ...(named ? { file } : {}), ...names, ...(ground ? { ground } : {}) } : null;
 }
 
 export function landXmlSourceNotes(source) {
   if (!source) return [];
-  const { file, verticalDatum, verticalCoordinateSystemName } = source;
+  const { file, verticalDatum, verticalCoordinateSystemName, ground } = source;
   const notes = [];
   if (verticalDatum) notes.push(t('cv.lx.source.datum', { file, name: verticalDatum }));
   if (verticalCoordinateSystemName) notes.push(t('cv.lx.source.verticalSystem', { file, name: verticalCoordinateSystemName }));
+  if (ground) notes.push(t('cv.lx.source.ground'));
   return notes;
 }
 
-const VERTICAL_NAMES = new Set(['verticalDatum', 'verticalCoordinateSystemName']);
+const VERTICAL_NAMES = ['verticalDatum', 'verticalCoordinateSystemName'];
+const SYSTEM_NAMES = ['name', 'projectedCoordinateSystemName', 'horizontalCoordinateSystemName'];
+const COORDINATE_ATTRS = new Set([...VERTICAL_NAMES, ...SYSTEM_NAMES, 'epsgCode', 'ogcWktCode', 'desc']);
 const LANDXML_NAMESPACE = /^http:\/\/www\.landxml\.org\/schema\/LandXML-1\.[012]$/;
 
 function headerNamespace(element, parentAttrs = null) {
@@ -359,10 +393,13 @@ function headerNamespace(element, parentAttrs = null) {
   return colon >= 0 && !ns ? null : ns;
 }
 
-function declaredVerticalNames(root) {
+function coordinateHeaders(root) {
   const ns = headerNamespace(root);
-  if (ns === null || (ns && !LANDXML_NAMESPACE.test(ns))) return null;
-  const headers = root.children.filter((el) => el.name === 'CoordinateSystem' && headerNamespace(el, root.rawAttrs) === ns);
+  if (ns === null || (ns && !LANDXML_NAMESPACE.test(ns))) return [];
+  return kids(root, 'CoordinateSystem').filter((el) => headerNamespace(el, root.rawAttrs) === ns);
+}
+
+function declaredVerticalNames(headers) {
   const names = {};
   // Each field is independent. Once two valid declarations disagree, omit that field.
   for (const field of VERTICAL_NAMES) {
@@ -381,10 +418,40 @@ function declaredVerticalNames(root) {
   return Object.keys(names).length ? names : null;
 }
 
+function horizontalDeclaration({ rawAttrs }) {
+  let invalid = false;
+  const attr = (key) => {
+    if (!Object.hasOwn(rawAttrs, key)) return '';
+    const value = decodeXmlAttribute(rawAttrs[key], { normalizeSpace: false });
+    if (value === null) invalid = true;
+    return value || '';
+  };
+  const epsg = attr('epsgCode').trim(), epsgCode = Number(epsg.match(/^(?:EPSG:)?(\d{3,6})$/i)?.[1]) || null;
+  const wkt = attr('ogcWktCode').trim(), ogcWktCode = wkt && wkt.length <= 20000 ? wkt : null;
+  const names = SYSTEM_NAMES.map(attr);
+  const name = (names.find(Boolean) || '').slice(0, 200);
+  const desc = attr('desc'), start = desc.search(/\bcoordinates\s+are\s+(?:ground|local)\b/i);
+  const ground = start < 0 ? '' : desc.slice(start).trim().slice(0, 500);
+  return { name, epsgCode, ogcWktCode, desc: desc.slice(0, 500), ground, invalid: invalid || !!((epsg && !epsgCode) || (wkt && !ogcWktCode)) };
+}
+
+function declaredHorizontalSystem(headers) {
+  if (!headers.length) return null;
+  const [first, ...rest] = headers.map(horizontalDeclaration);
+  const ground = first.ground || rest.find((d) => d.ground)?.ground;
+  const identified = (d) => d.name || d.epsgCode || d.ogcWktCode || d.ground;
+  const invalid = first.invalid || rest.some((d) => d.invalid || (identified(d)
+    && (d.epsgCode !== first.epsgCode || d.ogcWktCode !== first.ogcWktCode || d.ground !== first.ground
+      || (!first.epsgCode && !first.ogcWktCode && d.name !== first.name))));
+  if (!identified(first) && !invalid) return null;
+  const { name, epsgCode, ogcWktCode, desc } = first;
+  return { name, epsgCode, ogcWktCode, desc, ...(ground ? { ground } : {}), ...(invalid ? { invalid: true } : {}) };
+}
+
 export function readLandXml(text, { fast = true, cut: given = null } = {}) {
   // `given`: the lists already read (open-async.js readLandXmlListsAsync, in the Worker) and `text` the rest of the file as it gave it
   const cut = given || (fast ? cutLists(text) : null);   // null: no plain list in the file, or something odd: the tree reads everything, as before
-  const root = parseXml(cut ? cut.rest : text, { rawTopAttributes: VERTICAL_NAMES });
+  const root = parseXml(cut ? cut.rest : text, { rawTopAttributes: COORDINATE_ATTRS });
   const blockOf = (el) => { const a = cut && el.attrs.ccfast; if (!a) return null; const c = a.lastIndexOf(':'); return a.slice(0, c) === cut.tag ? cut.blocks[Number(a.slice(c + 1))] || null : null; };
   if (root.name !== 'LandXML') throw new Error(t('lx.err.root', { tag: '<' + root.name + '>' }));
   const notes = [], noted = new Set();
@@ -407,15 +474,9 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
   }
   out.name = kid(root, 'Project')?.attrs.name || '';
   // GIS: <CoordinateSystem> (untrusted; the page offers it as the project's system, docs/GIS-SPEC.md §2)
-  const csEl = kid(root, 'CoordinateSystem');
-  out.coordinateSystem = null;
-  if (csEl) {
-    const a = csEl.attrs, code = String(a.epsgCode || '').match(/^\s*(?:EPSG:)?(\d{3,6})\s*$/i);
-    const wkt = String(a.ogcWktCode || '').trim();
-    out.coordinateSystem = { name: String(a.name || a.projectedCoordinateSystemName || a.horizontalCoordinateSystemName || '').slice(0, 200), epsgCode: code ? Number(code[1]) : null, ogcWktCode: wkt && wkt.length <= 20000 ? wkt : null, desc: String(a.desc || '').slice(0, 500) };
-    if (!out.coordinateSystem.epsgCode && !out.coordinateSystem.ogcWktCode && !out.coordinateSystem.name) out.coordinateSystem = null;
-  }
-  const sourceVertical = declaredVerticalNames(root);
+  const headers = coordinateHeaders(root);
+  out.coordinateSystem = declaredHorizontalSystem(headers);
+  const sourceVertical = declaredVerticalNames(headers);
   if (sourceVertical) out.sourceVertical = sourceVertical;
 
   // points (CgPoints can nest)

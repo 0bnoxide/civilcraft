@@ -438,4 +438,129 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   near(afterBend.offsets[0][0].y, 2 - 9.9 / 10.1);
 }
 
+
+{
+  const parent = { ...file().features[0], pts: [xyz(0, 0), xyz(30, 0)] };
+  let p = open(file({ features: [parent, file().features[1]] }));
+  const square = { ...recipe, from: 4, to: 24, steps: [{ width: 4, mode: 'delta', value: 2 }] };
+  const ramp = { ...square, startTaper: 6.25, endTaper: 4.25 };
+  const original = p.previewGradingFamily('f1', square);
+  assert.equal(original.problem, null);
+  assert.deepEqual(p.previewGradingFamily('f1', { ...square, startTaper: 0, endTaper: 0 }), original);
+  assert.equal(p.applyGradingFamily(original).problem, null);
+  const untouched = stateOf(p), oldRun = p.gradingFamily('f1').run, tinId = oldRun.surface.id;
+
+  const preview = p.previewGradingFamily('f1', ramp);
+  assert.equal(preview.problem, null);
+  assert.deepEqual(preview.offsets[0][0], xyz(4, 0), 'the start taper narrows to the held toe');
+  assert.deepEqual(preview.offsets[0].at(-1), xyz(24, 0), 'the end taper narrows to the held toe');
+  assert.deepEqual(preview.ties[0].point, xyz(4, 0));
+  assert.deepEqual(preview.ties.at(-1).point, xyz(24, 0));
+  for (const [i, tie] of preview.ties.entries()) {
+    const factor = Math.min(1, (tie.station - 4) / 6.25, (24 - tie.station) / 4.25);
+    near(preview.offsets[0][i].y, -4 * factor);
+    near(preview.offsets[0][i].z, 100 + 2 * factor);
+    near(tie.point.y, -8 * factor);
+    near(tie.point.z, 100);
+  }
+  assert.ok(preview.ties.some((t) => t.station === 10.25));
+  assert.ok(preview.ties.some((t) => t.station === 19.75));
+  assert.deepEqual(stateOf(p), untouched);
+  assert.equal(p.applyGradingFamily(preview).problem, 'measuring', 'tapered Apply needs the ground comparison');
+  const takeoff = await preview.takeoff();
+  assert.equal(takeoff.problem, null);
+  // Both tapered cross-sections scale as factor squared. At full width the fill area is
+  // (4 * 2 / 2) + (4 * 2 / 2) = 8, over 9.5 full units plus (6.25 + 4.25) / 3 taper units.
+  near(takeoff.fill, 104);
+  near(takeoff.cut, 0);
+  near(takeoff.coveredArea, 118);
+  assert.deepEqual(stateOf(p), untouched, 'the takeoff is read-only');
+
+  assert.equal(p.applyGradingFamily(preview).problem, null);
+  const run = p.gradingFamily('f1').run;
+  assert.equal(run.surface.id, tinId);
+  assert.deepEqual(run.offsets.map((x) => x.id), oldRun.offsets.map((x) => x.id));
+  assert.equal(run.daylight.id, oldRun.daylight.id);
+  assert.deepEqual(p.state.features.slice(0, 2), untouched.features.slice(0, 2));
+  assert.deepEqual(p.state.surface, untouched.surface);
+  const z = (x, y) => p.otherSurfaces(tinId)[0].surface.elevationAt(x, y);
+  near(z(4, 0), 100);
+  near(z(10.25, -4), 102);
+  assert.equal(z(4.25, -2), null);
+  p.undo();
+  near(z(4.25, -2), 101);
+  p.redo();
+  assert.equal(z(4.25, -2), null);
+
+  p = open(saved(p));
+  assert.deepEqual(p.gradingFamily('f1').recipe, ramp);
+  assert.deepEqual(p.gradingFamily('f1').run, run);
+  const repeat = p.previewGradingFamily('f1', ramp);
+  assert.equal((await repeat.takeoff()).problem, null);
+  assert.equal(p.applyGradingFamily(repeat).changed, false);
+  assert.equal(p.state.moreSurfaces.length, 2);
+  assert.equal(p.state.features.length, 4);
+
+  const regenerate = { ...ramp, startTaper: 8 };
+  assert.equal(p.saveGradingFamily('f1', regenerate).problem, null);
+  assert.deepEqual(p.gradingFamily('f1').run, run);
+  const later = p.previewGradingFamily('f1', regenerate);
+  near((await later.takeoff()).fill, 8 * (20 - (8 + 4.25) * 2 / 3));
+  assert.equal(p.applyGradingFamily(later).problem, null);
+  assert.equal(p.gradingFamily('f1').run.surface.id, tinId);
+
+  // Mirror the section, reverse the rise, and taper only the end.
+  const cut = p.previewGradingFamily('f1', { ...square, side: -1, endTaper: 6, steps: [{ width: 4, mode: 'slope', value: -50 }] });
+  assert.equal(cut.problem, null);
+  near(cut.offsets[0][0].y, 4);
+  assert.deepEqual(cut.offsets[0].at(-1), xyz(24, 0));
+  const cutReport = await cut.takeoff();
+  assert.equal(cutReport.problem, null);
+  near(cutReport.cut, 8 * (14 + 6 / 3));
+  near(cutReport.fill, 0);
+}
+
+{
+  const parent = { ...file().features[0], pts: [xyz(0, 0), xyz(30, 0)] };
+  const p = open(file({ features: [parent] }));
+  const good = { ...recipe, from: 4, to: 24, startTaper: 6.25 };
+  for (const lengths of [{ startTaper: -1 }, { endTaper: NaN }, { startTaper: 21 }, { startTaper: 12, endTaper: 9 }]) {
+    assert.equal(p.previewGradingFamily('f1', { ...good, ...lengths }).problem, 'taper');
+    assert.equal(p.saveGradingFamily('f1', { ...good, ...lengths }).problem, 'taper');
+  }
+  const missedTip = open(file({ features: [parent], surface: { name: 'Starts too late', tin: ground([4.1, 45]) } }));
+  const failed = missedTip.previewGradingFamily('f1', good);
+  assert.equal(failed.problem, 'taper-ground');
+  assert.equal(failed.tin, null);
+  assert.equal(missedTip.applyGradingFamily(failed).problem, 'taper-ground');
+  assert.equal(missedTip.state.moreSurfaces.length, 1);
+
+  const highToe = open(file({ features: [{ ...parent, pts: [xyz(0, 0, 101), xyz(30, 0, 101)] }] }));
+  const high = highToe.previewGradingFamily('f1', good);
+  assert.equal(high.problem, 'taper-ground', 'the tip cannot change the held parent or leave a step to EG');
+  assert.deepEqual(highToe.state.features[0].pts, [xyz(0, 0, 101), xyz(30, 0, 101)]);
+
+  const step = [{ width: 4, mode: 'delta', value: 2 }];
+  const hole = ground([-15, 5.52, 5.54, 45], [-30, -1.8, -1.78, 30], () => 100, (x, y) => x === 1 && y === 1);
+  const gapped = open(file({ features: [parent], surface: { name: 'Gap inside the taper', tin: hole } }));
+  const incomplete = gapped.previewGradingFamily('f1', { ...good, steps: step });
+  assert.ok(incomplete.ties.every((t) => t.point), 'the NoData hole lies between successful rays');
+  assert.equal(incomplete.problem, 'coverage');
+  assert.equal(gapped.applyGradingFamily(incomplete).problem, 'coverage');
+
+  const repeated = ground();
+  repeated.faces.push(repeated.faces[0].slice());
+  const overlapping = open(file({ features: [parent], surface: { name: 'Overlapping ground faces', tin: repeated } }));
+  const invalid = overlapping.previewGradingFamily('f1', { ...good, steps: step });
+  assert.equal(invalid.problem, null, 'the exact comparison guards invalid faces even with complete daylight');
+  assert.equal((await invalid.takeoff()).problem, 'taper-volume');
+  assert.equal(overlapping.applyGradingFamily(invalid).problem, 'taper-volume');
+  assert.equal(overlapping.undoStack.length, 0);
+
+  const beforeSave = p.previewGradingFamily('f1', good);
+  assert.equal(p.saveGradingFamily('f1', good).problem, null);
+  assert.equal((await beforeSave.takeoff()).problem, 'stale');
+  assert.equal(p.applyGradingFamily(beforeSave).problem, 'stale');
+}
+
 console.log('Saved grading families: deterministic preview, signed offsets, exact ties, NoData, apply, ownership, undo and reopen passed.');

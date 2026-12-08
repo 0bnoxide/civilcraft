@@ -18,7 +18,7 @@ import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
 import { readCivilIfc, applyIfcImport, sameTin, groundTin } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
-import { Project, MAX_MORE_PROFILES } from './project.js';
+import { Project, cleanGroundSurfaceName, MAX_MORE_PROFILES } from './project.js';
 import { MAX_EXTRA } from './extra-surfaces.js';
 import { t } from './i18n.js';
 
@@ -99,9 +99,9 @@ export function installIfc(ctx) {
 
   /** The import dialog for a read file: an IFC (importFile) or a LandXML opened into a project with work (files-ui.js: r.lx =
    *  { linearUnit, cs }, its surfaces and alignments already in project units). `block`: why it cannot go into this project (Import
-   *  is off); `asNew`: opens the file as a new project instead (its button shows). */
-  function showImport(r, file, { notes: more = [], block = '', asNew = null } = {}) {
-    pending = { r, file, asNew };
+   *  is off); `asNew` opens the file as a new project. `validate` can give a refusal reason when Import is clicked. */
+  function showImport(r, file, { notes: more = [], block = '', asNew = null, validate = null } = {}) {
+    pending = { r, file, asNew, validate };
     $(inDlg, '[data-ifc-in-file]').textContent = file;
     $(inDlg, '[data-ifc-in-found]').textContent = r.lx ? t('lx.in.found', { al: r.alignments.length, surf: r.surfaces.length }) : t('ifc.in.found', { al: r.alignments.length, surf: r.surfaces.length, refs: r.refs.length, schema: r.schema });
     const sel = $(inDlg, '[data-ifc-in-eg]'), hasEg = !!ctx.project().eg().surface && !r.fresh;
@@ -112,7 +112,8 @@ export function installIfc(ctx) {
     $(inDlg, '[data-ifc-in-refs]').checked = true;
     $(inDlg, '[data-ifc-in-refsbox]').hidden = !!r.lx;   // a LandXML file has no other elements
     // the project's existing ground never updates from a file of the same name: said here, where it can be chosen
-    const p = ctx.project(), egName = p.state.surface.name, egFile = hasEg ? r.surfaces.find((s) => s.name.slice(0, 120) === egName) : null;
+    const p = ctx.project(), egName = p.state.surface.name, egKey = cleanGroundSurfaceName(egName);
+    const egFile = hasEg ? r.surfaces.find((s) => s.faces.length && cleanGroundSurfaceName(s.name) === egKey) : null;
     const notes = [...(block ? [block] : []), ...(egFile && !sameTin(egFile, groundTin(p)) ? [t('ifc.in.eg.differs', { name: egName })] : []), ...more, ...r.notes];
     $(inDlg, '[data-ifc-in-notes]').replaceChildren(...notes.slice(0, 12).map((n) => Object.assign(document.createElement('li'), { textContent: n })));
     $(inDlg, '[data-ifc-in-ok]').disabled = !!block;
@@ -122,9 +123,11 @@ export function installIfc(ctx) {
   }
 
   async function apply() {
-    const { r, file } = pending || {};
+    const { r, file, validate } = pending || {};
     inDlg.close();
     if (!r) return;
+    const problem = validate?.();
+    if (problem) { ctx.say(problem); return; }
     if (r.fresh) {
       if (!(await ctx.confirmDiscard())) return;
       const np = new Project();
@@ -156,6 +159,7 @@ export function installIfc(ctx) {
     ctx.say((r.lx ? t('lx.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '' }) : t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs }))
       + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_EXTRA }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
       + (res.updated.length ? ' ' + t('ifc.in.updated', { names: quoted(res.updated) }) : '') + (res.families ? ' ' + t('ifc.in.families', { n: res.families, count: res.families }) : '')   // same name, other geometry
+      + (res.ambiguous.length ? ' ' + t('ifc.in.ambiguous', { names: quoted(res.ambiguous) }) : '')
       + (res.same.length ? ' ' + t('ifc.in.same', { names: quoted(res.same) }) : '') + (res.egDiff ? ' ' + t('ifc.in.egdiff', { name: res.egDiff }) : '')
       + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '') + (res.big?.length ? ' ' + t('ifc.in.big', { names: quoted(res.big) }) : '')
       + (res.alMoved.length ? ' ' + t('in.al.moved', { names: quoted(res.alMoved) }) : '') + (res.alProfiles.length ? ' ' + t('in.al.profile', { names: quoted(res.alProfiles) }) : '')   // option B: same-name alignments
@@ -178,7 +182,7 @@ export function installIfc(ctx) {
     if (e.target.closest('[data-close]')) { pending = null; inDlg.close(); } else if (e.target.closest('[data-ifc-in-ok]')) apply();
     else if (e.target.closest('[data-ifc-in-new]')) { const go = pending?.asNew; pending = null; inDlg.close(); go?.(); }
   });
-  inDlg.addEventListener('close', () => ctx.refocus());
+  inDlg.addEventListener('close', () => { if (!inDlg.open) pending = null; ctx.refocus(); });
   /** The project as IFC without the dialog: the schema asked for, else the one last chosen here, else IFC 4.3. Same writer and download as the dialog's button. */
   async function exportNow(schema = null) {
     model = civilIfcModel(ctx.project(), { species: ctx.species?.() || null });
