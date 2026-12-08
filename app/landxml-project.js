@@ -27,7 +27,7 @@ function landXmlProjectOptions(project, includeWater) {
   const alignments = s.alignments.map((a) => ({
     name: a.name, alignment: project.alignment(a), eg: eg ? { name: s.surface.name || t('surface.eg'), pts: project.egProfile(a) } : null,
     profile: a.pvis.length >= 2 ? { name: project.designProfileName(a), profile: project.designProfile(a) } : null, more: project.otherProfiles(a),
-    cant: a.rail?.on ? { plan: project.railPlan(a), rail: project.railAsm(a).rail.speed } : null,
+    cant: a.rail?.on ? { plan: project.railPlan(a), rail: a.rail, speed: project.railAsm(a).rail.speed } : null,
   }));
   const foot = footOf(s.units, s.crs, s.foot);
   return { name: s.name, units: s.units, foot, crs: s.crs, points: project.points, surfaces, alignments, networks, features: s.features || [] };

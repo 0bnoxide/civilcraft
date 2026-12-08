@@ -262,6 +262,27 @@ test('a validated WKT-only ground declaration survives both exporters', async ()
   }
 });
 
+test('both exporters keep the rail gauge, pivot, cant, and design speed', async () => {
+  const { project } = Project.fromJSON({
+    format: 'civilcraft-project', version: 1, units: 'm',
+    alignments: [{
+      id: 'a1', name: 'Synthetic rail', start: 0, pvis: [],
+      pis: [
+        { x: 0, y: 0 }, { x: 300, y: 0, r: 400, ls1: 80, ls2: 80, tr: 'bloss', cant: 110 },
+        { x: 300 + 300 * Math.cos(0.7), y: 300 * Math.sin(0.7) },
+      ],
+      rail: { on: true, gauge: 1520, pivot: 'centre' }, design: { speed: 100, unit: 'km/h' },
+    }],
+  });
+  for (const { xml } of Object.values(await harness(project).outputs())) {
+    const [alignment] = readLandXml(xml).alignments;
+    assert.equal(alignment.cant.gauge, 1520);
+    assert.equal(alignment.cant.pivot, 'centre');
+    assert.equal(alignment.cant.speed, 100);
+    assert.equal(alignment.pis.find((p) => p.r > 0).cant, 110);
+  }
+});
+
 for (const [name, cs] of [['unlabeled', null], ['compatible grid', grid]]) {
   test(name + ' keeps the ordinary Open, paired reopen and export behavior', async () => {
     const h = harness();
