@@ -245,9 +245,11 @@ export function crsFromLandXmlForOpen(cs) {
   if (cs.invalid) return unresolved;
   const epsg = cs.epsgCode ? crsFromLandXml({ epsgCode: cs.epsgCode }) : null;
   if (epsg && !epsg.crs) return epsg;
-  const wkt = cs.ogcWktCode ? crsFromLandXml({ ogcWktCode: cs.ogcWktCode }) : null;
-  if (wkt && (!wkt.crs || (epsg && !sameGridCrs(epsg.crs, wkt.crs)))) return unresolved;
-  return epsg || wkt || crsFromLandXml(cs);
+  if (!cs.ogcWktCode) return epsg || crsFromLandXml(cs);
+  try {
+    const { crs } = crsFromPrj(cs.ogcWktCode, { verifyAuthority: true });
+    return epsg ? (sameGridCrs(epsg.crs, crs) ? epsg : unresolved) : { crs, why: '' };
+  } catch { return unresolved; }
 }
 
 /** Import what readGisFiles found into the project as one undo step (the page's Import button and the test).

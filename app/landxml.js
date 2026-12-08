@@ -344,7 +344,9 @@ export function landXmlSourceNotes(source) {
   return notes;
 }
 
-const VERTICAL_NAMES = new Set(['verticalDatum', 'verticalCoordinateSystemName']);
+const VERTICAL_NAMES = ['verticalDatum', 'verticalCoordinateSystemName'];
+const SYSTEM_NAMES = ['name', 'projectedCoordinateSystemName', 'horizontalCoordinateSystemName'];
+const COORDINATE_ATTRS = new Set([...VERTICAL_NAMES, ...SYSTEM_NAMES, 'epsgCode', 'ogcWktCode', 'desc']);
 const LANDXML_NAMESPACE = /^http:\/\/www\.landxml\.org\/schema\/LandXML-1\.[012]$/;
 
 function headerNamespace(element, parentAttrs = null) {
@@ -356,10 +358,13 @@ function headerNamespace(element, parentAttrs = null) {
   return colon >= 0 && !ns ? null : ns;
 }
 
-function declaredVerticalNames(root) {
+function coordinateHeaders(root) {
   const ns = headerNamespace(root);
-  if (ns === null || (ns && !LANDXML_NAMESPACE.test(ns))) return null;
-  const headers = root.children.filter((el) => el.name === 'CoordinateSystem' && headerNamespace(el, root.rawAttrs) === ns);
+  if (ns === null || (ns && !LANDXML_NAMESPACE.test(ns))) return [];
+  return kids(root, 'CoordinateSystem').filter((el) => headerNamespace(el, root.rawAttrs) === ns);
+}
+
+function declaredVerticalNames(headers) {
   const names = {};
   // Each field is independent. Once two valid declarations disagree, omit that field.
   for (const field of VERTICAL_NAMES) {
@@ -378,10 +383,40 @@ function declaredVerticalNames(root) {
   return Object.keys(names).length ? names : null;
 }
 
+function horizontalDeclaration({ rawAttrs }) {
+  let invalid = false;
+  const attr = (key) => {
+    if (!Object.hasOwn(rawAttrs, key)) return '';
+    const value = decodeXmlAttribute(rawAttrs[key], { normalizeSpace: false });
+    if (value === null) invalid = true;
+    return value || '';
+  };
+  const epsg = attr('epsgCode').trim(), epsgCode = Number(epsg.match(/^(?:EPSG:)?(\d{3,6})$/i)?.[1]) || null;
+  const wkt = attr('ogcWktCode').trim(), ogcWktCode = wkt && wkt.length <= 20000 ? wkt : null;
+  const names = SYSTEM_NAMES.map(attr);
+  const name = (names.find(Boolean) || '').slice(0, 200);
+  const desc = attr('desc'), start = desc.search(/\bcoordinates\s+are\s+(?:ground|local)\b/i);
+  const ground = start < 0 ? '' : desc.slice(start).trim().slice(0, 500);
+  return { name, epsgCode, ogcWktCode, desc: desc.slice(0, 500), ground, invalid: invalid || !!((epsg && !epsgCode) || (wkt && !ogcWktCode)) };
+}
+
+function declaredHorizontalSystem(headers) {
+  if (!headers.length) return null;
+  const [first, ...rest] = headers.map(horizontalDeclaration);
+  const ground = first.ground || rest.find((d) => d.ground)?.ground;
+  const identified = (d) => d.name || d.epsgCode || d.ogcWktCode || d.ground;
+  const invalid = first.invalid || rest.some((d) => d.invalid || (identified(d)
+    && (d.epsgCode !== first.epsgCode || d.ogcWktCode !== first.ogcWktCode || d.ground !== first.ground
+      || (!first.epsgCode && !first.ogcWktCode && d.name !== first.name))));
+  if (!identified(first) && !invalid) return null;
+  const { name, epsgCode, ogcWktCode, desc } = first;
+  return { name, epsgCode, ogcWktCode, desc, ...(ground ? { ground } : {}), ...(invalid ? { invalid: true } : {}) };
+}
+
 export function readLandXml(text, { fast = true, cut: given = null } = {}) {
   // `given`: the lists already read (open-async.js readLandXmlListsAsync, in the Worker) and `text` the rest of the file as it gave it
   const cut = given || (fast ? cutLists(text) : null);   // null: no plain list in the file, or something odd: the tree reads everything, as before
-  const root = parseXml(cut ? cut.rest : text, { rawTopAttributes: VERTICAL_NAMES });
+  const root = parseXml(cut ? cut.rest : text, { rawTopAttributes: COORDINATE_ATTRS });
   const blockOf = (el) => { const a = cut && el.attrs.ccfast; if (!a) return null; const c = a.lastIndexOf(':'); return a.slice(0, c) === cut.tag ? cut.blocks[Number(a.slice(c + 1))] || null : null; };
   if (root.name !== 'LandXML') throw new Error(t('lx.err.root', { tag: '<' + root.name + '>' }));
   const notes = [];
@@ -400,23 +435,9 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
   }
   out.name = kid(root, 'Project')?.attrs.name || '';
   // GIS: <CoordinateSystem> (untrusted; the page offers it as the project's system, docs/GIS-SPEC.md §2)
-  const headers = kids(root, 'CoordinateSystem');
-  out.coordinateSystem = null;
-  if (headers.length) {
-    const a = headers[0].attrs, epsg = String(a.epsgCode || '').trim();
-    const epsgCode = Number(epsg.match(/^(?:EPSG:)?(\d{3,6})$/i)?.[1]) || null;
-    const wkt = String(a.ogcWktCode || '').trim(), ogcWktCode = wkt && wkt.length <= 20000 ? wkt : null;
-    const name = String(a.name || a.projectedCoordinateSystemName || a.horizontalCoordinateSystemName || '').slice(0, 200);
-    const ground = headers.map(({ attrs }) => {
-      const desc = String(attrs.desc || ''), start = desc.search(/\bcoordinates\s+are\s+(?:ground|local)\b/i);
-      return start < 0 ? '' : desc.slice(start).trim().slice(0, 500);
-    }).find(Boolean);
-    const invalid = headers.length > 1 || (epsg && !epsgCode) || (wkt && !ogcWktCode);
-    if (epsgCode || ogcWktCode || name || ground || invalid) {
-      out.coordinateSystem = { name, epsgCode, ogcWktCode, desc: String(a.desc || '').slice(0, 500), ...(ground ? { ground } : {}), ...(invalid ? { invalid: true } : {}) };
-    }
-  }
-  const sourceVertical = declaredVerticalNames(root);
+  const headers = coordinateHeaders(root);
+  out.coordinateSystem = declaredHorizontalSystem(headers);
+  const sourceVertical = declaredVerticalNames(headers);
   if (sourceVertical) out.sourceVertical = sourceVertical;
 
   // points (CgPoints can nest)

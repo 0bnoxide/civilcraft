@@ -76,7 +76,13 @@ const xmlFor = (crs, withPoints = true) => writeLandXml({ name: 'Synthetic surve
 const groundNote = I18N.t('cv.lx.crs.ground');
 const fileName = 'synthetic.landxml';
 const wkts = JSON.parse(fs.readFileSync(path.join(app, 'crs-wkt.json'), 'utf8'));
-const withWkt = (xml, code) => xml.replace('<CoordinateSystem ', '<CoordinateSystem ogcWktCode="' + wkts[code].replaceAll('"', '&quot;') + '" ');
+const withWkt = (xml, wkt) => xml.replace('<CoordinateSystem ', '<CoordinateSystem ogcWktCode="' + wkt.replaceAll('"', '&quot;') + '" ');
+const claimed2256 = (wkt) => wkt.slice(0, -1) + ',AUTHORITY["EPSG","2256"]]';
+const malformedWkt = 'PROJCS[broken,AUTHORITY["EPSG","2256"]]';
+const conflictingGrid = (xml) => xml.replace('<CoordinateSystem ', '<CoordinateSystem epsgCode="2227"/><CoordinateSystem ');
+const vendorHeader = (xml) => xml.replace('<CoordinateSystem ', '<v:CoordinateSystem xmlns:v="urn:vendor" epsgCode="2227"/><CoordinateSystem ');
+const vendorDesc = (xml) => xml.replace(/(<CoordinateSystem[^>]+)\/>/, '$1 xmlns:v="urn:vendor" v:desc="Vendor reference"/>');
+const repeatedDesc = (xml) => xml.replace(/(<CoordinateSystem[^>]+)\/>/, '$1 desc="Vendor reference"/>');
 const doubleHeader = (xml) => xml.replace('<CoordinateSystem ', '<CoordinateSystem epsgCode="2256"/><CoordinateSystem ');
 const malformedEpsg = (xml) => xml.replace('epsgCode="2256"', 'epsgCode="unreadable"');
 const spacedGround = (xml) => xml.replace('Coordinates are ground', 'Coordinates are  ground');
@@ -110,6 +116,7 @@ for (const [kind, xml] of [
   ['writer ground', xmlFor(ground)],
   ['explicit ground in a second header', doubleHeader(xmlFor(ground))],
   ['explicit ground with extra whitespace', spacedGround(xmlFor(ground))],
+  ['unqualified ground description beside a qualified attribute', vendorDesc(xmlFor(ground))],
   ['writer local after a long description', xmlFor({ ...ground, local: { ...local, rotation: 0.25 }, desc: 'a'.repeat(500) })],
   ['ground with no base identifier', xmlFor(ground).replace(/<CoordinateSystem[^>]+>/, '<CoordinateSystem desc="Coordinates are local. Details unavailable."/>')],
 ]) {
@@ -124,7 +131,11 @@ for (const [kind, xml] of [
 }
 
 for (const [kind, xml, note] of [
-  ['EPSG conflicting with WKT', withWkt(xmlFor(grid), 4326), /identifiers are incomplete or disagree/],
+  ['EPSG conflicting with WKT', withWkt(xmlFor(grid), wkts[4326]), /identifiers are incomplete or disagree/],
+  ['WKT grid contradicts its own authority', withWkt(xmlFor(grid), claimed2256(wkts[2227])), /identifiers are incomplete or disagree/],
+  ['unparseable WKT claiming a known EPSG', withWkt(xmlFor(grid), malformedWkt), /identifiers are incomplete or disagree/],
+  ['conflicting grid headers', conflictingGrid(xmlFor(grid)), /no usable horizontal coordinate system/],
+  ['ambiguous repeated description', repeatedDesc(xmlFor(ground)), /no usable horizontal coordinate system/],
   ['malformed EPSG with a catalog name', malformedEpsg(xmlFor(grid)), /no usable horizontal coordinate system/],
   ['unknown EPSG with a catalog name', xmlFor({ ...grid, code: 999999 }), /EPSG:999999/],
 ]) {
@@ -144,15 +155,21 @@ const unverified = (crs) => I18N.t('lx.in.crs.unverified', { file: fileName, crs
 for (const [kind, target, source, expectedBlock, expectedNote, editXml = (xml) => xml, targetFoot = 'ft'] of [
   ['known grid to grid', grid, grid, ''],
   ['known grid to unspecified project', null, grid, '', I18N.t('lx.in.crs.project')],
-  ['consistent explicit EPSG and WKT', grid, grid, '', null, (xml) => withWkt(xml, 2256)],
+  ['consistent explicit EPSG and WKT', grid, grid, '', null, (xml) => withWkt(xml, claimed2256(wkts[2256]))],
+  ['known grid with a foreign header', grid, grid, '', null, vendorHeader],
+  ['conflicting grid headers', grid, grid, unverified('EPSG:2227'), null, conflictingGrid],
+  ['WKT grid contradicts its authority', grid, grid, unverified('EPSG:2256'), null, (xml) => withWkt(xml, claimed2256(wkts[2227]))],
+  ['unparseable WKT claiming a known EPSG', grid, grid, unverified('EPSG:2256'), null, (xml) => withWkt(xml, malformedWkt)],
+  ['ground description alongside foreign attribute', grid, ground, I18N.t('lx.in.crs.ground', { file: fileName, crs: grid.name }), null, vendorDesc],
+  ['ambiguous repeated description', grid, ground, unverified('EPSG:2256'), null, repeatedDesc],
   ['same declared local frame', ground, ground, '', localPrecision],
   ['different scales round to the same LandXML declaration', { ...grid, local: farLocal }, { ...grid, local: { ...farLocal, scale: 1.000000000049 } }, '', localPrecision],
   ['different base projection with the same EPSG and local parameters', { ...ground, proj4: ground.proj4.replace('599999.9999976', '600002') }, ground, localMismatch],
   ['matching local parameters with inferred units', ground, ground, localMismatch, null, (xml) => xml.replace(/<Units>[\s\S]*?<\/Units>/, ''), 'ftUS'],
   ['explicit ground in a second header', grid, ground, unverified('EPSG:2256'), null, doubleHeader],
   ['invalid EPSG with a catalog name', grid, grid, unverified(grid.name), null, malformedEpsg],
-  ['contradictory WKT on matching ground declaration', ground, ground, unverified('EPSG:2256'), null, (xml) => withWkt(xml, 4326)],
-  ['contradictory WKT with no target frame', null, grid, unverified('EPSG:2256'), null, (xml) => withWkt(xml, 4326)],
+  ['contradictory WKT on matching ground declaration', ground, ground, unverified('EPSG:2256'), null, (xml) => withWkt(xml, wkts[4326])],
+  ['contradictory WKT with no target frame', null, grid, unverified('EPSG:2256'), null, (xml) => withWkt(xml, wkts[4326])],
   ['ground to grid with the same EPSG', grid, ground, I18N.t('lx.in.crs.ground', { file: fileName, crs: grid.name })],
   ['grid to ground with the same EPSG', ground, grid, I18N.t('lx.in.crs.grid', { file: fileName, crs: grid.name })],
   ['ground with no established target frame', null, ground, localMismatch],

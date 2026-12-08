@@ -272,9 +272,8 @@ test('source attributes normalize literal XML whitespace before decoding referen
 
 test('top-level headers contribute only unambiguous vertical fields', async () => {
   const h = await openHarness();
-  const secondCrs = 'name="NAD83 / UTM zone 14N" epsgCode="26914"';
   const withHeaders = (first, ...rest) => xmlOf(first).replace('<Project ',
-    rest.map((attrs) => '<CoordinateSystem ' + secondCrs + ' ' + attrs + '/>\n').join('') + '<Project ');
+    rest.map((attrs) => '<CoordinateSystem ' + horizontal + ' ' + attrs + '/>\n').join('') + '<Project ');
   const conflict = 'verticalDatum="NGVD29" verticalCoordinateSystemName="NGVD29 height"';
   const sameHeightSystem = 'verticalDatum="NGVD29" verticalCoordinateSystemName="NAVD88 height"';
   const heightOnly = 'verticalCoordinateSystemName="NAVD88 height"';
@@ -294,7 +293,7 @@ test('top-level headers contribute only unambiguous vertical fields', async () =
     exactPoints(h.ctx.project.points);
   }
 
-  const firstHasNoHorizontal = xmlOf(declaration, secondCrs).replace('<CoordinateSystem ', '<CoordinateSystem/>\n<CoordinateSystem ');
+  const firstHasNoHorizontal = xmlOf(declaration).replace('<CoordinateSystem ', '<CoordinateSystem/>\n<CoordinateSystem ');
   const priorOffers = h.offers.length;
   await h.open(firstHasNoHorizontal);
   assert.deepEqual(h.ctx.project.toJSON().landXmlSource, sourceRecord);
