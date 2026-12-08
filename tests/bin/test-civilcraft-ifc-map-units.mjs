@@ -219,8 +219,9 @@ test('the IFC preview ignores a matching ground name when the surface has no usa
   };
   const model = civilIfcModel(project), [ground] = model.surfaces;
   // The first two vertices weld together on import.
-  const thin = { ...ground, id: 'thin', name: 'Ground\tBench',
-    pts: [{ x: 2000, y: 9000, z: 34 }, { x: 2000.0000002, y: 9000, z: 34 }, { x: 2000, y: 9010, z: 34 }] };
+  // pts and faces, not the ground's mesh (the writer prefers a mesh)
+  const thin = { key: ground.key, id: 'thin', name: 'Ground\tBench',
+    pts: [{ x: 2000, y: 9000, z: 34 }, { x: 2000.0000002, y: 9000, z: 34 }, { x: 2000, y: 9010, z: 34 }], faces: [[0, 1, 2]] };
   const source = writeCivilIfc({ ...model, surfaces: [thin, ground] }, { schema: 'IFC4X3_ADD2' }).text;
   const { readCivilIfc } = await load('ifc-civil-read.js');
   const parsed = readCivilIfc(new TextEncoder().encode(source), { units: 'm' });

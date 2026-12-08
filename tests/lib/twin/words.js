@@ -114,7 +114,7 @@ export const WORDS = {
   'twin.m.err.point-missing': '{value} is not an item in the layout (use an item id, or id.out for leaving it).',
   'twin.m.noLayout': 'There is no layout to run yet.',
   // behaviours on imported CAD (TW.13)
-  'twin.bh.title': 'Behaviours on imported parts',
+  'twin.bh.title': 'Behaviors on imported parts',
   'twin.bh.intro': 'Give a face of an imported part a job: a conveyor surface, a joint, or a sensor. The part is not changed; the job is saved with the file and the run reads it. The conveyor test uses the load size and friction of Will the load ride?',
   'twin.bh.noParts': 'There is no imported part in the model yet. Import a STEP file, then come back.',
   'twin.bh.kind': 'Job', 'twin.bh.kind.conveyor': 'Conveyor surface', 'twin.bh.kind.joint': 'Joint', 'twin.bh.kind.sensor': 'Sensor',
@@ -138,6 +138,7 @@ export const WORDS = {
   'twin.bh.res.joint': 'Moving to {target} at {rate} per second takes {t} s{limit}.', 'twin.bh.res.jointLimit': '; stopped at the {which} limit, {value}',
   'twin.bh.res.sensor': 'A test load on the first conveyor surface breaks the beam at {on} s and clears it at {off} s.', 'twin.bh.res.sensorNone': 'A test load on the first conveyor surface never breaks the beam.',
   'twin.bh.outcome.arrived': 'arrived', 'twin.bh.outcome.stuck': 'stuck', 'twin.bh.outcome.fell': 'fell off', 'twin.bh.outcome.tipped': 'tipped',
+  'twin.bh.carries': 'Carries (move with this joint in the view)', 'twin.bh.carriesGone': 'A part it carried is no longer in the model; it is skipped until it comes back.',
   'twin.bh.flow': 'Material flow item', 'twin.bh.flowNone': '(none)', 'twin.bh.job.read': 'Material flow reads: {set}.',
   'twin.bh.job.why.off': 'Switched off: the flow item keeps its own numbers.', 'twin.bh.job.why.no-item': 'That item is not in the flow layout.', 'twin.bh.job.why.wrong-item': 'That kind of item cannot take this job.',
   'twin.bh.job.why.no-face': 'The part or face is not found: the flow item keeps its own numbers.', 'twin.bh.job.why.belt-not-a-job': 'The belt this sensor is on is not a conveyor job.', 'twin.bh.job.why.needs-plane': 'The sensor needs a flat face.',

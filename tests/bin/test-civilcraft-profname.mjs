@@ -1,115 +1,119 @@
 #!/usr/bin/env node
 /* SPDX-License-Identifier: Apache-2.0 */
-// Slice 3 (D4a): an alignment's design profile keeps the name its LandXML source gave it (ProfAlign name). It is stored on the
-// alignment (profName), saved in the project file, and written back on LandXML export; with no source name the export
-// still says "<alignment> design", and older project files are unchanged. Synthetic fixture inline.
+// Synthetic LandXML design profile names and geometry through the regular Open and Export bindings.
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
-const BUILD = arg('--build') || 'dev';
-const VERBOSE = process.argv.includes('--verbose');
-const APP = path.join(REPO, 'public_html/assets/apps/civilcraft', BUILD);
-const manifest = JSON.parse(fs.readFileSync(path.join(APP, 'manifest.json'), 'utf8'));
-registerHooks({
-  resolve(spec, ctx, next) {
-    const m = manifest.imports?.[spec];
-    if (m) return { url: pathToFileURL(path.join(REPO, 'public_html', m)).href, shortCircuit: true };
-    return next(spec, ctx);
-  },
-});
-const mod = (f) => import(pathToFileURL(path.join(APP, f)).href);
-const I18N = await mod('i18n.js');
-I18N.init({ strings: JSON.parse(fs.readFileSync(path.join(APP, 'lang/en.json'), 'utf8')) });
-const t = I18N.t;
-const LX = await mod('landxml.js'), PJ = await mod('project.js');
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public_html');
+const app = path.join(root, 'assets/apps/civilcraft/dev');
+const { imports } = JSON.parse(fs.readFileSync(path.join(app, 'manifest.json'), 'utf8'));
+registerHooks({ resolve(spec, ctx, next) {
+  return imports[spec] ? { url: pathToFileURL(path.join(root, imports[spec])).href, shortCircuit: true } : next(spec, ctx);
+} });
+const mod = (name) => import(pathToFileURL(path.join(app, name)).href);
+const { init, t } = await mod('i18n.js');
+init({ strings: JSON.parse(fs.readFileSync(path.join(app, 'lang/en.json'), 'utf8')) });
+const { mountFiles } = await mod('files-ui.js');
+const { Project } = await mod('project.js');
+const { readLandXml } = await mod('landxml.js');
+
+const para = '<PVI>0 3000</PVI><ParaCurve length="200">500 3010</ParaCurve><PVI>1000 3005</PVI>';
+const circle = '<PVI>0 100</PVI><CircCurve radius="1000" length="199.337305">500 150</CircCurve><PVI>1000 100</PVI>';
+function fixture(name, geom = para, secondProfile = '') {
+  const attr = name === null ? '' : ' name="' + name + '"';
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">' +
+    '<Units><Imperial areaUnit="squareFoot" linearUnit="USSurveyFoot" volumeUnit="cubicYard" temperatureUnit="fahrenheit" pressureUnit="inHG"/></Units>' +
+    '<Project name="Synthetic alignment"/><Alignments><Alignment name="CL-Main" length="1000" staStart="0">' +
+    '<CoordGeom><Line length="1000"><Start>800000 2000000</Start><End>801000 2000000</End></Line></CoordGeom>' +
+    '<Profile name="CL-Main"><ProfAlign' + attr + '>' + geom + '</ProfAlign>' + secondProfile +
+    '</Profile></Alignment></Alignments></LandXML>';
+}
+
+function openBindings() {
+  let exported;
+  const ctx = {
+    project: new Project(), view: { fit() {}, invalidateScene() {} }, say() {}, busy() {},
+    confirmDiscard: async () => true, refresh() {}, rebind() {}, eg: () => ({}), graded: () => ({}),
+    gisReg: { extents: [] }, fileHost: { download(blob) { exported = blob; } },
+  };
+  const files = mountFiles(ctx);
+  return {
+    ctx,
+    importXml: (xml) => files.openText(xml, 'synthetic.landxml'),
+    reopen: (json) => files.openText(JSON.stringify(json), 'synthetic.civilcraft.json'),
+    async exportXml() {
+      exported = null;
+      files.exportLandXml();
+      return exported.text();
+    },
+  };
+}
 
 let pass = 0, fail = 0;
-const ok = (c, m, x) => { if (c) { pass++; if (VERBOSE) console.log('  ok   ' + m); } else { fail++; console.log('  FAIL ' + m + (x !== undefined ? ' — ' + JSON.stringify(x).slice(0, 400) : '')); } };
-const section = (s) => console.log('\n== ' + s);
-const E0 = 2000000, N0 = 800000;
+const ok = (condition, message) => {
+  if (condition) pass++;
+  else { fail++; console.log('  FAIL ' + message); }
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const near = (a, b, tol = 1e-8) => Math.abs(a - b) < tol;
+const profiles = (xml) => readLandXml(xml).alignments[0].profiles;
 
-const fixture = (profName) => `<?xml version="1.0" encoding="UTF-8"?>
-<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
-  <Units><Imperial areaUnit="squareFoot" linearUnit="USSurveyFoot" volumeUnit="cubicYard" temperatureUnit="fahrenheit" pressureUnit="inHG" angularUnit="decimal degrees" directionUnit="decimal degrees"/></Units>
-  <Project name="S3"/>
-  <Alignments name="S3">
-    <Alignment name="CL-Main" length="1000" staStart="0">
-      <CoordGeom><Line staStart="0" length="1000"><Start>${N0} ${E0}</Start><End>${N0 + 1000} ${E0}</End></Line></CoordGeom>
-      <Profile name="CL-Main">
-        <ProfAlign${profName === null ? '' : ` name="${profName}"`}><PVI>0 3000</PVI><ParaCurve length="200">500 3010</ParaCurve><PVI>1000 3005</PVI></ProfAlign>
-      </Profile>
-    </Alignment>
-  </Alignments>
-</LandXML>`;
+const { ctx, importXml, reopen, exportXml } = openBindings();
+const first = () => ctx.project.state.alignments[0];
+await importXml(fixture('FG Design', para, '<ProfAlign name="Alternative"><PVI>0 15</PVI><PVI>1000 16</PVI></ProfAlign>'));
+ok(first().profName === 'FG Design', 'Open keeps the first design profile name');
+ok(ctx.lastReport?.includes(t('cv.lx.profiles.kept', { name: 'CL-Main', first: 'FG Design', n: 1 })), 'the other design profile is kept, and said');
+const projectFile = ctx.project.toJSON();
+ok(projectFile.alignments[0].profName === 'FG Design', 'the project file stores the name');
+await reopen(projectFile);
+ok(first().profName === 'FG Design', 'opening the project file restores the name');
+const out = profiles(await exportXml());
+ok(same(out.map((p) => p.name), ['FG Design', 'Alternative']), 'LandXML export and reimport keep both names, the first one first');
+ok(same(out[0].pvis, [{ sta: 0, z: 3000, L: 0 }, { sta: 500, z: 3010, L: 200 }, { sta: 1000, z: 3005, L: 0 }]), 'the parabolic profile geometry survives');
+ctx.project.change('rename', (s) => { s.alignments[0].name = 'CL-Renamed'; });
+ok(profiles(await exportXml())[0].name === 'FG Design', 'renaming the alignment leaves the imported profile name intact');
 
-/** What files-ui.js openLandXml keeps of an alignment's first design profile. */
-function open(d) {
-  const p = new PJ.Project();
-  p.state.units = d.units || 'ft';
-  if (p.state.units === 'ft' && d.foot) p.state.foot = d.foot;
-  for (const a of d.alignments) {
-    const prof = a.profiles[0];
-    p.state.alignments.push({ id: p.nextId('a'), name: a.name.slice(0, 120), start: a.start, pis: a.pis, pvis: prof ? prof.pvis : [], ...(prof ? { profName: prof.name.slice(0, 120) } : {}) });
-  }
-  return p;
+await importXml(fixture('FG &lt;Alt&gt; &amp; &quot;B&quot;'));
+const escaped = await exportXml();
+ok(escaped.includes('name="FG &lt;Alt&gt; &amp; &quot;B&quot;"'), 'the name is XML-escaped on export');
+ok(profiles(escaped)[0].name === 'FG <Alt> & "B"', 'the escaped name reads back');
+await importXml(fixture('N'.repeat(300)));
+await reopen(ctx.project.toJSON());
+ok(first().profName === 'N'.repeat(120), 'the persisted name is limited to 120 characters');
+
+await importXml(fixture(null));
+ok(first().profName === t('lx.def.profile'), 'an unnamed ProfAlign keeps the existing LandXML reader default');
+const old = ctx.project.toJSON();
+delete old.alignments[0].profName;
+await reopen(old);
+ok(!Object.hasOwn(first(), 'profName'), 'older saved projects still have no retained name');
+ok(!Object.hasOwn(ctx.project.toJSON().alignments[0], 'profName'), 'saving an older alignment writes no name field');
+ok(profiles(await exportXml())[0].name === t('cv.lx.design', { name: 'CL-Main' }), 'a project without a retained name uses the usual export name');
+for (const bad of [42, { a: 1 }, '   ', '']) {
+  old.alignments[0].profName = bad;
+  await reopen(old);
+  ok(!Object.hasOwn(first(), 'profName'), 'invalid profile name ' + JSON.stringify(bad) + ' is ignored');
 }
-/** The export as files-ui.js exportLandXml composes it (alignments and design profiles). */
-const exportOf = (p) => LX.writeLandXml({ name: 'S3', units: p.state.units, foot: p.state.foot,
-  alignments: p.state.alignments.map((a) => ({ name: a.name, alignment: p.alignment(a), eg: null, profile: a.pvis.length >= 2 ? { name: p.designProfileName(a), profile: p.designProfile(a) } : null })) });
-const profAligns = (xml) => [...xml.matchAll(/<ProfAlign name="([^"]*)"/g)].map((m) => m[1]);
-const reopen = (p) => PJ.Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project;
+old.alignments[0].profName = ' FG\u0007Design ';
+await reopen(old);
+ok(first().profName === 'FG Design', 'saved profile names are trimmed and controls become spaces');
 
-try {
-  section('a named design profile: open, save, reopen, export, read again');
-  const d = LX.readLandXml(fixture('FG Design'));
-  ok(d.alignments[0]?.profiles[0]?.name === 'FG Design', 'read: the ProfAlign name', d.alignments[0]?.profiles?.map((x) => x.name));
-  const p = open(d);
-  ok(p.state.alignments[0].profName === 'FG Design', 'the alignment keeps it');
-  const json = JSON.parse(JSON.stringify(p.toJSON()));
-  ok(json.alignments[0].profName === 'FG Design', 'the project file says it', json.alignments[0].profName);
-  const back = reopen(p);
-  ok(back.state.alignments[0].profName === 'FG Design', 'and reads it back');
-  const out = exportOf(back);
-  ok(JSON.stringify(profAligns(out)) === JSON.stringify(['FG Design']), 'the export writes ProfAlign name="FG Design" (not "CL-Main design")', profAligns(out));
-  const again = LX.readLandXml(out);
-  const pv0 = d.alignments[0].profiles[0].pvis, pv1 = again.alignments[0]?.profiles[0]?.pvis || [];
-  ok(again.alignments[0]?.profiles[0]?.name === 'FG Design', 'reading the export gives the same name');
-  ok(pv1.length === pv0.length && pv1.every((v, i) => Math.abs(v.sta - pv0[i].sta) < 1e-9 && Math.abs(v.z - pv0[i].z) < 1e-9 && Math.abs(v.L - pv0[i].L) < 1e-9), 'and the same PVIs', pv1);
+await importXml(fixture('FG &amp; Crest', circle));
+ok(first().pvis[1].R === 1000, 'Open reads a true circular vertical curve');
+const circularFile = ctx.project.toJSON();
+ok(circularFile.alignments[0].profName === 'FG & Crest', 'the circular profile name is saved');
+ok(circularFile.alignments[0].pvis[1].R === 1000, 'the circular radius is saved');
+await reopen(circularFile);
+ok(first().profName === 'FG & Crest', 'the circular profile name survives reopening');
+const built = ctx.project.designProfile(first());
+ok(built.ok && built.curves[0]?.circ && built.curves[0].R === 1000, 'the reopened project still builds a circle');
+ok(near(built.elevationAt(500), 145.012437887911), 'the reopened circle has the expected crest elevation at station 500');
+const circXml = await exportXml();
+ok(/<CircCurve length="199\.3373\d*" radius="1000">500 150<\/CircCurve>/.test(circXml), 'export keeps the circle, arc length, radius, PVI station and PVI elevation');
+const circOut = profiles(circXml)[0];
+ok(circOut.name === 'FG & Crest' && circOut.pvis[1].R === 1000, 'reading the export gives the name and circular radius');
 
-  section('renaming the alignment keeps the profile name');
-  back.change('rename', (s) => { s.alignments[0].name = 'CL-Renamed'; });
-  ok(JSON.stringify(profAligns(exportOf(back))) === JSON.stringify(['FG Design']), 'still "FG Design"', profAligns(exportOf(back)));
-
-  section('names that need escaping, and long names');
-  const odd = 'FG <Alt> & "B"';
-  const xo = exportOf(open({ units: 'ft', alignments: [{ ...d.alignments[0], profiles: [{ ...d.alignments[0].profiles[0], name: odd }] }] }));
-  ok(xo.includes('name="FG &lt;Alt&gt; &amp; &quot;B&quot;"'), 'escaped in the XML', profAligns(xo));
-  ok(LX.readLandXml(xo).alignments[0].profiles[0].name === odd, 'and read back as written');
-  const long = 'P'.repeat(300);
-  const pl = open({ units: 'ft', alignments: [{ ...d.alignments[0], profiles: [{ ...d.alignments[0].profiles[0], name: long }] }] });
-  ok(reopen(pl).state.alignments[0].profName === 'P'.repeat(120), 'a long name is cut to 120 characters');
-
-  section('no source name, older files, bad values');
-  const pu = open(LX.readLandXml(fixture(null)));
-  ok(pu.state.alignments[0].profName === t('lx.def.profile'), 'a ProfAlign with no name opens under the name the app shows for it', pu.state.alignments[0].profName);
-  const drawn = new PJ.Project(); drawn.state.units = 'ft';
-  drawn.state.alignments.push({ id: drawn.nextId('a'), name: 'CL-Main', start: 0, pis: d.alignments[0].pis, pvis: d.alignments[0].profiles[0].pvis });
-  ok(!('profName' in drawn.toJSON().alignments[0]), 'an alignment with no source name writes none (older files unchanged)');
-  ok(JSON.stringify(profAligns(exportOf(drawn))) === JSON.stringify([t('cv.lx.design', { name: 'CL-Main' })]), 'and exports "CL-Main design", as before', profAligns(exportOf(drawn)));
-  const raw = drawn.toJSON();
-  for (const [v, why] of [[42, 'a number'], [{ a: 1 }, 'an object'], ['   ', 'blank'], ['', 'empty']]) {
-    const r = PJ.Project.fromJSON(JSON.parse(JSON.stringify({ ...raw, alignments: [{ ...raw.alignments[0], profName: v }] }))).project;
-    ok(!('profName' in r.state.alignments[0]), `${why} profName in a file is ignored`, r.state.alignments[0].profName);
-  }
-  const ctl = PJ.Project.fromJSON(JSON.parse(JSON.stringify({ ...raw, alignments: [{ ...raw.alignments[0], profName: ' FG\u0007Design ' }] }))).project;
-  ok(ctl.state.alignments[0].profName === 'FG Design', 'control characters become spaces and the ends are trimmed', ctl.state.alignments[0].profName);
-} catch (e) {
-  fail++;
-  console.log('  FAIL threw: ' + (e.stack || e));
-}
-
-console.log(`\n${pass} passed, ${fail} failed`);
+console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

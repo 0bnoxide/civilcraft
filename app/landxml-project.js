@@ -24,13 +24,13 @@ function landXmlProjectOptions(project, includeWater) {
     return { ...x, rimShown: i?.rim ?? null, sump: i?.sump ?? null };
   }) });
 
-  const alignments = s.alignments.map((a) => ({
+  const alignments = s.alignments.filter((a) => !a.construction).map((a) => ({   // 0.13 FX.800: a construction alignment stays in, as construction lines do
     name: a.name, alignment: project.alignment(a), eg: eg ? { name: s.surface.name || t('surface.eg'), pts: project.egProfile(a) } : null,
     profile: a.pvis.length >= 2 ? { name: project.designProfileName(a), profile: project.designProfile(a) } : null, more: project.otherProfiles(a),
     cant: a.rail?.on ? { plan: project.railPlan(a), rail: a.rail, speed: project.railAsm(a).rail.speed } : null,
   }));
   const foot = footOf(s.units, s.crs, s.foot);
-  return { name: s.name, units: s.units, foot, crs: s.crs, points: project.points, surfaces, alignments, networks, features: s.features || [] };
+  return { name: s.name, units: s.units, foot, crs: s.crs, points: project.points, surfaces, alignments, networks, features: (s.features || []).filter((f) => !f.construction) };   // 0.13 FX.800: construction elements are design aids, never sent out
 }
 
 const encoder = new TextEncoder();

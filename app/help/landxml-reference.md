@@ -10,6 +10,8 @@ CivilCraft writes LandXML 1.2 with the official namespace and schema location. I
 
 LandXML writes coordinates northing first: a point is "N E" or "N E Z".
 
+CivilCraft uses the digits written in the file to check whether alignment geometry and measurements can agree. Printed precision bounds the rounding considered by this check. Survey accuracy depends on the original measurements. Imported alignments keep their supplied endpoints, and the report names adjustments and conflicts. CivilCraft checks straight lengths against the endpoint coordinates and circular arc lengths against the supplied radius and sweep. Rotation gives the turn direction. Sweep uses the declared angular units, with radians as the LandXML default.
+
 ## Written
 
 | Element | What CivilCraft writes |
@@ -38,7 +40,7 @@ Not written: pads and corridors as objects (their result is the "Proposed" surfa
 
 | Element | What CivilCraft takes |
 |---|---|
-| `Units` | `Imperial` or `Metric` and its `linearUnit` decide feet or metres. An unknown unit is noted. |
+| `Units` | `Imperial` or `Metric` and its `linearUnit` decide feet or meters. An unknown unit is noted. |
 | `Project` | `name` becomes the project name. |
 | `CgPoints` / `CgPoint` (nested too) | name (or `oID`), "N E" or "N E Z", `desc` (or `code`) as the description |
 | `Surface` with `Definition surfType="TIN"` | `Pnts` and `Faces` as the existing ground (first surface only); invisible faces (`i="1"`) are left out |

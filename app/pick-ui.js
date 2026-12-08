@@ -14,21 +14,21 @@ import { lassoPoints } from './points.js';
 import { pointInPoly } from './tin.js';
 
 export function mountPick(ctx) {
-  const { ST, ui, SNAP_TOOLS, view, refresh, commitPaste, measureText, finishDraft, say, is3D } = ctx;
+  const { ST, ui, SNAP_TOOLS, snapsTool, view, refresh, commitPaste, measureText, finishDraft, say, is3D } = ctx;
 
   /** 0.9 WB.10: the closest vertex of anything drawn, or survey point, within 10 pixels of screen point s. */
-  function snapHere(s, skip = null) {
+  function snapHere(s, skip = null, skipN = null) {   // skipN: FX.801, the survey point being dragged (it must not snap to itself)
     const v = nearestSnap(snapTargets(ST.project.state, { skip }), (x, y) => view.toScreen(x, y), s, 10);
-    const p = nearestPoint(s, 10, false);
+    const p = nearestPoint(s, 10, false, skipN);
     if (p && (!v || Math.hypot(view.toScreen(p.x, p.y).x - s.x, view.toScreen(p.x, p.y).y - s.y) < Math.hypot(view.toScreen(v.x, v.y).x - s.x, view.toScreen(v.x, v.y).y - s.y))) return { x: p.x, y: p.y, z: p.z, kind: 'point', label: String(p.n) };
     if (v) return v;
     // 0.10.1 #1970: no vertex there, so the lines themselves: where two cross, a middle, the perpendicular from the last point placed, the nearest place
     return segmentSnap(snapSegments(ST.project.state, { skip }), view.toWorld(s.x, s.y), 10 / view.zoom, { from: ST.draft.length && !ST.pickJob ? ST.draft[ST.draft.length - 1] : null });
   }
   /** 0.9 WB.15: a Pick button (next to an easting / northing) waits for one plan click; Esc cancels. */
-  function armPick(label, cb) {
+  function armPick(label, cb, extra = null) {   // FX.802: extra = { enter() (Enter ends a multi-pick), cancel() (Esc) }
     if (is3D()) { say(t('cv.pick.plan')); return; }
-    ST.pickJob = { label, cb };
+    ST.pickJob = { label, cb, ...(extra || {}) };
     ui.over.classList.add('is-picking');
     say(t('cv.pick.armed', { what: label }));
     view.invalidate();
@@ -44,14 +44,32 @@ export function mountPick(ctx) {
   function pickBtn(what, onPick, extra = {}) { return el('button', { type: 'button', className: 'btn-line btn-sm-cc cv-pick', 'data-cv-pick': '', title: t('cv.pick.title', { what }), 'aria-label': t('cv.pick.title', { what }), onclick: () => armPick(what, onPick), ...extra }, el('i', { className: 'bi bi-crosshair', 'aria-hidden': 'true' })); }
 
   function click(w, s, d = {}) {
+    if (ST.mounts.job) {   // 0.12 SW.4: a job that drives the plan takes the click (Alt = no snap, as for a Pick)
+      const j = ST.mounts.job, h = d.alt ? null : snapHere(s);
+      try { j.click(h ? { x: h.x, y: h.y } : { x: w.x, y: w.y }, d); } catch { /* the add-on's job is its own */ }
+      view.invalidate();
+      return;
+    }
     if (ST.pickJob) {   // 0.9 WB.15
       const j = ST.pickJob, h = d.alt ? null : snapHere(s);
       endPick();
-      j.cb(h ? { x: h.x, y: h.y, z: h.z } : { x: w.x, y: w.y });
+      j.cb(h ? { x: h.x, y: h.y, z: h.z, kind: h.kind, label: h.label, raw: { x: w.x, y: w.y } } : { x: w.x, y: w.y, raw: { x: w.x, y: w.y } });   // FX.801: kind + label say what was snapped (a Pick for an elevation tells where it came from)
+      return;
+    }
+    if (ST.tool === 'design-point' && ctx.dpUi.ownsTool(ST.tool)) {   // 0.12 CV.7: a design point at the snap (Alt = none), its elevation from the snap, typed, or the ground
+      ctx.dpUi.click(d.alt ? null : snapHere(s), w);
+      view.invalidateScene(); view.invalidate();
+      return;
+    }
+    if (ST.tool === 'select' && (ST.ptMode === 'add' || ST.ptMode === 'remove')) {   // FX.801 (s-2347): the Add / Remove points buttons: a plain click does what Shift+click does
+      const pt = nearestPoint(s, 10, false);
+      if (!pt) { say(t('cv.pts.mode.none')); return; }
+      if (ST.ptMode === 'add') ST.picked.add(pt.n); else ST.picked.delete(pt.n);
+      ST.sel = null; ST.selPvi = -1; refresh(); say(t('cv.pts.selected', { n: ST.picked.size, count: num(ST.picked.size) }));
       return;
     }
     let snapZ = null;   // 0.10.1 #1970: a snap on a feature line or a pad edge knows its elevation there (the Feature line tool takes it)
-    if (!d.alt && SNAP_TOOLS.includes(ST.tool)) { const h = snapHere(s); if (h) { w = { x: h.x, y: h.y }; if (h.kind !== 'point' && Number.isFinite(h.z)) snapZ = h.z; } }   // 0.9 WB.10
+    if (!d.alt && snapsTool(ST.tool)) { const h = snapHere(s); if (h) { w = { x: h.x, y: h.y }; if (h.kind !== 'point' && Number.isFinite(h.z)) snapZ = h.z; } }   // 0.9 WB.10
     if (ctx.lsUi.ownsTool(ST.tool) && ctx.lsUi.click(ST.tool, w, s)) { view.invalidateScene(); view.invalidate(); return; }   // 0.7 LD: Plant places at once
     if (ctx.wmUi.ownsTool(ST.tool) && ctx.wmUi.click(ST.tool, w)) { view.invalidateScene(); view.invalidate(); return; }   // 0.8 LC.16: a node places at once; a link takes two clicks
     if (ctx.plUi.ownsTool(ST.tool) && ctx.plUi.click(ST.tool, w, s)) { view.invalidateScene(); view.invalidate(); return; }   // 0.7 PL: equipment and an added support place at once
@@ -77,12 +95,13 @@ export function mountPick(ctx) {
     }
     if (ST.tool === 'feature') {   // 0.4 V14: a survey point's place and elevation, else the ground's (finish); the first vertex closes
       const p = nearestPoint(s, 10, true), at = p ? { x: p.x, y: p.y } : { x: w.x, y: w.y };
-      if (ST.flArc && ST.draft.length && !ST.flMid) { ST.flMid = at; say(t('fl.arc.mid')); view.invalidate(); return; }   // 0.6 WL.24: a point on the curve
+      if (ST.flRPick) { ctx.flUi.radiusPoint(at); return; }   // 0.12 SU.2168: a point the curve at the PI before the last one passes through (its radius)
       const bendTo = (end) => { if (ST.flMid) { const b = bulgeThrough(ST.draft[ST.draft.length - 1], ST.flMid, end); if (b) ST.draft[ST.draft.length - 1].b = b; else delete ST.draft[ST.draft.length - 1].b; ST.flMid = null; } };
       if (ST.draft.length >= 3 || (ST.flMid && ST.draft.length >= 2)) { const q = view.toScreen(ST.draft[0].x, ST.draft[0].y); if (Math.hypot(q.x - s.x, q.y - s.y) < 8) { bendTo(ST.draft[0]); ST.draftClosed = true; finishDraft(); return; } }
       bendTo(at);
       ST.draft.push(p ? { x: p.x, y: p.y, z: p.z, n: p.n } : snapZ !== null ? { x: w.x, y: w.y, z: snapZ } : { x: w.x, y: w.y });
-      say(p ? t('fl.click.point', { n: p.n, z: fixed(p.z, 2) }) : snapZ !== null ? t('fl.click.snapz', { n: ST.draft.length, z: fixed(snapZ, 2) }) : t('fl.click.ground', { n: ST.draft.length }));
+      if (ST.flArc) ST.draft[ST.draft.length - 1].r = ctx.flUi.curveRadius();   // 0.12 SU.2168: with the curve mode on this vertex is a PI: a tangent curve of the current radius (once it has a line on both sides)
+      say(ST.flArc ? t('fl.curve.click', { n: ST.draft.length, r: fixed(ctx.flUi.curveRadius(), 2) }) : p ? t('fl.click.point', { n: p.n, z: fixed(p.z, 2) }) : snapZ !== null ? t('fl.click.snapz', { n: ST.draft.length, z: fixed(snapZ, 2) }) : t('fl.click.ground', { n: ST.draft.length }));
       view.invalidate();
       return;
     }
@@ -167,7 +186,7 @@ export function mountPick(ctx) {
     say(added ? t('cv.pts.box', { added: t('cv.pts.n', { n: added, count: num(added) }), total: t('cv.pts.n', { n: ST.picked.size, count: num(ST.picked.size) }) }) : t('cv.pts.lasso.none'));
   }
 
-  function nearestPoint(s, px, needZ) {
+  function nearestPoint(s, px, needZ, skipN = null) {
     // 0.11 (the cap lifted): walked as the table's columns (every mouse move: no object a point); the nearest one comes back as a point object
     let bb = null, bk = -1, bd = px;
     const vb = view.viewBounds(), T = ST.project.pointTable;
@@ -176,7 +195,7 @@ export function mountPick(ctx) {
       if (needZ && (o ? o.z === null : b.z[k] !== b.z[k])) continue;
       if (x < vb.minX || x > vb.maxX || y < vb.minY || y > vb.maxY) continue;
       const q = view.toScreen(x, y), d = Math.hypot(q.x - s.x, q.y - s.y);
-      if (d < bd) { bd = d; bb = b; bk = k; }
+      if (d < bd) { if (skipN !== null && (o ? o.n : T.rowName(b, k)) === skipN) continue; bd = d; bb = b; bk = k; }
     }
     return bb ? T.rowGet(bb, bk) : null;
   }
@@ -192,7 +211,7 @@ export function mountPick(ctx) {
     const lg = ctx.lsUi.grip(ST.sel);   // 0.7 LD: a plant, bed / hedge corners, grading corners, spots, edited contours
     if (lg) return lg.only >= 0 ? (test([lg.list[lg.only]], '', null) ? { list: lg.list, i: lg.only, label: lg.label, get: lg.get } : null) : test(lg.list, lg.label, lg.get);
     const fg = ctx.flUi.grip(ST.sel);   // 0.4 V14: a feature line's vertices
-    if (fg) return test(fg.list, fg.label, fg.get, fg.keys || null);
+    if (fg) { const h = test(fg.list, fg.label, fg.get, fg.keys || null); return h && fg.apply ? { ...h, apply: fg.apply } : h; }   // apply: 0.12 SU.2168, a line with tangent curves is moved by its PIs (features-edit-ui.js)
     if (d) return test(d.pts, t('cv.undo.pad.corner'), () => ctx.findPad(d.id)?.pts, ST.project.keysOf('pads', d.id));
     const st = ctx.selStruct();
     if (st && test([st], '', null)) { const list = ctx.net().structures; return { list, i: list.indexOf(st), label: t('cv.undo.st.move'), get: () => ctx.net()?.structures, keys: ['k:network'] }; }

@@ -171,7 +171,7 @@ export function groundFactor(crs, x, y, z = 0) {
 /** Converts every coordinate of a project (state + survey points) with map(x, y) → [x, y]. Call inside one undo step
  *  (Project.editPointTable with ed.table → { xs, ys } for ed.setXY; or Project.editPoints with the array → { points }). Refuses conversion when the existing ground or another LandXML surface has a TIN kept outside the undo snapshots. */
 export function reprojectProject(state, points, map) {
-  if (state.surface?.tin || state.moreSurfaces?.some((x) => x.tin)) return { points, moved: 0, refused: t('crs.reproject.tin') };   // Slice 3: the other surfaces too
+  if (state.surface?.tin || state.surfaces?.length) return { points, moved: 0, refused: t('crs.reproject.tin') };   // Slice 3: the other surfaces too
   let moved = 0;
   const xy = (q) => { const [x, y] = map(q.x, q.y); if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(t('crs.reproject.coord')); q.x = x; q.y = y; moved++; };
   // 0.11 (the cap lifted): the project's point table (Project.editPointTable's ed.table) → the new x and y as two arrays, for ed.setXY;

@@ -54,7 +54,7 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
       steps: [{ width: defaults.offset, mode: 'slope', value: 0 }], cut: defaults.cut, fill: defaults.fill,
     };
     const name = el('input', { type: 'text', id: 'cv-fl-family-name', maxlength: '120', className: 'cv-input', value: recipe.name });
-    const ground = [['eg', p.state.surface.name], ...(p.state.moreSurfaces || []).filter((s) => s.tin && !s.gradingFamily).map((s) => [s.id, s.name])];
+    const ground = [['eg', p.state.surface.name], ...p.extraList().filter((s) => !s.gradingFamily).map((s) => [s.id, s.name])];
     const targets = ground.map(([id, name]) => [id, ground.some(([other, label]) => other !== id && label === name)
       ? t(id === 'eg' ? 'fl.family.target.primary' : 'fl.family.target.duplicate', { name, id }) : name]);
     if (!targets.some(([id]) => id === recipe.targetId)) targets.push([recipe.targetId, t('fl.family.target.missing')]);

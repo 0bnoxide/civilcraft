@@ -20,7 +20,8 @@
  *   zonesOf(pack) → [{ zone, zoneName, area: [rule], width: [rule], depth: [rule] }]   (several rows for one zone and rule = the text gives more than one case)
  *   zoneKey(text) → the form zones are matched in ("R-1", "r1" and "R 1" are one zone)
  *   depthFrom(ring, a, b) → how far the outline reaches from the line a–b (project units)
- *   checkPlace(lots, pack) → { findings, unjudged, judged }
+ *   checkPlace(lots, pack, { yardM }) → { findings, unjudged, judged }   yardM (0.13 LR.17): the yard distance the person's plan adds to a figure the text states as "a yard distance + this figure"
+ *       (a length rule only: widths and depths); with it such a figure is compared as figure + yard, without it the figure alone is a floor and a lot above it is not judged
  *     lots: [{ name, zone, areaM2, widthM | null, depthM | null }]   zone may name several cases, separated by a comma
  *     findings: [{ code: 'minarea' | 'minwidth' | 'mindepth', lot, zone, value, limit (SI), printed ("5,000 sq ft"), rule }]
  *     unjudged: [{ lot, why: 'nozone' | 'unknownzone' | 'nomeasure' | 'several' | 'partial', zone?, rule? }]   never a pass: what could not be compared is said
@@ -44,13 +45,13 @@ export function cleanRulePack(o) {
   if (o.version !== 1) return { ok: false, why: 'newer' };
   const problems = [], sources = [], keys = new Set();
   for (const s of (Array.isArray(o.sources) ? o.sources : []).slice(0, 100)) { if (!s || !idOk(s.key) || keys.has(s.key)) continue; keys.add(s.key); sources.push({ key: s.key, title: str(s.title, 300) || s.key, edition: str(s.edition, 200), publisher: str(s.publisher, 200), url: web(s.url) }); }
-  const cited = (r, what) => { if (!keys.has(r?.source)) { problems.push(what + ': names no source of this pack, left out'); return false; } if (!READS.includes(r.read)) { problems.push(what + ': does not say how it was read, left out'); return false; } return true; };
+  const cited = (r, what) => { if (!keys.has(r?.source)) { problems.push(what + ': names no source of this pack, left out'); return false; } if (!READS.includes(r.read)) { problems.push(what + ': does not say how it was read, left out'); return false; } return true; };   // i18n-ignore: developer diagnostics of a pack file, logged, never shown
   const rules = [];
   for (const r of (Array.isArray(o.rules) ? o.rules : []).slice(0, 2000)) {
     const what = 'rule ' + str(r?.zone, 40) + ' ' + str(r?.rule, 20);
-    if (!r || typeof r !== 'object' || !KIND[r.rule] || !zoneKey(r.zone)) { problems.push(what + ': not a rule this build knows, left out'); continue; }
+    if (!r || typeof r !== 'object' || !KIND[r.rule] || !zoneKey(r.zone)) { problems.push(what + ': not a rule this build knows, left out'); continue; }   // i18n-ignore: developer diagnostics of a pack file, logged, never shown
     const u = UNITS[r.unit], v = Number(r.value);
-    if (!u || u[0] !== KIND[r.rule] || !(Number.isFinite(v) && v > 0 && v < 1e9)) { problems.push(what + ': no usable figure or unit, left out'); continue; }
+    if (!u || u[0] !== KIND[r.rule] || !(Number.isFinite(v) && v > 0 && v < 1e9)) { problems.push(what + ': no usable figure or unit, left out'); continue; }   // i18n-ignore: developer diagnostics of a pack file, logged, never shown
     if (!cited(r, what)) continue;
     rules.push({ zone: str(r.zone, 40), zoneName: str(r.zoneName, 200), rule: r.rule, value: v, unit: r.unit, si: v * u[1], source: r.source, clause: str(r.clause, 200), quote: str(r.quote, 400), read: r.read, note: str(r.note, 600), ...(r.partial === true ? { partial: true } : {}) });
   }
@@ -63,7 +64,7 @@ export function cleanRulePack(o) {
   const forms = [];
   for (const f of (Array.isArray(o.forms) ? o.forms : []).slice(0, 50)) { if (!f || typeof f !== 'object' || !str(f.title, 200) || !cited(f, 'form ' + str(f?.id, 60))) continue; forms.push({ id: str(f.id, 60), title: str(f.title, 200), edition: str(f.edition, 200), authority: str(f.authority, 200), source: f.source, read: f.read, note: str(f.note, 600) }); }
   let templates = null;
-  if (o.templates) { const c = cleanPack(o.templates); if (c.ok) templates = c.pack; else problems.push('the papers of this pack could not be read'); }
+  if (o.templates) { const c = cleanPack(o.templates); if (c.ok) templates = c.pack; else problems.push('the papers of this pack could not be read'); }   // i18n-ignore: developer diagnostics of a pack file, logged, never shown
   if (!rules.length && !thresholds.length && !forms.length && !templates) return { ok: false, why: 'empty', problems };
   return { ok: true, problems, pack: { format: RULES_FORMAT, version: 1, id: idOk(o.id) ? o.id : 'place', name: str(o.name, 160) || 'Place', country: str(o.country, 8), researched: /^\d{4}-\d{2}-\d{2}$/.test(String(o.researched)) ? o.researched : '', base: idOk(o.base) ? o.base : '', note: str(o.note, 1200), sources, rules, thresholds, forms, templates } };
 }
@@ -101,7 +102,7 @@ const group = (v, d) => Number(v).toLocaleString('en-US', { maximumFractionDigit
 export const printed = (r) => (r.partial ? '+ ' : '') + group(r.value, 4) + ' ' + r.unit;
 export function citeOf(pack, r) { const s = pack.sources.find((x) => x.key === r.source); return [s ? s.title + (s.edition ? ' (' + s.edition + ')' : '') : '', r.clause].filter(Boolean).join(', '); }
 
-export function checkPlace(lots, pack) {
+export function checkPlace(lots, pack, { yardM = null } = {}) {
   const zones = new Map(zonesOf(pack).map((z) => [zoneKey(z.zone), z])), findings = [], unjudged = []; let judged = 0;
   for (const lot of lots) for (const part of (String(lot.zone ?? '').split(/[,;+]/).map((x) => x.trim()).filter(Boolean).slice(0, 6).concat(zoneKey(lot.zone) ? [] : ['']))) {
     const k = zoneKey(part);   // a record may name more than one case of the rules ("KT-BIT-4, KT-OBZ"): each is compared
@@ -112,10 +113,12 @@ export function checkPlace(lots, pack) {
       if (!list.length) continue;
       if (list.length > 1) { unjudged.push({ lot: lot.name, why: 'several', zone: z.zone, rule: code }); continue; }
       if (value === null || value === undefined || !Number.isFinite(value)) { unjudged.push({ lot: lot.name, why: 'nomeasure', zone: z.zone, rule: code }); continue; }
-      const below = value < list[0].si - 1e-9;
-      if (list[0].partial && !below) { unjudged.push({ lot: lot.name, why: 'partial', zone: z.zone, rule: code }); continue; }   // the text adds a distance this pack does not know
+      // a figure the text adds a yard distance to (partial): with the yard the person typed the lot is compared with figure + yard; with none, the figure alone is only a floor
+      const yard = list[0].partial && yardM !== null && Number.isFinite(yardM) && yardM >= 0 && list[0].si !== undefined && code !== 'minarea' ? yardM : null, limit = list[0].si + (yard || 0);
+      const below = value < limit - 1e-9;
+      if (list[0].partial && !below && yard === null) { unjudged.push({ lot: lot.name, why: 'partial', zone: z.zone, rule: code }); continue; }   // the text adds a distance this pack does not know
       judged++;
-      if (below) findings.push({ code, lot: lot.name, zone: z.zone, value, limit: list[0].si, printed: printed(list[0]), rule: list[0] });
+      if (below) findings.push({ code, lot: lot.name, zone: z.zone, value, limit, printed: yard === null ? printed(list[0]) : group(list[0].value, 4) + ' ' + list[0].unit + ' + ' + group(yard, 4) + ' m', rule: list[0], ...(yard === null ? {} : { yardM: yard }) });
     }
   }
   return { findings, unjudged, judged };

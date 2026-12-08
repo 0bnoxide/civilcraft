@@ -50,7 +50,7 @@ export const WINDOW_ONLY = {
   supercadcraft: { same: { project_describe: 'super_project_describe', members_list: 'super_members_list', links_list: 'super_links_list', objects_list: 'super_objects_list', object_get: 'super_object_get', layers_list: 'super_layers_list', revisions_list: 'super_revisions_list', changes_list: 'super_changes_list' }, only: ['app_info', 'selection_get', 'selection_set', 'workspace_get', 'workspace_set', 'commands_find', 'command_run', 'apps_list', 'app_tool_query', 'app_tool_run'], why: 'they work on the window: its selection, its workspaces, its command catalog and the apps mounted in its panels (headless: super_open and the project tools read a .ccproject file)' },
   bimcraft: { same: { model_save: 'ifc_save' }, only: ['app_info', 'selection_get', 'selection_set', 'usd_export', 'render_still', 'render_queue', 'frame_break'], why: 'they work on what is on screen (USD is written from the 3D view\'s triangles; renders need the window\'s graphics card)' },
   takeoffcraft: { same: { sheets_list: 'takeoff_open', items_list: 'takeoff_open', cad_sheets: 'takeoff_open' }, only: ['app_info', 'marks_add', 'marks_select', 'usd_export', 'legend_open', 'legend_count_start', 'legend_count_status', 'legend_count_result', 'legend_count_add', 'prices_list', 'prices_apply', 'supply_check', 'carbon_check'], why: 'marks by points need the PDF page the window shows, and the 3D check model needs the open sheet (on a DWG / DXF: cad_count_add and cad_measure work here too)' },
-  markupcraft: { same: { sheets_list: 'markups_list' }, only: ['app_info', 'markup_add', 'markup_status', 'markup_reply', 'markups_export', 'tasks_list', 'task_set', 'task_clear', 'tasks_check', 'revisions_changes', 'pins_list', 'decision_add', 'redline_answer', 'redline_export'], why: 'markups are changed and exported in the window (saving a PDF with markups headless is not built)' },
+  markupcraft: { same: { sheets_list: 'markups_list' }, only: ['app_info', 'pdf_open', 'markup_add', 'markup_status', 'markup_reply', 'markups_export', 'tasks_list', 'task_set', 'task_clear', 'tasks_check', 'revisions_changes', 'pins_list', 'decision_add', 'redline_answer', 'redline_export'], why: 'markups are changed and exported in the window (saving a PDF with markups headless is not built)' },
   modelcraft: { same: {}, only: '*', why: 'ModelCraft has no headless tools yet (render_still and render_queue need the window\'s graphics card)' },
   detailcraft: { same: {}, only: '*', why: 'DetailCraft has no headless tools yet' },
   civilcraft: { same: {}, only: ['points_select', 'project_save', 'dwg_export'], why: 'selecting is on screen; the window\'s Save and its DWG drawing (made from its panels) need the window — headless: site_save; LandXML is also opened only in the window' },
@@ -90,6 +90,31 @@ export function headlessRollback(env) {
     begin: (ctx) => { const o = docOf(ctx); return { depth: o.undoStack.length, redo: o.redoStack.slice() }; },
     rollback: (tok, ctx) => { const o = docOf(ctx); let n = 0; while (o.undoStack.length > tok.depth && n++ < 50) { if (o.undo() === null) break; } o.redoStack.length = 0; o.redoStack.push(...tok.redo); },
   };
+}
+
+/**
+ * AC.24: drawing_check on a big drawing is many passes over every object (one per rule). The same checkDrawing, called one rule at a time,
+ * so the call can say how far it is and stop when the assistant cancels; the findings are the ones one call would give, in the same order.
+ */
+export async function checkInSteps(session, rules, ctx = {}) {
+  const r = rules || {}, steps = [];
+  const L = r.layers || {}, O = r.objects || {};
+  if (L.allowed) steps.push({ layers: { allowed: L.allowed } });
+  for (const x of L.required || []) steps.push({ layers: { required: [x] } });
+  for (const x of L.noObjectsOn || []) steps.push({ layers: { noObjectsOn: [x] } });
+  for (const k of ['colorByLayer', 'linetypeByLayer', 'lineweightByLayer']) if (O[k]) steps.push({ objects: { [k]: true } });
+  if (O.textHeights) steps.push({ objects: { textHeights: O.textHeights } });
+  if (O.textStyles) steps.push({ objects: { textStyles: O.textStyles } });
+  if (r.blocks && r.blocks.noUnused) steps.push({ blocks: { noUnused: true } });
+  if (r.units) steps.push({ units: r.units });
+  if (steps.length < 2) return session.check(r);
+  const findings = [];
+  for (let i = 0; i < steps.length; i++) {
+    if (ctx.signal) ctx.signal.throwIfAborted();
+    findings.push(...session.check(steps[i]).findings);
+    if (ctx.progress) { ctx.progress(i + 1, steps.length, 'Rule ' + (i + 1) + ' of ' + steps.length); await new Promise((res) => setTimeout(res, 0)); }
+  }
+  return { ok: !findings.some((f) => f.severity === 'error'), findings };
 }
 
 export const MAX_OPEN = 16;
@@ -153,8 +178,9 @@ function targetFormat(out, format, version) {
   const ext = extOf(out);
   if (!['dwg', 'dxf'].includes(ext)) throw new Error('Drawings are written as .dwg or .dxf.');
   const f = format || (ext === 'dxf' ? 'dxf2000' : 'dwg');
+  if (f !== 'dwg' && f !== 'dxf' && !/^dxf(2000|2004|2007|2010|2013|2018)b?$/.test(f)) throw new Error('format is dwg, dxf (R12), dxf2000 to dxf2018 or dxf2000b to dxf2018b.');   // ORS3.4
   if ((f === 'dwg') !== (ext === 'dwg')) throw new Error('Format ' + f + ' is written to a .' + (f === 'dwg' ? 'dwg' : 'dxf') + ' file.');
-  return { format: f, version: version || '2018' };
+  return { format: f, version: version || (/^dxf2000b?$/.test(f) ? '2000' : '2018') };
 }
 
 export function headlessTools(env) {
@@ -218,7 +244,7 @@ export function headlessTools(env) {
       blocks: obj({ noUnused: { type: 'boolean' } }),
       units: obj({ lunits: { type: 'integer', minimum: 1, maximum: 5 }, insunits: { type: 'string', maxLength: 40 } }),
     }, additionalProperties: false } }, ['doc', 'rules']),
-    run: async (a) => get(env, a.doc, 'cad').s.check(a.rules) });
+    run: async (a, ctx) => checkInSteps(get(env, a.doc, 'cad').s, a.rules, ctx) });
 
   T({ name: 'command_run', group: 'edit', rollbackPreview: true, title: 'Run a CadCraft command',
     description: 'Type at CadCraft\'s command line: one string, or a list where each item answers the next prompt ("" = Enter). Items may also be {pick: [x, y]}, {window: [x1, y1, x2, y2], crossing}, {entity: id} or {escape: true}. Example: ["LINE", "0,0", "@100,0", "@0,50", ""]. A command still waiting at the end is ended with Esc unless keepOpen. One string is read as typed at the command line: each line and each space ends an answer, as Space does there (two spaces = an empty answer; a text prompt takes the rest of the line), e.g. "LINE 0,0 @100,0 @0,50 " (the last space ends LINE). A list gives one answer per item instead. The whole call is one undo step labelled "Assistant: …". Commands that need a dialog on screen are refused.',
@@ -298,7 +324,7 @@ export function headlessTools(env) {
 
   T({ name: 'drawing_save', group: 'save', title: 'Save a drawing',
     description: 'Write the drawing: to its own file (default) or to a new .dwg/.dxf path. format dwg | dxf2000 | dxf (R12); DWG version 2000, 2004, 2007, 2010, 2013 or 2018 (default 2018).',
-    inputSchema: obj({ doc: S.doc, path: S.path, format: { type: 'string', enum: ['dwg', 'dxf2000', 'dxf'] }, version: { type: 'string', enum: ['2000', '2004', '2007', '2010', '2013', '2018'] }, overwrite: S.overwrite }, ['doc']),
+    inputSchema: obj({ doc: S.doc, path: S.path, format: { type: 'string', enum: ['dwg', 'dxf2000', 'dxf2004', 'dxf2007', 'dxf2010', 'dxf2013', 'dxf2018', 'dxf2000b', 'dxf2004b', 'dxf2007b', 'dxf2010b', 'dxf2013b', 'dxf2018b', 'dxf'] }, version: { type: 'string', enum: ['2000', '2004', '2007', '2010', '2013', '2018'] }, overwrite: S.overwrite }, ['doc']),
     run: async (a) => {
       const d = get(env, a.doc, 'cad');
       const target = a.path || d.path;
@@ -313,7 +339,7 @@ export function headlessTools(env) {
 
   T({ name: 'drawing_convert', group: 'export', title: 'Convert a drawing',
     description: 'Read a DWG/DXF and write it as another .dwg (version) or .dxf (DXF 2000, or R12 with format dxf). The original is not changed.',
-    inputSchema: obj({ path: S.path, out: S.path, format: { type: 'string', enum: ['dwg', 'dxf2000', 'dxf'] }, version: { type: 'string', enum: ['2000', '2004', '2007', '2010', '2013', '2018'] }, overwrite: S.overwrite }, ['path', 'out']),
+    inputSchema: obj({ path: S.path, out: S.path, format: { type: 'string', enum: ['dwg', 'dxf2000', 'dxf2004', 'dxf2007', 'dxf2010', 'dxf2013', 'dxf2018', 'dxf2000b', 'dxf2004b', 'dxf2007b', 'dxf2010b', 'dxf2013b', 'dxf2018b', 'dxf'] }, version: { type: 'string', enum: ['2000', '2004', '2007', '2010', '2013', '2018'] }, overwrite: S.overwrite }, ['path', 'out']),
     run: async (a) => {
       const { real, bytes } = readFile(env, a.path);
       const s = await CadSession.open(bytes, real);
@@ -492,9 +518,9 @@ export function headlessTools(env) {
       inputSchema: obj({ doc: S.doc, path: S.path, overwrite: S.overwrite }, ['doc']),
       run: async (a) => {
         const d = get(env, a.doc, 'civil');
-        const target = a.path || (d.path && /\.civilcraft\.json$/i.test(d.path) ? d.path : null);
-        if (!target) throw new Error('Give a path ending in .civilcraft.json (this site was not opened from a project file).');
-        if (!/\.civilcraft\.json$/i.test(target)) throw new Error('A CivilCraft project is a .civilcraft.json file.');
+        const target = a.path || (d.path && /\.civilcraft(\.json)?$/i.test(d.path) ? d.path : null);   // DC.130: both spellings
+        if (!target) throw new Error('Give a path ending in .civilcraft (this site was not opened from a project file).');
+        if (!/\.civilcraft(\.json)?$/i.test(target)) throw new Error('A CivilCraft project is a .civilcraft file (or an older .civilcraft.json).');
         const bytes = d.s.save();
         const real = write(env, target, bytes, { overwrite: a.overwrite });
         if (!d.path || !/\.civilcraft\.json$/i.test(d.path)) d.path = real;
@@ -517,7 +543,11 @@ export function headlessTools(env) {
       inputSchema: { ...inputSchema, properties: { doc: S.doc, ...inputSchema.properties }, required: ['doc', ...(inputSchema.required || [])] },
       run: async (a) => fn(get(env, a.doc, 'part'), a, await A()) });
     partTool('part_describe', 'read', 'Describe the part', 'Features by type, failing ones, parameters and equations, configurations, material, and the built solid (volume mm³, area, bodies, bounding box).', obj({}), (d, a, X) => X.describePart(d.s.part, d.s.regen()));
-    partTool('features_list', 'read', 'List features', 'The feature history in order: id, name, type, suppressed, after the rollback bar, build status and message.', obj({}), (d, a, X) => ({ features: X.featureRows(d.s.part, d.s.regen()) }));
+    // PY.2: features_list, the history / parameter / configuration tools: partcraft feature-edit.js, the same exec the window runs
+    for (const def of PART_AGENTS.FEATURE_TOOLS || []) {
+      partTool(def.name, def.group, def.title, def.description, def.inputSchema, (d, a) => def.exec({ prefix: env.undoPrefix, part: () => d.s.part, regen: () => d.s.regen(), built: async () => {},
+        commit: (label, fn) => { d.s.hist.push(d.s.part, label); return fn(); }, revert: async () => { d.s.undo(1, { any: true }); d.s.hist.redoStack.length = 0; } }, a));
+    }
     partTool('params_list', 'read', 'List parameters', 'Parameters (name, expression, value) and every number an equation can drive (key, label such as "Extrude1 depth", value, its equation when driven).', obj({}), (d, a, X) => X.paramRows(d.s.part));
     partTool('mass_properties', 'read', 'Mass properties', 'Volume, surface area, centre of mass and the inertia tensor about it; the mass when the part has a material. From the triangle mesh.', obj({}), (d, a, X) => X.massOf(d.s.part, d.s.regen()));
     partTool('param_set', 'edit', 'Set a parameter and rebuild', 'Set a parameter (a number or an expression) or one of the part\'s numbers ("Extrude1.depth", "Sketch1.D2"), apply the equations and rebuild: one undo step labelled "Assistant: set …". Returns what failed to build, if anything, and the new solid.',
@@ -605,13 +635,13 @@ export function headlessTools(env) {
     T({ name: 'illustrate_export', group: 'export', title: 'Export a manual',
       description: 'A PartCraft manual (.partcraft-manual.json, made in the Illustrate workspace) as PDF or SVG line art of its saved views, as the interactive 3D file (html, opens offline in a browser), or its step-by-step instructions (what: instructions; pdf or html), as the workspace\'s Export and Instructions menus write them. Several SVG pages: out is an existing folder.',
       inputSchema: obj({ path: { ...S.path, description: 'The .partcraft-manual.json to read.' }, out: { ...S.path, description: 'The file to write (.pdf, .svg or .html); an existing folder for several SVG pages (one file per view).' }, ...sc.properties, overwrite: S.overwrite }, ['path', 'out']),
-      run: async (a) => {
+      run: async (a, ctx) => {
         const { real, bytes } = readFile(env, a.path);
         const MN = await load('partcraft', 'illustrate/all.js');
         let doc;
         try { doc = MN.readManual(bytes); } catch (e) { throw new Error(path.basename(real) + ': ' + (e.message || e)); }
         const as = a.as || { pdf: 'pdf', svg: 'svg', html: 'html', htm: 'html' }[extOf(a.out)] || 'pdf';
-        const r = await PART_AGENTS.illustrateFiles(doc.m, doc.meshes, { ...a, as, ...manualSources() });
+        const r = await PART_AGENTS.illustrateFiles(doc.m, doc.meshes, { ...a, as, ...manualSources(), signal: ctx.signal, progress: ctx.progress });
         const info = { manual: doc.m.name, as, what: a.what || 'views', ...(r.pages ? { pages: r.pages } : {}), ...(r.notes.length ? { notes: r.notes } : {}) };
         if (r.files.length === 1) {
           const ext = r.files[0].name.split('.').pop();
@@ -667,8 +697,8 @@ export function headlessTools(env) {
       run: async (a) => {
         const d = get(env, a.doc, 'takeoff');
         const target = a.path || d.path;
-        if (!target) throw new Error('This takeoff has no file yet: give a path ending in .takeoff.json.');
-        if (!/\.takeoff\.json$/i.test(target)) throw new Error('A takeoff is a .takeoff.json file.');
+        if (!target) throw new Error('This takeoff has no file yet: give a path ending in .takeoffcraft.');   // DC.130
+        if (!/\.(takeoff\.json|takeoffcraft)$/i.test(target)) throw new Error('A takeoff is a .takeoffcraft file (or an older .takeoff.json).');
         const real = write(env, target, d.s.save(), { overwrite: a.overwrite });
         if (!d.path) d.path = real;
         return { path: real, items: d.s.state.items.length, marks: d.s.state.marks.length };

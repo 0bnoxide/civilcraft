@@ -22,13 +22,15 @@ import { launch, labCookie, remote, BASE } from '../gpu-remote/browser.mjs';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
 const FILE = arg('--file') || '/var/www/CADCRAFT/testfiles/generated/civil/survey-500k.civilcraft.json';
+const CAP = Number(arg('--cap') || 0);   // PERF.79: serve project.js with MAX_POINTS = N (the proof before the cap itself is raised)
 const SIG = process.argv.includes('--sig'), BEFORE = process.argv.includes('--before');
 const TIMEOUT = Number(arg('--timeout') || 1500) * 1000;
 const out = { file: FILE.split(/[\\/]/).pop(), before: BEFORE, remote, when: new Date().toISOString() };
 const T0 = Date.now();
 const log = (s) => { console.log(s); try { fs.mkdirSync(path.join(REPO, 'tmp'), { recursive: true }); fs.appendFileSync(path.join(REPO, 'tmp', 'civil-cap11-progress.txt'), new Date().toISOString().slice(11, 19) + ' ' + s + '\n'); } catch { /* */ } };
 
-const browser = await launch({ args: ['--enable-precise-memory-info', '--js-flags=--max-old-space-size=16000'] });
+// PERF.79 (0.13): --default-heap runs the page with the browser's own heap limit (no --max-old-space-size): what a person's tab has
+const browser = await launch({ args: process.argv.includes('--default-heap') ? ['--enable-precise-memory-info'] : ['--enable-precise-memory-info', '--js-flags=--max-old-space-size=16000'] });
 let code = 0;
 try {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
@@ -42,6 +44,10 @@ try {
       try { const q = put.apply(this, a); q.addEventListener('success', () => { e.r = 'ok'; }); q.addEventListener('error', () => { e.r = 'error ' + (q.error && q.error.name + ': ' + q.error.message); }); this.transaction.addEventListener('abort', () => { e.r = 'abort ' + (this.transaction.error && this.transaction.error.name + ': ' + this.transaction.error.message); }); return q; }
       catch (err) { e.r = 'throw ' + err.name + ': ' + err.message; throw err; }
     };
+  });
+  if (CAP) await ctx.route('**/assets/apps/civilcraft/dev/project.js*', async (r) => {   // context route: the open Worker's own imports too
+    const resp = await r.fetch(); const body = (await resp.text()).replace(/export const MAX_POINTS = [^;]+;/, 'export const MAX_POINTS = ' + CAP + ';');
+    await r.fulfill({ response: resp, body });
   });
   const page = await ctx.newPage();
   const errors = [];
@@ -140,6 +146,25 @@ try {
   { const t8 = Date.now(); do { out.autosaveStored = await readStored(); if (Array.isArray(out.autosaveStored) && out.autosaveStored.length) break; await page.waitForTimeout(2000); } while (Date.now() - t8 < 180000 && !crashed); out.autosaveStoredAfterS = Math.round((Date.now() - t8) / 1000); }   // the write lands a little after the copy is made
   log('the autosave copies stored: ' + JSON.stringify(out.autosaveStored) + ' (looked for ' + out.autosaveStoredAfterS + ' s); status line: ' + JSON.stringify(await page.evaluate(() => (document.querySelector('[data-status]')?.textContent || '').slice(0, 200))) + '; IndexedDB writes: ' + JSON.stringify(await page.evaluate(() => window.__idb.filter((e) => e.store === 'data' || e.r !== 'ok').slice(-8))) + '; storage estimate: ' + JSON.stringify(await page.evaluate(async () => { try { const e = await navigator.storage.estimate(); return { usageMB: Math.round(e.usage / 1048576), quotaMB: Math.round(e.quota / 1048576) }; } catch (err) { return String(err); } })));
   if (!out.autosaveStored?.length) code = 1;
+  if (process.argv.includes('--recover')) {   // PERF.79: read the stored copy back the way the Recover dialog does (Autosave.load: base parts in order + changes), fold it, count the points
+    const base = await page.evaluate(() => (performance.getEntriesByType('resource').find((e) => /\/civilcraft\/dev\/app-autosave\.js/.test(e.name)) || {}).name.replace(/app-autosave\.js.*$/, ''));
+    const n9 = await ltN();
+    out.recover = await page.evaluate(async (b) => {
+      try {
+        const A = await import(b + 'app-autosave.js'), H = await import(b + 'history/index.js');
+        const as = new A.Autosave({ app: 'civilcraft', start: false }), t = performance.now();
+        const rec = (await as.records()).find((r) => r.journal);
+        if (!rec) return { ok: false, error: 'no journal record' };
+        const full = await as.load(rec), ms = Math.round(performance.now() - t);
+        const ex = H.recoverExtras(full); let blocks = 0, rows = 0;
+        for (const [k, v] of ex) if (k.startsWith('x:pb:')) { blocks++; const o = JSON.parse(v); rows += Array.isArray(o) ? o.length : (o.n ?? o.count ?? 0); }
+        return { ok: true, loadMs: ms, parts: rec.parts || 0, segs: rec.segs, baseChunks: full.data.chunks.length, segments: full.segments.length, blocks, rows, sizeMB: Math.round(rec.size / 1048576) };
+      } catch (e) { return { ok: false, error: String(e && e.message || e).slice(0, 300) }; }
+    }, base);
+    Object.assign(out.recover, await lt(n9));
+    log('recover (the stored copy read back): ' + JSON.stringify(out.recover));
+    if (!out.recover.ok) code = 1;
+  }
   const tableSig = () => page.evaluate(() => {   // the points and the state as numbers and hashes (no row strings made)
     const p = window.civilcraft.project, T = p.pointTable, H = (s, h = 2166136261) => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; return h; };
     const dh = T.dict.map((d) => H(String(d)));
@@ -162,13 +187,30 @@ try {
     out.save = { ms: Date.now() - t6, downloads: dls.length, status: (await status()).slice(0, 300), ...(await lt(n6)), ...(await mem()) };
     const dir = remote ? 'C:\\Users\\Public\\cc-large\\civil\\' : path.join(REPO, 'tmp') + '/';
     const saved = dir + 'cap11-saved-' + out.file.replace(/\W+/g, '_') + '.civilcraft.json';
-    for (const d of dls) { const name = d.suggestedFilename(); const to = /\.json$/i.test(name) ? saved : dir + 'cap11-saved.ifc'; await d.saveAs(to); const sz = fs.existsSync(to) ? fs.statSync(to).size : null; (out.save.files ||= []).push({ name, bytes: sz }); }
+    for (const d of dls) { const name = d.suggestedFilename(); const to = /\.(json|civilcraft)$/i.test(name) ? saved : dir + 'cap11-saved.ifc'; await d.saveAs(to); const sz = fs.existsSync(to) ? fs.statSync(to).size : null; (out.save.files ||= []).push({ name, bytes: sz }); }
     log('save: ' + JSON.stringify(out.save));
-    if (process.argv.includes('--reopen') && out.save.files?.some((f) => /\.json$/i.test(f.name))) {
+    if (process.argv.includes('--ifcread') && fs.existsSync(dir + 'cap11-saved.ifc')) {   // PERF.79: the saved IFC read back the way opening a pair reads it (readNative: the fingerprint off the bytes), timed; written fingerprint = read fingerprint
+      const nIr = await ltN();
+      await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'cap11-ifc'; i.style.display = 'none'; document.body.append(i); });
+      await page.setInputFiles('#cap11-ifc', dir + 'cap11-saved.ifc');
+      const u = await page.evaluate(() => (performance.getEntriesByType('resource').find((e) => /\/civilcraft\/dev\/ifc-native\.js/.test(e.name)) || {}).name || new URL('ifc-native.js', document.querySelector('script[src*="civilcraft/dev/"]')?.src || location.href).href);
+      out.ifcread = await page.evaluate(async (u) => {
+        try {
+          const { readNative } = await import(u), f = document.querySelector('#cap11-ifc').files[0], t = performance.now();
+          const bytes = new Uint8Array(await f.arrayBuffer()), tRead = Math.round(performance.now() - t), t2 = performance.now();
+          const r = await readNative(bytes);
+          return { ok: true, bytesMB: Math.round(bytes.length / 1048576), readMs: tRead, fingerprintMs: Math.round(performance.now() - t2), elements: Object.keys(r.current.items).length, written: r.native?.entityHash || null, read: r.current.all, same: !!r.native && r.native.entityHash === r.current.all };
+        } catch (e) { return { ok: false, error: String(e && e.message || e).slice(0, 300) }; }
+      }, u);
+      Object.assign(out.ifcread, await lt(nIr), await mem());
+      log('ifcread (the saved IFC, fingerprint read off the bytes): ' + JSON.stringify(out.ifcread));
+      if (!out.ifcread.ok || !out.ifcread.same) code = 1;
+    }
+    if (process.argv.includes('--reopen') && out.save.files?.some((f) => /\.(json|civilcraft)$/i.test(f.name))) {
       await page.evaluate(() => performance.clearMarks());
       const n7 = await ltN(), t7 = Date.now();
       // the pair together (the JSON names its IFC: opened alone, the page would ask for the other one); a JSON over 200 MB opens on its own
-      await page.setInputFiles('[data-file]', fs.existsSync(dir + 'cap11-saved.ifc') && out.save.files.find((f) => /\.json$/i.test(f.name)).bytes <= 200 * 1048576 ? [saved, dir + 'cap11-saved.ifc'] : [saved]);
+      await page.setInputFiles('[data-file]', fs.existsSync(dir + 'cap11-saved.ifc') && out.save.files.find((f) => /\.(json|civilcraft)$/i.test(f.name)).bytes <= 200 * 1048576 ? [saved, dir + 'cap11-saved.ifc'] : [saved]);
       await page.waitForFunction(() => !!performance.getEntriesByName('cv-open:shown').length, null, { timeout: TIMEOUT });
       await quiet(t7);
       out.reopen = { ms: Date.now() - t7, ...(await lt(n7)), ...(await mem()) };

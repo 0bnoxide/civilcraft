@@ -534,6 +534,16 @@
     "solid.make: picks are optional.",
     "Seleccione las superficies que cierran el sólido ({have} seleccionadas), o pulse Crear para usar todas las superficies visibles que aún no están en un sólido."
   ],
+  "nurbs.ui.need.more_curve": [
+    "Pick more closed flat curves if you like ({have} picked): a curve inside another becomes a hole. Then press Make.",
+    "surface.planar: extra picks are optional.",
+    "Seleccione más curvas planas cerradas si quiere ({have} seleccionadas): una curva dentro de otra se vuelve un agujero. Luego pulse Crear."
+  ],
+  "nurbs.ui.planar.done": [
+    "Flat surface: {n} surface(s), area {area} mm², the curves lie within {flat} mm of one plane.",
+    "Status line after Flat surface.",
+    "Superficie plana: {n} superficie(s), área {area} mm², las curvas quedan a {flat} mm de un plano."
+  ],
   "nurbs.ui.solid.none": [
     "No solids yet. Make a box, cylinder or sphere, or group surfaces that close a volume.",
     "Empty Solids list.",
@@ -573,6 +583,11 @@
     "{what}: done, {faces} faces, volume {volume} mm³. The engine's points moved up to {dev} mm to sit on the exact surfaces (tolerance {tol} mm); intersection points lie within {res} mm of both surfaces.",
     "After a Boolean: measured numbers.",
     "{what}: hecho, {faces} caras, volumen {volume} mm³. Los puntos del motor se movieron hasta {dev} mm para quedar sobre las superficies exactas (tolerancia {tol} mm); los puntos de intersección están a menos de {res} mm de ambas superficies."
+  ],
+  "nurbs.ui.solid.bool_exact": [
+    "{what}: done, {faces} faces, volume {volume} mm³. Exact: the new edges are true lines, circles and ellipses where the surfaces meet, and the volume comes from the surfaces themselves, not from triangles.",
+    "After a Boolean that ran on the exact surfaces (planes, cylinders, cones, spheres).",
+    "{what}: hecho, {faces} caras, volumen {volume} mm³. Exacto: las aristas nuevas son rectas, círculos y elipses verdaderos donde se cruzan las superficies, y el volumen sale de las propias superficies, no de triángulos."
   ],
   "nurbs.ui.solid.closes": [
     "The new faces close again (volume {volume} mm³).",
@@ -958,5 +973,115 @@
     "{n} quads were left out because their neighbours do not close up (a hole or a flipped face next to them).",
     "Why quads were left out.",
     "Se omitieron {n} cuadriláteros porque sus vecinos no se cierran (un agujero o una cara invertida a su lado)."
+  ],
+  "nurbs.ui.opt.copies": [
+    "Curves in between",
+    "Tween: how many curves to make between the two picked curves.",
+    "Curvas intermedias"
+  ],
+  "nurbs.ui.opt.match": [
+    "Match points by",
+    "Tween: how a point of one curve is paired with a point of the other.",
+    "Emparejar puntos por"
+  ],
+  "nurbs.ui.opt.match.param": [
+    "Parameter",
+    "Tween match choice.",
+    "Parámetro"
+  ],
+  "nurbs.ui.opt.match.length": [
+    "Arc length",
+    "Tween match choice.",
+    "Longitud de arco"
+  ],
+  "nurbs.ui.opt.refit": [
+    "Refit with fewer control points (uses the tolerance)",
+    "Tween: fit each new curve again within the tolerance.",
+    "Reajustar con menos puntos de control (usa la tolerancia)"
+  ],
+  "nurbs.ui.tween.done": [
+    "Tween made {n} curves in between, matched by {how}.",
+    "Status line after Tween.",
+    "Tween creó {n} curvas intermedias, emparejadas por {how}."
+  ],
+  "nurbs.ui.tween.turned": [
+    "The second curve was turned round so the ends line up.",
+    "Tween: curve direction flipped.",
+    "La segunda curva se invirtió para que los extremos coincidan."
+  ],
+  "nurbs.ui.tween.dev": [
+    "Largest fitting error {mm} mm.",
+    "Tween: deviation of a fitted curve.",
+    "Mayor error de ajuste: {mm} mm."
+  ],
+  "nurbs.ui.comb": [
+    "Curvature comb",
+    "Check box: draw a curvature comb on curves and surface edges.",
+    "Peine de curvatura"
+  ],
+  "nurbs.ui.iso": [
+    "Isocurves",
+    "Label of the isocurve count list.",
+    "Isocurvas"
+  ],
+  "nurbs.ui.iso_off": [
+    "Off",
+    "Isocurves: none drawn.",
+    "No"
+  ],
+  "nurbs.ui.comb_note": [
+    "Comb on {n} curves and edges, one scale: the longest tooth is a tenth of the biggest one. Largest curvature {k} 1/mm, which is a radius of {r} mm.",
+    "What the curvature comb shows, measured from the exact curves.",
+    "Peine en {n} curvas y bordes, a una sola escala: el diente más largo es una décima parte del más grande. Mayor curvatura {k} 1/mm, es decir un radio de {r} mm."
+  ],
+  "nurbs.ui.comb_flat": [
+    "Comb on {n} curves and edges: all of them are straight (no curvature).",
+    "The comb has nothing to show.",
+    "Peine en {n} curvas y bordes: todos son rectos (sin curvatura)."
+  ],
+  "nurbs.ui.iso.opt.dir": [
+    "Direction",
+    "Isocurve option.",
+    "Dirección"
+  ],
+  "nurbs.ui.iso.dir.u": [
+    "Along u",
+    "Isocurve direction: the curve runs in the u direction.",
+    "A lo largo de u"
+  ],
+  "nurbs.ui.iso.dir.v": [
+    "Along v",
+    "Isocurve direction: the curve runs in the v direction.",
+    "A lo largo de v"
+  ],
+  "nurbs.ui.iso.dir.both": [
+    "Both",
+    "Isocurve direction: one set each way.",
+    "Ambas"
+  ],
+  "nurbs.ui.iso.opt.at": [
+    "Where (0 to 1)",
+    "Isocurve option.",
+    "Dónde (0 a 1)"
+  ],
+  "nurbs.ui.iso.opt.count": [
+    "How many",
+    "Isocurve option.",
+    "Cuántas"
+  ],
+  "nurbs.ui.iso.opt.ends": [
+    "Include the edges",
+    "Isocurve option.",
+    "Incluir los bordes"
+  ],
+  "nurbs.ui.iso.done": [
+    "{n} curves made.",
+    "Status line after Isocurve.",
+    "Se crearon {n} curvas."
+  ],
+  "nurbs.ui.iso.trimmed": [
+    "The surface is trimmed: the curve runs over the whole surface under the trim.",
+    "Status line after Isocurve on a trimmed surface.",
+    "La superficie está recortada: la curva recorre toda la superficie bajo el recorte."
   ]
 }

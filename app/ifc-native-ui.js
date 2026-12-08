@@ -24,8 +24,9 @@ import { writePair, readNative, decide, reconcile } from './ifc-native.js';
 import { t } from './i18n.js';
 import { footOf } from './units.js';
 
-const isJson = (n) => /\.json$/i.test(n || ''), isIfc = (n) => /\.ifc$/i.test(n || '');
-const stemOf = (n) => String(n || '').replace(/\.civilcraft\.json$/i, '').replace(/\.(json|ifc)$/i, '');
+const isJson = (n) => /\.(civilcraft|json)$/i.test(n || ''), isIfc = (n) => /\.ifc$/i.test(n || '');   // DC.130: the project is .civilcraft; an older .json (or .civilcraft.json) still counts
+const stemOf = (n) => String(n || '').replace(/\.civilcraft(\.json)?$/i, '').replace(/\.(json|ifc)$/i, '');
+const OTHER_NAME = (n) => (/\.civilcraft\.json$/i.test(n) ? n.replace(/\.json$/i, '') : /\.civilcraft$/i.test(n) ? n + '.json' : null);   // DC.130: the partner may have been saved under the older or the newer spelling
 
 export function createNative(ctx) {
   let folder = null;      // the browser folder Save wrote to (File System Access), kept while the page is open
@@ -35,10 +36,10 @@ export function createNative(ctx) {
 
   async function save() {
     const p = P(), tgt = ctx.target(), stem = stemOf(tgt?.name) || ctx.fileStem();
-    ctx.busy(t('ifc.pair.busy', { json: stem + '.civilcraft.json', ifc: stem + '.ifc' }));
+    ctx.busy(t('ifc.pair.busy', { json: stem + '.civilcraft', ifc: stem + '.ifc' }));   // DC.130
     let w;
     try { w = await writePair(p, { stem, species: ctx.species?.() || null }); } catch (err) { ctx.busy(null); ctx.say(t('ifc.pair.failed', { why: err.message })); return false; }
-    const host = ctx.host, types = [{ description: 'CivilCraft project', extensions: ['.json'] }];   // i18n-ignore: an OS file type
+    const host = ctx.host, types = [{ description: 'CivilCraft project', extensions: ['.civilcraft'] }];   // i18n-ignore: an OS file type   // DC.130
     let how = '', note = '';
     try {
       if (host.kind === 'desktop') {
@@ -70,7 +71,7 @@ export function createNative(ctx) {
       }
     } catch (err) { ctx.say(t('ifc.pair.failed', { why: err.message })); return false; } finally { ctx.busy(null); }
     p.saved = p.version;
-    lastIfc = { name: w.ifcName, bytes: new TextEncoder().encode(w.ifcText) };
+    lastIfc = typeof w.ifcText === 'string' ? { name: w.ifcName, bytes: new TextEncoder().encode(w.ifcText) } : { name: w.ifcName, file: w.ifcText };   // 0.13 PERF.79: a very large file is a Blob: kept as it is, read when asked
     setWarnings([]);
     ctx.saved?.();
     ctx.say(t('ifc.pair.saved', { json: w.jsonName, ifc: w.ifcName, how }) + note);
@@ -82,7 +83,7 @@ export function createNative(ctx) {
     return new Promise((resolve) => {
       const dlg = document.createElement('dialog');
       dlg.className = 'cv-dialog'; dlg.setAttribute('data-ifc-pair', '');
-      const input = Object.assign(document.createElement('input'), { type: 'file', accept: isIfc(want) ? '.ifc' : '.json', className: 'visually-hidden' });
+      const input = Object.assign(document.createElement('input'), { type: 'file', accept: isIfc(want) ? '.ifc' : '.civilcraft,.json', className: 'visually-hidden' });   // DC.130: accept below lists both project spellings
       const btn = (text, cls, fn) => Object.assign(document.createElement('button'), { type: 'button', className: cls, textContent: text, onclick: fn });
       const h = Object.assign(document.createElement('h2'), { className: 'cv-h', textContent: t('ifc.pair.h') });
       const p = Object.assign(document.createElement('p'), { className: 'cv-note', textContent: t('ifc.pair.ask', { file: have, partner: want }) });
@@ -106,7 +107,7 @@ export function createNative(ctx) {
   async function partnerOf(file, hostFile, wantName) {
     const host = ctx.host;
     const dir = host.kind === 'desktop' && hostFile ? host.folderOf(hostFile) : folder;
-    if (dir) { try { const b = await dir.read(wantName); return { name: wantName, file: new File([b], wantName) }; } catch { /* not there */ } }
+    if (dir) { for (const nm of [wantName, OTHER_NAME(wantName)]) { if (!nm) continue; try { const b = await dir.read(nm); return { name: nm, file: new File([b], nm) }; } catch { /* not there */ } } }   // DC.130: either spelling
     if (host.kind === 'desktop') return null;
     const f = await askPartner(file.name, wantName);
     return f ? { name: f.name, file: f } : null;
@@ -133,6 +134,7 @@ export function createNative(ctx) {
     if (jsonText !== null) { try { jsonObj = JSON.parse(jsonText); } catch { jsonObj = null; } }
     if (!ifcF && !jsonObj?.pair) return false;   // a file that has the word but not as the project's key
     let ifcBytes = ifcF ? new Uint8Array(await ifcF.arrayBuffer()) : null, ifcName = ifcF?.name || null;
+    let pfFile = null;   // the partner IFC found beside a project file (a File, kept instead of its bytes when it is large)
     ctx.busy(t('cad.ui.reading', { file: (jsonF || ifcF).name }));
     let r = null;
     try {
@@ -141,16 +143,16 @@ export function createNative(ctx) {
       // one file of a pair: find the other
       if (!jsonF && r?.native) {
         ctx.busy(null);
-        const pf = await partnerOf(ifcF, hostFiles.find((h) => h.name === ifcF.name), r.native.jsonName || stemOf(ifcF.name) + '.civilcraft.json');
+        const pf = await partnerOf(ifcF, hostFiles.find((h) => h.name === ifcF.name), r.native.jsonName || stemOf(ifcF.name) + '.civilcraft');
         if (pf) { jsonText = await pf.file.text(); jsonObj = JSON.parse(jsonText); }
       } else if (!ifcF && jsonObj?.pair?.ifc) {
         ctx.busy(null);
         const pf = await partnerOf(jsonF, hostFiles.find((h) => h.name === jsonF.name), jsonObj.pair.ifc);
-        if (pf) { ifcBytes = new Uint8Array(await pf.file.arrayBuffer()); ifcName = pf.name; r = await readNative(ifcBytes); }
+        if (pf) { ifcBytes = new Uint8Array(await pf.file.arrayBuffer()); ifcName = pf.name; pfFile = pf.file; r = await readNative(ifcBytes); }
       }
     } catch (err) { ctx.busy(null); ctx.say(t('ifc.in.failed', { file: (ifcF || jsonF).name, why: err.message })); return true; }
     ctx.busy(null);
-    const jsonName = jsonF?.name || (jsonText !== null ? (r?.native?.jsonName || stemOf(ifcName) + '.civilcraft.json') : null);
+    const jsonName = jsonF?.name || (jsonText !== null ? (r?.native?.jsonName || stemOf(ifcName) + '.civilcraft') : null);
     const d = decide({ ifc: r ? { name: ifcName, native: r.native, current: r.current } : null, json: jsonText !== null ? { name: jsonName, text: jsonText } : null });
     if (d.open === 'import') { if (ifcF) await ctx.importIfc(ifcF); return true; }
     if (d.open === 'none') { ctx.say(t('cv.open.failed', { file: (jsonF || ifcF).name, why: t('ifc.pair.unreadable') })); return true; }
@@ -170,9 +172,9 @@ export function createNative(ctx) {
       // opened from the IFC on the desktop: Save writes the JSON beside it
       const hf = hostFiles.find((h) => h.name === ifcName);
       const dir = hf ? ctx.host.folderOf(hf) : null;
-      if (dir && hf.path) ctx.setTarget({ name: stemOf(ifcName) + '.civilcraft.json', path: hf.path.replace(/[^\\/]+$/, stemOf(ifcName) + '.civilcraft.json') });
+      if (dir && hf.path) ctx.setTarget({ name: stemOf(ifcName) + '.civilcraft', path: hf.path.replace(/[^\\/]+$/, stemOf(ifcName) + '.civilcraft') });   // DC.130
     }
-    lastIfc = ifcBytes ? { name: ifcName, bytes: ifcBytes } : null;
+    lastIfc = ifcBytes ? (ifcBytes.length > 64 * 1048576 && (pfFile || ifcF) ? { name: ifcName, file: pfFile || ifcF } : { name: ifcName, bytes: ifcBytes }) : null;   // 0.13 PERF.79: over 64 MB the file stays on disk (read again when asked)
     setWarnings(d.warnings.map((w) => ({ ...w, text: t(w.msg.key, w.msg.vars) })));
     if (d.warnings.length || extra) ctx.say(t(d.warnings[0]?.msg.key || 'ifc.pair.opened', d.warnings[0]?.msg.vars || { json: jsonName, ifc: ifcName }) + extra);
     else ctx.say(t('ifc.pair.opened', { json: jsonName, ifc: ifcName }));
@@ -187,7 +189,7 @@ export function createNative(ctx) {
     if (action === 'ifcSave') return save();
     if (action === 'ifcTake' && lastIfc) {
       const { readCivilIfc, applyIfcImport } = await import('./ifc-civil-read.js');
-      const p = P(), r = readCivilIfc(lastIfc.bytes, { units: p.state.units, foot: footOf(p.state.units, p.state.crs, p.state.foot) });
+      const p = P(), r = readCivilIfc(lastIfc.bytes || new Uint8Array(await lastIfc.file.arrayBuffer()), { units: p.state.units, foot: footOf(p.state.units, p.state.crs, p.state.foot) });
       const res = applyIfcImport(p, { ...r, alignments: [] }, { eg: -1, refs: true, keep: false, file: lastIfc.name });   // the pair's JSON already has its surfaces: the IFC's only as reference
       ctx.say(t('ifc.native.taken', { ifc: lastIfc.name, n: res.refs }));
       return true;

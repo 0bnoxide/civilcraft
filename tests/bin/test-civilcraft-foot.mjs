@@ -102,7 +102,7 @@ try {
     [{ units: 'ft', foot: 'ftUS', crs: crs(2256) }, 'US survey feet'],
     [{ units: 'ft', crs: crs(2256) }, 'international feet'],
     [{ units: 'ft' }, 'US survey feet'],
-    [{ units: 'm' }, 'metres'],
+    [{ units: 'm' }, 'meters'],
   ];
   for (const [state, label] of labels) {
     const p = new PJ.Project();

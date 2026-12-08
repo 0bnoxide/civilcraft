@@ -1,51 +1,46 @@
 ---
-title: What's new in 0.10
-summary: Railroads with spirals, cant, track corridors, turnouts and clearance envelopes, the Swept path add-on for vehicles, big surveys that stay smooth when you zoom, and the concept stage with BimCraft and ModelCraft.
+title: What's new in 0.12.1
+summary: A patch release to 0.12: a guided tour, menus that stay on screen, a full-screen crosshair, tear-off toolbars, the finished PRO-cad1 layout with a compact ribbon, a faster first paint and new Settings.
 section: start
 order: 5
-keywords: whats new, what's new, 0.10, release notes, changelog, changes, version, new features, railroad, railway, rail, rail alignment, spiral, transition, cant, track, track corridor, ballast, sleepers, formation, turnout, crossover, clearance envelope, swept path, vehicle, truck, trailer, turning, big survey, large surface, outline, zoom, survey points, labels, concept stage, massing, building lines, boundary, ground surface, undo, paving, lawns, regulations, pro layouts, trackpad, swipe, tour
+keywords: whats new, what's new, 0.12.1, patch, release notes, changelog, changes, version, new features, guided tour, tour, start card, menus, crosshair, tear-off toolbars, pro-cad1, ribbon, compact ribbon, settings, tooltips, units, add-ons, problems panel, pen, stylus
 ---
 
-This is what changed in CivilCraft 0.10, compared with 0.9. The big parts are railroads and the Swept path add-on.
-
-## New
-
-### Railroads
-
-- **Rail alignments** with spirals and cant, **track corridors** (ballast, sleepers, formation), **turnouts** and **clearance envelopes**, on the alignment, profile and corridor tools. See [Design a railway track](topic:railway).
-
-### Swept paths
-
-- **The Swept path add-on** (off by default) draws vehicle swept paths, checked against closed forms and published turning radii. See [Vehicle swept paths](topic:swept-paths).
-
-### Big surveys
-
-- A large surface no longer rebuilds its outline on every zoom, and survey points are thinned and labels capped when you zoom out.
-
-### Concept stage
-
-- With BimCraft and ModelCraft: survey points, a ground surface, the boundary, building lines and massing options. See [Draw building masses on a site](topic:building-masses).
+This is what changed in CivilCraft 0.12.1, a patch release to 0.12. It switches on a set of interface features that were finished but until now ran only in our test builds. Everything in 0.12 is still there: see What's new in 0.12 (earlier).
 
 ## Fixed
 
-- An edit that failed half-way left the half edit in the project.
-- What linked paving and lawns change was outside the undo step.
-- The Regulations add-on's language files had drifted, and a pack with no rules could not be ticked.
+- **Take the tour.** The start card's Take the tour button did nothing. It now opens the guided tour.
+- **Add-ons.** CivilCraft told add-ons it offered add-on API 1.4, so add-ons that ask for 1.5 were refused. It now offers 1.5.
 
-## In every app
+## Getting around
 
-- **Docking tool groups.** In a layout with a ribbon, tool rows or a toolbox, a group of tools can be docked as a palette beside the drawing. See [Dock a group of tools](common:dock-tool-groups).
-- **Four Pro layouts** (Ribbon, Workbench, Review, Studio) in an optional Pro skin, in {{ui:Settings}} › {{ui:Global}} › {{ui:Layout}}.
-- **A two-finger trackpad swipe pans** the plan.
-- **Tour tips** have one {{ui:Next}} button; the X closes the tour.
+- **A guided tour.** "I'm new…" walks you through the app on your first session, from the start card.
+- **Menus that stay on screen.** Menus and pop-up panels move back inside the window instead of running off an edge. When the toolbars leave the drawing too little room on a short or zoomed window, the app offers to tighten the layout (one row of tools, a folded ribbon, then icons only). Nothing changes without your Yes.
+- **Tear-off toolbars.** In the classic layout, a toolbar's "…" pulls it into its own window.
+- **A full-screen crosshair**, with its own switch in Settings.
+- **Type anywhere.** In layouts with a docked command line (Duncan, Rhino), start typing with the pointer over the drawing and the letters land in the command line, with the matching commands listed above it.
+- **Tooltips in two stages:** the tool's name and shortcut first, one line of description a moment later.
+- **Units on import.** A file with no units set asks for its units once, and the answer is kept for that file.
 
-## Said plainly
+## The finished PRO-cad1 layout
 
-- No railway engineer has compared the rail tools with a standard, and the rail LandXML and IFC were not opened in another program.
-- The Swept path add-on has not been checked against a real site and is in English only.
-- The big-survey timings were taken on a busy server, so no number is claimed here.
-- Docking tool groups has not been tried on two monitors.
-- The new tools were checked by automated tests in a browser, not yet by a person on a real project.
-- Languages beyond English are machine drafts, and some words new in 0.10 are still English only.
+- Smaller typed fields, fonts and close, pin and menu marks in panels; one zoom, one inset and one text size for panels and menus.
+- A panel's caret folds only its own section, and what you left open stays open next time.
+- The ribbon gets ‹ › scroll buttons when its tools run past the edge, a group's close mark that shows when you point at the group, and shorter labels. With Settings › Toolbar buttons › Icons only, the whole ribbon gets compact.
+- Menus, pop-ups and dialogs have drop shadows.
+- Pick a layout for this app only or for every app. Toolbar rows (Wrap, 1 row, Automatic) work inside a layout's tool rows.
+- The window paints faster at start: the layout's frame is drawn from the first bytes of the page and the app bar stays up while the layout loads.
 
-For the version before this one, see [What's new in 0.9](topic:whats-new-0-9).
+## Settings
+
+- The sections sit in a new order: Interface first, then Language and units, Input, Other; Input devices is under Input.
+- Hardware specs shows the exact report the app would send before you share it.
+- The view cube sits at the top or the bottom, the same in every app.
+- One list of every "Don't show this again" and "Don't ask again", each with Show again.
+
+## Add-ons and more
+
+- The add-ons on your account load in every app when you are signed in, and an add-on can no longer start twice after a reload.
+- An add-on that opens its own screen clears the start card.
+- A new version of the Problems panel, one shared pen and stylus handler, About › Report a problem that can add the steps you took, the icon set on every button, and larger icons in the browser tab.

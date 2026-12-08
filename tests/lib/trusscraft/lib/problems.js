@@ -5,6 +5,7 @@
  * Source `bimcraft.addon.trusscraft`. Words are English; `msg.key` is for the language files later. The first problem of any result is the
  * label that this is not truss design.
  */
+import { msg } from './msg.js';
 import { DISCLAIMER, TABLE_LABEL, LOAD_CASE_LABEL, PLATE_LABEL, BENDING_LABEL, DEFLECTION_LABEL, COMBO_LABEL } from './tables.js';
 
 let SRC = 'bimcraft.addon.trusscraft';
@@ -21,9 +22,9 @@ export function trussProblems(d, spec = {}) {
   if (!d || !d.ok) return out;
   const { g, res } = d;
   if (res.status === 'mechanism') out.push(P('mechanism', 'error', g.type === 'attic'
-    ? `The attic truss is a mechanism with pinned room corners (${res.dof} degree of freedom: the room's floor, knee walls and ceiling tie make a rectangle, and a rectangle with pinned corners folds flat). No forces are given. Set the room corners to rigid (a stated idealisation) to get a stable frame, or add a diagonal inside the room.`
+    ? `The attic truss is a mechanism with pinned room corners (${res.dof} degree of freedom: the room's floor, knee walls and ceiling tie make a rectangle, and a rectangle with pinned corners folds flat). No forces are given. Set the room corners to rigid (a stated idealization) to get a stable frame, or add a diagonal inside the room.`
     : `The ${g.type} truss is a mechanism as a pin-jointed frame (${res.dof} degree${res.dof > 1 ? 's' : ''} of freedom): its forces cannot be found by the method of joints. It stands only if its joints resist bending, which needs the truss designer's analysis.`, { part: 'mechanism', vars: { dof: res.dof } }));
-  if (d.frame) out.push(P('atticfixity', 'warning', `Attic truss: the room corners (${d.frame.room.join(', ')}) are treated as ${d.frame.fixity} so that the room is a stable frame; every force in this truss depends on that statement. Plates are not rigid: the manufacturer's rotational stiffness for the plates at those corners decides whether the idealisation holds. The room members are checked for bending only if you gave an Fb.`, { part: 'room' }));
+  if (d.frame) out.push(P('atticfixity', 'warning', `Attic truss: the room corners (${d.frame.room.join(', ')}) are treated as ${d.frame.fixity} so that the room is a stable frame; every force in this truss depends on that statement. Plates are not rigid: the manufacturer's rotational stiffness for the plates at those corners decides whether the idealization holds. The room members are checked for bending only if you gave an Fb.`, { part: 'room' }));
   else if (res.status === 'indeterminate') out.push(P('indeterminate', 'error', `The ${g.type} truss has ${res.extra} more members than a pin-jointed frame needs, so the method of joints cannot give its forces.`, { part: 'indeterminate' }));
   else if (res.status === 'unstable') out.push(P('unstable', 'error', 'The members do not form a stable frame between the bearings.', { part: 'unstable' }));
   for (const r of d.rows) {
@@ -72,10 +73,10 @@ export function layoutProblems(L, rule = {}) {
     else if (i.code === 'valleyskew') out.push(P('valleyskew', 'warning', `A valley at (${i.vars.x}, ${i.vars.y}) is not square to a ridge: a valley set is not made for it. The sections that cross it are made as they are.`, { part: 'valley' }));
     else if (i.code === 'valleysetskip') out.push(P('valleysetskip', 'warning', 'Valley set asked for, but no pair of valleys square to the main ridge was found in this roof: the roof was laid out by sections instead.', { part: 'valley' }));
     else if (i.code === 'valleylow') out.push(P('valleylow', 'note', `The valley set stops ${i.vars.from} mm from the ridge junction: the next truss would be only ${i.vars.rise} mm high. The last stretch is framed by hand.`, { part: 'valley' }));
-    else if (i.code === 'mouth') out.push(P('mouth', 'warning', `Valley set: ${i.vars.n} main truss${i.vars.n === 1 ? '' : 'es'} end at the wing's mouth. They need a girder truss or a bearing wall along the mouth: the girder's forces and a first beam size are listed with the set (its bearings and the walls or posts under them are NOT designed here).`, { part: 'valley' }));
+    else if (i.code === 'mouth') out.push(P('mouth', 'warning', msg('truss.mouth', { n: i.vars.n }), { part: 'valley' }));
     else if (i.code === 'valleyload') out.push(P('valleyload', 'note', 'The valley trusses stand on the main trusses\' top chords; their end reactions are listed with the valley trusses. They are NOT added to the main trusses\' loads here.', { part: 'valley' }));
   }
   for (const f of L.failures || []) out.push(P('failed', 'error', f.error === 'valleyparams' ? 'Valley set: the wing width and both pitches are needed.' : `Station at ${f.u} mm could not be generated (${f.error}) and is not in the set.`, { part: 'layout' }));
-  if (L.valley && L.valley.ok) out.push(P('valleyload', 'note', `Valley set: ${L.valley.trusses.length} valley trusses stand on the main roof (the wing ridge is ${Math.round(L.valley.ridgeZ)} mm above the plate). Their end reactions load the main trusses' top chords, and those main trusses are designed with them.`, { part: 'valley' }));
+  if (L.valley && L.valley.ok) out.push(P('valleyload', 'note', msg('truss.valleyload.main', { n: L.valley.trusses.length, ridge: Math.round(L.valley.ridgeZ) }), { part: 'valley' }));
   return out;
 }

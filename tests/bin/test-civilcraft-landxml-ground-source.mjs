@@ -70,7 +70,7 @@ function harness(project = new Project(), confirmDiscard = async () => true) {
     async reopenPair() {
       assert.equal(await files.saveProject(), true);
       const pair = downloads.slice(-2);
-      assert.match(pair[0].name, /\.civilcraft\.json$/);
+      assert.match(pair[0].name, /\.civilcraft$/);   // 0.13 DC.130: the project file is .civilcraft
       assert.match(pair[1].name, /\.ifc$/);
       const before = ctx.project;
       assert.equal(await native.openFiles(pair), true);
@@ -176,9 +176,7 @@ test('mixed geometry and changed native coordinates suppress the declaration wit
   editedDeclaration.landXmlSource.ground.coordinateSystem.desc = declared.replace('1.001', '1.002');
   await expectUncertain(harness(Project.fromJSON(editedDeclaration).project));
 
-  h.ctx.project.change('Add another TIN', (s) => {
-    s.moreSurfaces = [{ id: 'ts2', name: 'Imported other TIN', tin: { pts: pts.map((p) => ({ ...p, x: p.x + 10 })), faces: tin.faces } }];
-  });
+  h.ctx.project.addExtraSurfaces('Add another TIN', [{ name: 'Imported other TIN', pts: pts.map((p) => ({ ...p, x: p.x + 10 })), faces: tin.faces }]);
   await expectUncertain(h);
   await h.reopenPair();
   await expectUncertain(h);

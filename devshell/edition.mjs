@@ -138,7 +138,7 @@ for (const [lib, s] of Object.entries(kit.shell)) {
   fs.mkdirSync(to, { recursive: true });
   const keep = { bootstrap: (n) => /^bootstrap\.(min\.css|bundle\.min\.js)$/.test(n),
     'bootstrap-icons': (n) => n === 'bootstrap-icons.min.css' || n === 'fonts' || /^bootstrap-icons\.woff2?$/.test(n),
-    archivo: (n) => n.endsWith('.woff2') }[lib] || (() => true);
+    archivo: (n) => n.endsWith('.woff2'), 'noto-sans-lao': (n) => n.endsWith('.woff2') }[lib] || (() => true);
   for (const n of fs.readdirSync(from).sort()) {
     if (!keep(n)) continue;
     if (fs.statSync(path.join(from, n)).isDirectory()) copyTree(path.join(from, n), path.join(to, n), vendorSkip);
@@ -209,6 +209,12 @@ try {
   for (const f of ['render.php', 'stubs.php']) fs.copyFileSync(path.join(HERE, f), path.join(stage, 'devshell', f));
   fs.copyFileSync(path.join(SITE, 'core/components/app-settings.inc'), path.join(stage, 'devshell/site/core/components/app-settings.inc'));
   fs.copyFileSync(path.join(SITE, 'core/classes/Lang.php'), path.join(stage, 'devshell/site/core/classes/Lang.php'));
+  if (fs.existsSync(path.join(SITE, 'core/components/app-splash.inc'))) {   // 0.12: the start-up splash render.php prints in an edition of 0.12 or later
+    fs.copyFileSync(path.join(SITE, 'core/components/app-splash.inc'), path.join(stage, 'devshell/site/core/components/app-splash.inc'));
+    copyTree(path.join(SITE, 'core/components/sheets'), path.join(stage, 'devshell/site/core/components/sheets'));
+    fs.mkdirSync(path.join(stage, 'devshell/site/assets/css'), { recursive: true });
+    fs.copyFileSync(path.join(SITE, 'assets/css/app-splash.css'), path.join(stage, 'devshell/site/assets/css/app-splash.css'));
+  }
   copyTree(path.join(SITE, 'assets/lang/shell'), path.join(stage, 'devshell/site/assets/lang/shell'));
   if (fs.existsSync(path.join(SITE, 'assets/workspaces'))) copyTree(path.join(SITE, 'assets/workspaces'), path.join(stage, 'devshell/site/assets/workspaces'));   // the built-in layouts render.php embeds (0.7 WS.6)
   copyTree(path.join(ed, appRel), path.join(stage, 'app'));

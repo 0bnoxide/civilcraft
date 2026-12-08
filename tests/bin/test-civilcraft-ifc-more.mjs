@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* SPDX-License-Identifier: Apache-2.0 */
 // Slice 4: the project IFC export (ifc-civil-model.js + ifc-civil.js) writes every surface and design profile the project keeps, not
-// only the existing ground, the graded surface and the design profile: the other TINs a LandXML file brought (state.moreSurfaces) go
+// only the existing ground, the graded surface and the design profile: the other TINs a LandXML file brought (state.surfaces) go
 // out as TERRAIN elements under their own names; the design profile is named (profName) and each other design profile (moreProfiles)
 // is an IFC 4.3 child alignment with its own vertical layout (IFC4 / IFC2x3: CadCraft_Alignment.MoreProfiles). ifc-civil-read.js
 // reads them all back with the same names, triangles and PVIs, and the import keeps the profiles and, as the project's other surfaces,
@@ -28,7 +28,7 @@ registerHooks({
 const mod = (f) => import(pathToFileURL(path.join(APP, f)).href);
 const I18N = await mod('i18n.js');
 I18N.init({ strings: JSON.parse(fs.readFileSync(path.join(APP, 'lang/en.json'), 'utf8')) });
-const PJ = await mod('project.js'), IM = await mod('ifc-civil-model.js'), IW = await mod('ifc-civil.js'), RD = await mod('ifc-civil-read.js'), S3 = await mod('site3d.js');
+const PJ = await mod('project.js'), IM = await mod('ifc-civil-model.js'), IW = await mod('ifc-civil.js'), RD = await mod('ifc-civil-read.js'), S3 = await mod('site3d.js'), XS = await mod('extra-surfaces.js');
 
 let pass = 0, fail = 0;
 const ok = (c, m, x) => { if (c) { pass++; if (VERBOSE) console.log('  ok   ' + m); } else { fail++; console.log('  FAIL ' + m + (x !== undefined ? ' — ' + JSON.stringify(x).slice(0, 400) : '')); } };
@@ -55,9 +55,10 @@ function site(more = []) {
   p.state.units = 'm';
   p.state.surface.name = 'EG survey';
   p.state.surface.tin = grid(100);
-  if (more.length) p.state.moreSurfaces = more.map((x) => ({ id: p.nextId('ts'), name: x.name, ...(x.desc ? { desc: x.desc } : {}), tin: grid(x.z0) }));
+  if (more.length) p.addExtraSurfaces('add', more.map((x) => ({ name: x.name, ...(x.desc ? { desc: x.desc } : {}), ...grid(x.z0) })));
   return PJ.Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project;
 }
+const list = (q) => q.extraList().map((m) => ({ ...m, tin: q.xtins.get(m.id) }));
 const zAt = (s, x, y) => s.pts.find((q) => Math.abs(q.x - x) < 1e-6 && Math.abs(q.y - y) < 1e-6)?.z;
 const SCHEMAS = ['IFC4X3_ADD2', 'IFC4', 'IFC2X3'];
 
@@ -66,16 +67,16 @@ try {
   const p = site([{ name: 'FG Top', z0: 110, desc: 'finished grade' }, { name: 'Datum 2019', z0: 90 }]);
   ok(p.otherSurfaces().length === 2, 'the project keeps two other surfaces');
   const model = IM.civilIfcModel(p);
-  ok(JSON.stringify(model.surfaces.map((s) => [s.key, s.name])) === JSON.stringify([['eg', 'EG survey'], ['other', 'FG Top'], ['other', 'Datum 2019']]), 'the model: the existing ground, then the others in order', model.surfaces.map((s) => [s.key, s.name]));
+  ok(JSON.stringify(model.surfaces.map((s) => [s.key.split(':')[0], s.name])) === JSON.stringify([['eg', 'EG survey'], ['xs', 'FG Top'], ['xs', 'Datum 2019']]), 'the model: the existing ground, then the others in order', model.surfaces.map((s) => [s.key, s.name]));
   ok(model.surfaces.every((s) => s.faces.length === 8 && s.pts.length === 9), 'each with its whole TIN');
-  ok(model.surfaces[1].desc === 'finished grade' && model.surfaces[1].id !== model.surfaces[2].id, 'with its description and its own id');
+  ok(model.surfaces[1].desc === 'finished grade' && model.surfaces[1].key !== model.surfaces[2].key, 'with its description and its own id');
 
   for (const schema of SCHEMAS) {
     const r = IW.writeCivilIfc(model, { schema, now: NOW });
     ok(r.counts.surfaces === 3 && r.counts.triangles === 24, `${schema}: three surfaces written, 24 triangles`, r.counts);
     const gids = [...r.text.matchAll(/IFC(?:GEOGRAPHICELEMENT|BUILDINGELEMENTPROXY)\('([^']+)'/g)].map((m) => m[1]);
     ok(gids.length === 3 && new Set(gids).size === 3, `${schema}: each surface its own element (GlobalId)`, gids);
-    ok((r.text.match(/'Other surface'/g) || []).length >= 2 && r.text.includes("'finished grade'"), `${schema}: the others say what they are, and FG Top its description`);
+    ok((r.text.match(/'Extra surface'/g) || []).length >= 2 && r.text.includes("'finished grade'"), `${schema}: the others say what they are, and FG Top its description`);
     const back = RD.readCivilIfc(new TextEncoder().encode(r.text), { units: 'm' });
     ok(JSON.stringify(back.surfaces.map((s) => s.name)) === JSON.stringify(['EG survey', 'FG Top', 'Datum 2019']), `${schema}: read back, the same three names in order`, back.surfaces.map((s) => s.name));
     ok(back.surfaces.every((s) => s.faces.length === 8 && s.pts.length === 9), `${schema}: and the same triangles`, back.surfaces.map((s) => [s.faces.length, s.pts.length]));
@@ -87,7 +88,7 @@ try {
 
   section('the import keeps every other surface as the project\'s own, named, saved and exported again');
   const names = (q) => q.otherSurfaces().map((x) => x.name);
-  const drawn = (q) => S3.buildSite3D(S3.siteInput(q)).meshes.filter((m) => m.key.startsWith('surface-')).map((m) => m.name).join();   // the project's other surfaces in 3D
+  const drawn = (q) => S3.buildSite3D(S3.siteInput(q)).meshes.filter((m) => m.key.startsWith('xs:')).map((m) => m.name).join();   // the project's other surfaces in 3D
   for (const schema of SCHEMAS) {
     const back = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(model, { schema, now: NOW }).text), { units: 'm' });
     ok(back.surfaces[1]?.desc === 'finished grade' && !back.surfaces[2]?.desc, `${schema}: FG Top's description read back`, back.surfaces.map((x) => x.desc));
@@ -95,7 +96,7 @@ try {
     const res = RD.applyIfcImport(q, back, { eg: 0, refs: true, file: 'more.ifc' });
     ok(res.eg && res.kept === 2 && !res.left && q.undoStack.length === 1, `${schema}: the ground and both other surfaces in ONE undo step`, { res, undo: q.undoStack.length });
     ok(q.state.surface.name === 'EG survey' && q.eg().surface?.nT === 8, `${schema}: EG survey is the existing ground`);
-    ok(JSON.stringify(names(q)) === JSON.stringify(['FG Top', 'Datum 2019']) && q.state.moreSurfaces[0].desc === 'finished grade', `${schema}: FG Top and Datum 2019 kept with their names and FG Top's description`, q.state.moreSurfaces?.map((x) => [x.name, x.desc]));
+    ok(JSON.stringify(names(q)) === JSON.stringify(['FG Top', 'Datum 2019']) && q.extraList()[0].desc === 'finished grade', `${schema}: FG Top and Datum 2019 kept with their names and FG Top's description`, q.extraList().map((x) => [x.name, x.desc]));
     ok(!(q.ifcRefs || []).some((x) => x.cls === 'surface') && drawn(q) === 'FG Top,Datum 2019', `${schema}: drawn in 3D from the project, not as reference too`, { refs: (q.ifcRefs || []).map((x) => x.name), drawn: drawn(q) });
     // saved and reopened, then exported again: the same three surfaces, triangles and elevations
     const re = PJ.Project.fromJSON(JSON.parse(JSON.stringify(q.toJSON()))).project;
@@ -109,7 +110,7 @@ try {
     ok(Math.abs(zAt(again.surfaces[1], X0 + 200, Y0 + 200) - 114) < 1e-6 && Math.abs(zAt(again.surfaces[2], X0 + 100, Y0) - 91) < 1e-6 && again.surfaces[1].desc === 'finished grade', `${schema}: with their elevations and description`);
     // undo takes them out; redo brings them back with their TINs
     q.undo();
-    ok(!q.state.moreSurfaces && !q.eg().surface, `${schema}: undo takes the ground and the other surfaces back out`);
+    ok(!q.extraList().length && !q.eg().surface, `${schema}: undo takes the ground and the other surfaces back out`);
     q.redo();
     ok(JSON.stringify(names(q)) === JSON.stringify(['FG Top', 'Datum 2019']) && q.otherSurfaces().every((x) => x.surface?.nT === 8), `${schema}: redo brings them back with their TINs`, names(q));
   }
@@ -119,16 +120,16 @@ try {
     const own = site(), res = RD.applyIfcImport(own, back, { eg: -1, refs: true, file: 'more.ifc' });
     ok(res.kept === 2 && res.same.join() === 'EG survey' && !res.eg && JSON.stringify(names(own)) === JSON.stringify(['FG Top', 'Datum 2019']) && own.eg().surface?.nT === 8, 'no ground chosen: the other two kept, EG survey (the project\'s own ground, unchanged) skipped, the ground stays', { res, n: names(own) });
     // a project with room for one more: one kept, the rest shown as reference and counted
-    const full = site(Array.from({ length: PJ.MAX_MORE_SURFACES - 1 }, (_, i) => ({ name: 'S' + i, z0: 50 + i })));
+    const full = site(Array.from({ length: XS.MAX_EXTRA - 1 }, (_, i) => ({ name: 'S' + i, z0: 50 + i })));
     const rf = RD.applyIfcImport(full, back, { eg: 0, refs: true, file: 'more.ifc' });
-    ok(rf.kept === 1 && rf.left === 1 && full.state.moreSurfaces.length === PJ.MAX_MORE_SURFACES && names(full).at(-1) === 'FG Top', 'room for one: FG Top kept, Datum 2019 not', rf);
+    ok(rf.kept === 1 && rf.left === 1 && full.extraList().length === XS.MAX_EXTRA && names(full).at(-1) === 'FG Top', 'room for one: FG Top kept, Datum 2019 not', rf);
     ok(full.ifcRefs.filter((x) => x.cls === 'surface').map((x) => x.name).join() === 'Datum 2019', 'Datum 2019 shown as reference (FG Top is drawn from the project)', full.ifcRefs.map((x) => x.name));
     // a new ground chosen from the file: the old ground's name is no longer the project's, so a file surface of that name is kept
     const swap = site(), rs = RD.applyIfcImport(swap, back, { eg: 1, refs: true, file: 'more.ifc' });
     ok(swap.state.surface.name === 'FG Top' && !rs.dup && JSON.stringify(names(swap)) === JSON.stringify(['EG survey', 'Datum 2019']), 'FG Top made the ground: EG survey from the file kept, not skipped as the replaced ground', { rs, n: names(swap) });
     // keep: false (the IFC of a project-file pair, shown as reference only): as before, no surface kept
     const pair = site(), rp = RD.applyIfcImport(pair, back, { eg: -1, refs: true, keep: false, file: 'more.ifc' });
-    ok(!rp.kept && !pair.state.moreSurfaces && pair.ifcRefs.filter((x) => x.cls === 'surface').length === 3 && !pair.undoStack.length, 'keep: false: all three shown as reference, the project unchanged', rp);
+    ok(!rp.kept && !pair.extraList().length && pair.ifcRefs.filter((x) => x.cls === 'surface').length === 3 && !pair.undoStack.length, 'keep: false: all three shown as reference, the project unchanged', rp);
   }
 
   section('opened again after edits elsewhere: a changed surface of the same name is updated in place, in one undo step');
@@ -139,56 +140,61 @@ try {
     for (const schema of SCHEMAS) {
       const back = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(IM.civilIfcModel(edited), { schema, now: NOW }).text), { units: 'm' });
       // the project as saved: FG Top with a breakline, a grading family run on it and one on the existing ground
-      const q0 = site([{ name: 'FG Top', z0: 110, desc: 'finished grade' }, { name: 'Datum 2019', z0: 90 }]), id0 = q0.state.moreSurfaces[0].id;
-      q0.state.moreSurfaces[0].breaklines = [{ name: 'Crest', pts: [{ x: X0, y: Y0, z: 110 }, { x: X0 + 200, y: Y0, z: 112 }] }];
+      const q0 = site([{ name: 'FG Top', z0: 110, desc: 'finished grade' }, { name: 'Datum 2019', z0: 90 }]), id0 = q0.extraList()[0].id;
+      q0.state.surfaces[0].breaklines = [{ name: 'Crest', pts: [{ x: X0, y: Y0, z: 110 }, { x: X0 + 200, y: Y0, z: 112 }] }];
       const rec = (targetId) => ({ name: 'Bench', targetId, side: 1, steps: [{ width: 5, mode: 'slope', value: -0.5 }], cut: 2, fill: 3 }), D = '0'.repeat(64);
-      q0.state.gradingFamilies = [{ v: 1, id: 'f9', recipe: rec(id0), run: { recipe: rec(id0), surface: { id: 'ts90', digest: D }, offsets: [{ id: 'f90', digest: D }], daylight: null } }, { v: 1, id: 'f8', recipe: rec('eg'), run: null }];
-      const q = PJ.Project.fromJSON(JSON.parse(JSON.stringify(q0.toJSON()))).project, fg0 = q.state.moreSurfaces[0], oldTin = fg0.tin;
+      q0.state.gradingFamilies = [{ v: 1, id: 'f9', recipe: rec(id0), run: { recipe: rec(id0), surface: { id: 'sf90', digest: D }, offsets: [{ id: 'f90', digest: D }], daylight: null } }, { v: 1, id: 'f8', recipe: rec('eg'), run: null }];
+      const q = PJ.Project.fromJSON(JSON.parse(JSON.stringify(q0.toJSON()))).project, fg0 = list(q)[0], oldTin = fg0.tin;
       ok(fg0.breaklines?.length === 1 && q.state.gradingFamilies?.length === 2, `${schema}: (the saved project has FG Top's breakline and both families)`, { bl: fg0.breaklines, f: q.state.gradingFamilies });
       const res = RD.applyIfcImport(q, back, { eg: -1, refs: true, file: 'more.ifc' });
-      const fg = q.state.moreSurfaces[0];
+      const fg = list(q)[0];
       ok(res.updated.join() === 'FG Top' && res.same.join() === 'EG survey,Datum 2019' && !res.kept && !res.egDiff && res.families === 1 && q.undoStack.length === 1, `${schema}: FG Top updated, the other two unchanged, one undo step`, res);
       ok(JSON.stringify(names(q)) === JSON.stringify(['FG Top', 'Datum 2019']) && fg.id !== fg0.id && fg.desc === 'finished grade v2' && !fg.breaklines && Math.abs(zAt(fg.tin, X0 + 200, Y0 + 200) - 114.5) < 1e-6, `${schema}: in its place, a new id, the file's TIN and description, its old breaklines gone with the old TIN`, fg);
       ok(q.state.gradingFamilies[0].recipe.targetId === fg.id && q.state.gradingFamilies[0].run.recipe.targetId === fg0.id && q.state.gradingFamilies[1].recipe.targetId === 'eg', `${schema}: the grading family aimed at it follows; its last run still says the old version`, q.state.gradingFamilies);
       q.undo();
-      ok(q.state.moreSurfaces[0].id === fg0.id && q.state.moreSurfaces[0].tin === oldTin && q.state.moreSurfaces[0].desc === 'finished grade' && q.state.gradingFamilies[0].recipe.targetId === fg0.id, `${schema}: undo brings the old TIN, description and target back`);
+      ok(list(q)[0].id === fg0.id && list(q)[0].tin === oldTin && list(q)[0].desc === 'finished grade' && q.state.gradingFamilies[0].recipe.targetId === fg0.id, `${schema}: undo brings the old TIN, description and target back`);
       q.redo();
-      ok(q.state.moreSurfaces[0].id === fg.id && Math.abs(zAt(q.state.moreSurfaces[0].tin, X0 + 200, Y0 + 200) - 114.5) < 1e-6, `${schema}: redo, the new one again`);
+      ok(list(q)[0].id === fg.id && Math.abs(zAt(list(q)[0].tin, X0 + 200, Y0 + 200) - 114.5) < 1e-6, `${schema}: redo, the new one again`);
       const re = PJ.Project.fromJSON(JSON.parse(JSON.stringify(q.toJSON()))).project;
-      ok(Math.abs(zAt(re.state.moreSurfaces[0].tin, X0 + 200, Y0 + 200) - 114.5) < 1e-6 && re.state.moreSurfaces[0].desc === 'finished grade v2', `${schema}: saved and reopened, the update stays`);
+      ok(Math.abs(zAt(list(re)[0].tin, X0 + 200, Y0 + 200) - 114.5) < 1e-6 && list(re)[0].desc === 'finished grade v2', `${schema}: saved and reopened, the update stays`);
       const again = RD.applyIfcImport(re, back, { eg: -1, refs: true, file: 'more.ifc' });
       ok(!again.updated.length && again.same.length === 3 && !re.undoStack.length, `${schema}: the same file once more: nothing changes`, again);
     }
     const back = RD.readCivilIfc(new TextEncoder().encode(IW.writeCivilIfc(IM.civilIfcModel(edited), { now: NOW }).text), { units: 'm' });
     // with a ground chosen from the file too: the ground and the update in the same one undo step
     const both = site([{ name: 'FG Top', z0: 110 }]), rb = RD.applyIfcImport(both, back, { eg: 2, refs: true, file: 'more.ifc' });
-    ok(rb.eg && rb.updated.join() === 'FG Top' && both.state.surface.name === 'Datum 2019' && both.undoStack.length === 1 && Math.abs(zAt(both.state.moreSurfaces[0].tin, X0 + 200, Y0 + 200) - 114.5) < 1e-6, 'a ground chosen too: both in one undo step', rb);
+    ok(rb.eg && rb.updated.join() === 'FG Top' && both.state.surface.name === 'Datum 2019' && both.undoStack.length === 1 && Math.abs(zAt(list(both)[0].tin, X0 + 200, Y0 + 200) - 114.5) < 1e-6, 'a ground chosen too: both in one undo step', rb);
     both.undo();
-    ok(both.state.surface.name === 'EG survey' && Math.abs(zAt(both.state.moreSurfaces[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'and one undo takes both back');
+    ok(both.state.surface.name === 'EG survey' && Math.abs(zAt(list(both)[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'and one undo takes both back');
     // the existing ground is never updated this way
     const eg = site([{ name: 'FG Top', z0: 110.5 }, { name: 'Datum 2019', z0: 90 }]);
     eg.state.surface.tin = grid(99);
     const re = RD.applyIfcImport(eg, back, { eg: -1, refs: true, file: 'more.ifc' });
     ok(re.egDiff === 'EG survey' && !re.updated.length && Math.abs(zAt(eg.state.surface.tin, X0, Y0) - 99) < 1e-6 && !eg.undoStack.length, 'a changed EG survey in the file: said, the existing ground left as it is', re);
-    ok(!RD.sameTin(back.surfaces[0], RD.groundTin(eg)) && RD.sameTin(back.surfaces[1], eg.state.moreSurfaces[0].tin), 'sameTin tells the changed ground from the unchanged FG Top');
+    ok(!RD.sameTin(back.surfaces[0], RD.groundTin(eg)) && RD.sameTin(back.surfaces[1], list(eg)[0].tin), 'sameTin tells the changed ground from the unchanged FG Top');
     // a grading family's output is never overwritten
     const gr = site([{ name: 'FG Top', z0: 110 }]);
-    gr.state.moreSurfaces[0].gradingFamily = true;
+    gr.state.surfaces[0].gradingFamily = true;
     const rg = RD.applyIfcImport(gr, back, { eg: -1, refs: true, file: 'more.ifc' });
-    ok(rg.graded.join() === 'FG Top' && !rg.updated.length && Math.abs(zAt(gr.state.moreSurfaces[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'a grading family\'s output of that name: not overwritten, said', rg);
+    ok(rg.graded.join() === 'FG Top' && !rg.updated.length && Math.abs(zAt(list(gr)[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'a grading family\'s output of that name: not overwritten, said', rg);
+    // past the point limit for extra surfaces: not updated, said (a reopen would drop a surface)
+    const bg = site([{ name: 'FG Top', z0: 110 }, { name: 'Datum 2019', z0: 90 }]);
+    bg.state.surfaces[1].nPts = XS.MAX_TOTAL_POINTS - 8;   // Datum 2019 stands in for a big surface
+    const rbg = RD.applyIfcImport(bg, back, { eg: -1, refs: true, file: 'more.ifc' });
+    ok(rbg.big.join() === 'FG Top' && !rbg.updated.length && Math.abs(zAt(list(bg)[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'an update past the point limit: not made, said', rbg);
     // Studio Live: not updated (it never sends a TIN), said; the rest of the import as usual
     const lv = site([{ name: 'FG Top', z0: 110 }]);
     lv.studioLiveBound = true;
     const rl = RD.applyIfcImport(lv, back, { eg: -1, refs: true, file: 'more.ifc' });
-    ok(rl.live.join() === 'FG Top' && !rl.updated.length && rl.kept === 1 && Math.abs(zAt(lv.state.moreSurfaces[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'Studio Live: FG Top not updated, said; Datum 2019 still kept', rl);
+    ok(rl.live.join() === 'FG Top' && !rl.updated.length && rl.kept === 1 && Math.abs(zAt(list(lv)[0].tin, X0 + 200, Y0 + 200) - 114) < 1e-6, 'Studio Live: FG Top not updated, said; Datum 2019 still kept', rl);
   }
 
   const { writePair, readNative } = await mod('ifc-native.js');
   section('ambiguous IFC re-imports preserve saved surfaces and grading targets');
   {
     const frame = IM.civilIfcModel(site());
-    const fg = { key: 'other', id: 'ts1', name: 'FG', ...grid(100) };
-    const second = { ...fg, id: 'ts2', ...grid(101) };
+    const fg = { key: 'xs:sf1', id: 'sf1', name: 'FG', ...grid(100) };   // the writer's GlobalId comes from the key
+    const second = { ...fg, key: 'xs:sf2', id: 'sf2', ...grid(101) };
     const prefix = 'F'.repeat(120);
     const longA = { ...fg, name: prefix + 'A' }, longB = { ...second, name: prefix + 'B' };
     const padded = { ...fg, name: 'FG ' };
@@ -206,12 +212,12 @@ try {
       const fresh = new PJ.Project();
       fresh.state.units = 'm';
       RD.applyIfcImport(fresh, first.data, { refs: false, file: 'before.ifc' });
-      const targetId = fresh.state.moreSurfaces[0].id;
+      const targetId = list(fresh)[0].id;
       fresh.state.gradingFamilies = [{ v: 1, id: 'f8', run: null,
         recipe: { name: 'Bench', targetId, side: 1, steps: [{ width: 5, mode: 'slope', value: -0.5 }], cut: 2, fill: 3 } }];
       fresh.undoStack = [];
       const project = reopen ? PJ.Project.fromJSON(JSON.parse((await writePair(fresh, { now: NOW, stem: 'surface-matches' })).jsonText)).project : fresh;
-      const before = project.state.moreSurfaces;
+      const before = list(project);
       const result = RD.applyIfcImport(project, next.data, { refs: false, file: 'after.ifc' });
       return { project, before, result, first, next };
     };
@@ -224,11 +230,11 @@ try {
       ['trailing space after save and reopen', [padded], [second, padded]],
       ['space at the 120-character boundary', [boundaryPadded], [{ ...second, name: boundaryLabel }, boundaryPadded]],
       ['control character after save and reopen', [control], [{ ...second, name: 'FG bench' }, control]],
-      ['default surface name after save and reopen', [blank], [{ ...second, name: I18N.t('lx.def.surface') }, blank]],
+      ['default surface name after save and reopen', [blank], [{ ...second, name: I18N.t('xs.name.default') }, blank]],
       ['two live saved labels with one effective name', [fg, { ...second, name: 'FG ' }], [second], false],
     ]) {
       const { project, before, result, first, next } = await run(saved, incoming, reopen);
-      const actual = project.state.moreSurfaces;
+      const actual = list(project);
       const heights = (rows) => rows.map((row) => zAt(row.tin, X0, Y0));
       const unchanged = before.length === saved.length && actual.length === before.length
         && actual.every((row, i) => row.id === before[i].id && row.tin === before[i].tin);
@@ -243,8 +249,8 @@ try {
     }
     for (const [saved, incoming] of [[fg, fg], [padded, { ...fg, name: ' FG  ' }]]) {
       const unique = await run([saved], [{ ...incoming, ...grid(101) }]);
-      const updated = unique.project.state.moreSurfaces[0];
-      ok(unique.result.updated.join() === 'FG' && unique.project.state.moreSurfaces.length === 1
+      const updated = list(unique.project)[0];
+      ok(unique.result.updated.join() === 'FG' && list(unique.project).length === 1
         && zAt(updated.tin, X0, Y0) === 101 && updated.id !== unique.before[0].id
         && unique.project.state.gradingFamilies[0].recipe.targetId === updated.id && unique.project.undoStack.length === 1,
         'one unambiguous IFC match still updates the TIN and retargets its family', { incoming: incoming.name, ...unique.result });
@@ -258,7 +264,7 @@ try {
     const firstProject = new PJ.Project();
     firstProject.state.units = 'm';
     const firstImport = RD.applyIfcImport(firstProject, initialIfc.data, { eg: 0, refs: true, file: 'ground-and-tin.ifc' });
-    const firstNamed = firstProject.state.moreSurfaces?.[0];
+    const firstNamed = list(firstProject)[0];
     ok(new Set(initialIfc.gids).size === 2 && firstImport.eg && firstImport.kept === 1 && firstImport.refs === 0
       && firstProject.state.surface.name === 'EG ' && zAt(firstProject.state.surface.tin, X0, Y0) === 100
       && firstNamed?.name === 'EG' && zAt(firstNamed.tin, X0, Y0) === 110,
@@ -274,10 +280,10 @@ try {
         if (json === null) project.state.surface.name = 'EG ';
         const before = project.state.surface.tin;
         const result = RD.applyIfcImport(project, parse(surfaces).data, { refs: true, file: 'raised-eg.ifc' });
-        const [named] = project.state.moreSurfaces;
+        const [named] = list(project);
         ok(result.updated.join() === 'EG' && !result.egDiff && !result.ambiguous.length
           && project.state.surface.name === 'EG ' && project.state.surface.tin === before && zAt(before, X0, Y0) === 100
-          && project.state.moreSurfaces.length === 1 && named.name === 'EG' && zAt(named.tin, X0, Y0) === 111,
+          && list(project).length === 1 && named.name === 'EG' && zAt(named.tin, X0, Y0) === 111,
           path + ' with ' + contents + ' updates the named TIN and preserves ground', result);
       }
     }
@@ -287,14 +293,14 @@ try {
     const originalGround = ground.state.surface.tin;
     const groundInput = parse([second]).data;
     const protectedGround = RD.applyIfcImport(ground, groundInput, { refs: false, file: 'ground-match.ifc' });
-    ok(protectedGround.egDiff === 'FG' && !ground.state.moreSurfaces?.length
+    ok(protectedGround.egDiff === 'FG' && !list(ground).length
       && ground.state.surface.tin === originalGround && !ground.undoStack.length,
       'an exact match to existing ground leaves the ground in place and reports the difference', protectedGround);
     const referenceProject = site();
     referenceProject.state.surface.name = 'FG';
     const refOnly = RD.applyIfcImport(referenceProject, parse([fg, { ...second, name: ' FG ' }]).data,
       { keep: false, refs: true, file: 'reference.ifc' });
-    ok(refOnly.refs === 2 && !refOnly.ambiguous?.length && !referenceProject.state.moreSurfaces?.length,
+    ok(refOnly.refs === 2 && !refOnly.ambiguous?.length && !list(referenceProject).length,
       'reference-only import shows both matching IFC surfaces as references', refOnly);
   }
 
@@ -324,7 +330,7 @@ try {
   RD.applyIfcImport(datumProject, fullDatumIfc, { refs: false, file: 'full-datum.ifc' });
   const markedDatumIfc = importDatum('IFC datum with direction mark', 101, 'NGVD29\\X2\\200E\\X0\\');
   RD.applyIfcImport(datumProject, markedDatumIfc, { refs: false, file: 'marked-datum.ifc' });
-  const namedDatums = ({ state }) => [state.surface, ...state.moreSurfaces]
+  const namedDatums = (q) => [q.state.surface, ...list(q)]
     .map(({ name, tin }) => [name, tin.sourceVertical?.verticalDatum]);
   const expectedDatums = JSON.stringify([
     ['Datum base', 'NAVD88'], ['Datum proposal', 'NGVD29'],
@@ -339,10 +345,10 @@ try {
   }
   const legacy = JSON.parse(datumPair.jsonText);
   delete legacy.surface.tin.sourceVertical;
-  legacy.moreSurfaces[0].tin.sourceVertical = { verticalDatum: 29 };
+  legacy.surfaces[0].tin.sourceVertical = { verticalDatum: 29 };
   legacy.landXmlSource = { file: 'legacy.xml', verticalDatum: 'NAVD88' };
   const unknown = PJ.Project.fromJSON(legacy).project;
-  ok(!('sourceVertical' in unknown.state.surface.tin) && !('sourceVertical' in unknown.state.moreSurfaces[0].tin),
+  ok(!('sourceVertical' in unknown.state.surface.tin) && !('sourceVertical' in list(unknown)[0].tin),
     'missing and invalid per-TIN declarations remain unknown despite a document-level declaration');
 
   section('a project with no other surfaces writes what it did before');
@@ -356,7 +362,7 @@ try {
 
   section('a removed surface is no longer exported');
   const p2 = site([{ name: 'FG Top', z0: 110 }, { name: 'Datum 2019', z0: 90 }]);
-  p2.removeOtherSurface(p2.state.moreSurfaces[0].id);
+  p2.removeExtraSurface(p2.extraList()[0].id);
   ok(JSON.stringify(IM.civilIfcModel(p2).surfaces.map((s) => s.name)) === JSON.stringify(['EG survey', 'Datum 2019']), 'FG Top removed: the IFC has the ground and Datum 2019');
 
   section('every design profile goes into the IFC, under its own name, and comes back');
