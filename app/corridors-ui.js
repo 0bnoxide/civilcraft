@@ -112,7 +112,7 @@ export function createCorridors(ctx) {
     const a = alOf(id), nc = CO.corridorObjects(p.state).filter((c) => c.alignment === id).length;
     const text = (opts.ground || opts.corridor) ? t('co.ref.done.bundle', { name: a.name, file: name, ground: r.ground, corridors: opts.corridor ? nc : 0 }) : t('co.ref.done', { name: a.name, file: name });
     ctx.say(text);
-    flash = { text: text + (r.unitsAdopted ? ' ' + t('co.units.adopted', { units: r.unitsAdopted === 'm' ? t('co.units.m') : t('co.units.ft'), file: name }) : '') + (r.notes && (r.notes.targets || r.notes.clips) && opts.corridor ? ' ' + t('co.what.notbrought', { n: r.notes.targets + r.notes.clips, file: name }) : ''), ok: true, v: p.version };
+    flash = { text: text + (r.unitsAdopted ? ' ' + t('co.units.adopted', { units: r.unitsAdopted === 'm' ? t('co.units.m') : t('co.units.ft'), file: name }) : '') + (r.notes && (r.notes.targets || r.notes.clips) && opts.corridor ? ' ' + t('co.what.notbrought', { n: r.notes.targets + r.notes.clips, file: name }) : '') + (r.skipped ? ' ' + t('co.ground.skipped', { n: r.skipped, file: name }) : ''), ok: true, v: p.version };
     render();
     return { ok: true, id, ground: r.ground, notes: r.notes };
   }
@@ -136,7 +136,7 @@ export function createCorridors(ctx) {
     if (r?.why === 'units') { note(t('co.err.units', { file: name, units: r.units }), false); return r; }
     if (!r?.ok) { note(t(bundle ? 'co.err.missing2' : 'co.err.missing', { name: aname, file: name }), false); return r; }
     const changed = r.changed || r.groundChanged;
-    note(changed ? t('co.reload.changed', { name: a.name, file: name }) : t('co.reload.same', { name: a.name, file: name }), true);
+    note((changed ? t('co.reload.changed', { name: a.name, file: name }) : t('co.reload.same', { name: a.name, file: name })) + (r.skipped ? ' ' + t('co.ground.skipped', { n: r.skipped, file: name }) : ''), true);
     return r;
   }
   function chooseFile(forAlignment = null) { reloadFor = forAlignment; input.value = ''; input.click(); }

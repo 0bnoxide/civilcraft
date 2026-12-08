@@ -143,5 +143,29 @@ section('An alignment from another file');
   bad.alignments[0].ref = 'x';
   ok(!('ref' in Project.fromJSON(bad).project.state.alignments[0]), 'a reference that is not an object is dropped');
 }
+{
+  // the alignment's own corridor moved: terrains made of it and filters that picked it follow its new id
+  const st = { alignments: [{ id: 'a1', name: 'Main', corridor: { on: true } }, { id: 'a2', name: 'Side', corridor: null }],
+    terrains: [{ id: 'tn1', objects: [{ kind: 'corridor', id: 'a1' }, { kind: 'pad', id: 'a1x1' }] }],
+    terrainFilters: [{ id: 'tf1', match: { object: { kind: 'corridor', id: 'a1', ids: ['corridor:a1', 'pad:pd1'] } } }] };
+  let n = 4;
+  const nid = CO.moveCorridor(st, 'a1', 'a2', () => 'cr' + (++n));
+  ok(nid === 'cr5' && st.terrains[0].objects[0].id === 'cr5' && st.terrains[0].objects[1].id === 'a1x1', 'its terrain membership follows it (and nothing else changes)', st.terrains[0].objects);
+  ok(st.terrainFilters[0].match.object.id === 'cr5' && JSON.stringify(st.terrainFilters[0].match.object.ids) === JSON.stringify(['corridor:cr5', 'pad:pd1']), 'and the saved filter that picked it', st.terrainFilters[0].match.object);
+  // a referenced alignment's corridors are read-only: no move into or out of them, nothing changed
+  const rs = () => ({ alignments: [{ id: 'a1', name: 'Mine', corridor: { on: true }, corridors: [{ id: 'cr1', name: 'Local', on: true }] }, { id: 'a2', name: 'Ref', corridor: { on: true }, corridors: [{ id: 'cr2', name: 'Theirs', on: true }], ref: { file: 'x', id: 'a9', name: 'X', corridor: true } }] });
+  const s1 = rs(), s1j = JSON.stringify(s1), s2 = rs(), s2j = JSON.stringify(s2);
+  ok(CO.moveCorridor(s1, 'cr1', 'a2', () => 'cr7') === null && JSON.stringify(s1) === s1j, 'into a referenced alignment\'s corridors: refused, the corridor stays');
+  ok(CO.moveCorridor(s2, 'cr2', 'a1', () => 'cr8') === null && JSON.stringify(s2) === s2j, 'out of them: refused too');
+  // another corridor takes widths or elevations from it: a target can only name an alignment's own corridor, so the move is refused
+  const tg = (where) => ({ alignments: [{ id: 'a1', name: 'Main', corridor: { on: true } }, { id: 'a2', name: 'Side', corridor: null },
+    { id: 'a3', name: 'Ramp', corridor: { on: true, ...(where === 'wl' ? { targets: [{ side: 'L', what: 'width', part: 'eop', from: { kind: 'corridor', id: 'a1', line: 'EOP' } }] } : { regions: [{ from: 0, L: { uses: [{ tpl: 'tp1', targets: { EOP: { kind: 'corridor', id: 'a1', line: 'EOP' } } }], end: null }, R: { uses: [], end: null } }] }) } }] });
+  for (const where of ['wl', 'use']) {
+    const s = tg(where), sj = JSON.stringify(s);
+    ok(CO.moveCorridor(s, 'a1', 'a2', () => 'cr9') === null && JSON.stringify(s) === sj, 'a corridor another one targets (' + (where === 'wl' ? 'a WL.25 target' : 'a template point target') + '): the move is refused, nothing changes');
+  }
+  const free = tg('wl'); free.alignments[2].corridor.targets[0].from.id = 'a7';
+  ok(CO.moveCorridor(free, 'a1', 'a2', () => 'cr9') === 'cr9', 'targets on other corridors do not stop it');
+}
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

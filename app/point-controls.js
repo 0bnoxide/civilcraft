@@ -166,7 +166,7 @@ class ParentOffsetSource {
     if (!r || r.outside) return { why: 'range' };
     return { t: r.off, z: fin(r.z) ? r.z : null, sta: r.sta };
   }
-  stations() { return this.oa?.ok ? [this.oa.S0, this.oa.S1] : []; }
+  stations() { return this.oa?.ok ? this.oa.keyStations().map((q) => q.psta) : []; }   // its range ends and every offset / vertical table station (parent = corridor stations)
 }
 /** Any other alignment (an alignment, or an offset alignment of another parent): the section line is cut with it. */
 class LineSource {

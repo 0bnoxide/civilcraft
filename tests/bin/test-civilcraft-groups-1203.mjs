@@ -132,5 +132,18 @@ section('Terrain templates and the merge list');
   ok(sh && sh.length === 4, 'a terrain template can take a group\'s outline as its shape');
   ok(p.clipShape({ kind: 'group', id: 'nope' }) === undefined, 'a group that is gone: undefined (the shape is gone)');
 }
+
+section('A group holding a feature template cannot shape a ground-method area (its outline comes from the ground)');
+{
+  const p = site();
+  p.change('g', (s) => {
+    s.features.push(sq('f1', 'Pad', 40, 40, 80, 80, 104), sq('f2', 'Plain', 120, 40, 160, 80, 104));
+    s.featureGroups = [grp('fg1', 'With template', ['f1'], { members: [{ kind: 'line', id: 'f1' }, { kind: 'template', id: 'ft1' }], boundary: 'f1' }), grp('fg2', 'Lines only', ['f2'], { boundary: 'f2' })];
+    s.merge = { order: {}, clips: [{ id: 'cl1', name: 'Area', shape: { kind: 'group', id: 'fg1' }, mode: 'ground', targets: null, grid: { method: 'idw' } }, { id: 'cl2', name: 'Area 2', shape: { kind: 'group', id: 'fg2' }, mode: 'ground', targets: null, grid: { method: 'idw' } }] };
+  });
+  let err = null, A = null;
+  try { A = p.groundAreas(); p.eg(); } catch (e) { err = String(e); }
+  ok(!err && A.length === 1 && A[0].id === 'cl2' && p.eg().surface, 'no recursion: the template group\'s area is left out, the other group\'s area stays, the ground builds', err || A?.map((a) => a.id));
+}
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

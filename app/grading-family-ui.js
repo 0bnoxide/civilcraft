@@ -3,6 +3,30 @@ import { t } from './i18n.js';
 import { MAX_GRADING_STEPS } from './grading-family.js';
 import { FEATURE_DEFAULTS } from './featureline.js';
 import { fixed, footOf, formatStation, unitOf, volumeText } from './units.js';
+import { surfaceFromFaces } from './tin.js';
+
+export function checkGradingFaceSlopes(tin, limitPercent) {
+  if (!Array.isArray(tin?.pts) || !Array.isArray(tin.faces) || !tin.faces.length
+    || tin.pts.some((p) => !p || ![p.x, p.y, p.z].every(Number.isFinite))) return null;
+  for (const f of tin.faces) {
+    if (!Array.isArray(f) || f.length !== 3 || ![f[0], f[1], f[2]].every(Number.isInteger)) return null;
+  }
+  const { surface } = surfaceFromFaces(tin);
+  // If a face was dropped, its index in the analysis would no longer match the preview.
+  if (!surface || surface.nT !== tin.faces.length) return null;
+
+  const hasLimit = Number.isFinite(limitPercent) && limitPercent >= 0;
+  const minimumExcess = hasLimit ? 1e-9 * Math.max(1, limitPercent) : Infinity;
+  const aboveLimit = [];
+  let maximum = 0;
+  for (let i = 0; i < surface.nT; i++) {
+    const percent = 100 * surface.slopeOf(i).slope;
+    if (!Number.isFinite(percent)) return null;
+    maximum = Math.max(maximum, percent);
+    if (hasLimit && percent - limitPercent > minimumExcess) aboveLimit.push(i);
+  }
+  return { maximum, aboveLimit, invalidLimit: limitPercent != null && !hasLimit };
+}
 
 export function createGradingFamilyEditor({ el, project, units, row, redraw, say }) {
   let editor = null;
@@ -39,12 +63,35 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     const cut = number('cv-fl-family-cut', recipe.cut), fill = number('cv-fl-family-fill', recipe.fill);
     const from = number('cv-fl-family-from', recipe.from), to = number('cv-fl-family-to', recipe.to);
     const startTaper = number('cv-fl-family-start-taper', recipe.startTaper), endTaper = number('cv-fl-family-end-taper', recipe.endTaper);
+    const faceLimit = number('cv-fl-family-face-limit');
+    faceLimit.min = '0';
     const fields = recipe.steps.map(offsetFields);
     const steps = el('div', { 'data-fl-family-steps': '' });
     const report = el('p', { className: 'cv-note', 'data-fl-family-status': '', role: 'status' },
       saved?.run ? t('fl.family.last', { name: saved.run.recipe.name }) : '');
     const idleStatus = report.textContent;
-    const invalidate = () => { e.preview = null; apply.disabled = true; report.textContent = idleStatus; redraw(); };
+    const faceReport = el('p', { className: 'cv-note', 'data-fl-family-face-status': '', role: 'status' });
+    const invalidate = () => {
+      e.preview = null;
+      e.faceSlopes = null;
+      apply.disabled = true;
+      report.textContent = idleStatus;
+      faceReport.textContent = '';
+      redraw();
+    };
+    const updateFaceSlopes = () => {
+      if (!e.preview || !current(project(), e)) return;
+      const limit = optionalNumber(faceLimit);
+      const slopes = e.faceSlopes = checkGradingFaceSlopes(e.preview.tin, limit);
+      if (!slopes) {
+        faceReport.textContent = t('fl.family.faces.unavailable');
+        return;
+      }
+      const maximum = t('fl.family.faces.maximum', { slope: fixed(slopes.maximum, 3) });
+      const comparison = slopes.invalidLimit ? t('fl.family.faces.invalid.limit') : limit == null ? ''
+        : t('fl.family.faces.above', { n: slopes.aboveLimit.length, total: e.preview.tin.faces.length });
+      faceReport.textContent = comparison ? maximum + ' ' + comparison : maximum;
+    };
     const getRecipe = () => ({ name: name.value, targetId: target.value, side: Number(side.value), cut: cut.valueAsNumber,
       fill: fill.valueAsNumber, from: optionalNumber(from), to: optionalNumber(to),
       startTaper: optionalNumber(startTaper), endTaper: optionalNumber(endTaper),
@@ -65,6 +112,7 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
       const draft = getRecipe();
       const slopeNote = draft.startTaper > 0 || draft.endTaper > 0 ? ' ' + t('fl.family.taper.slope.note') : '';
       const result = e.preview = p.previewGradingFamily(parent.id, draft);
+      updateFaceSlopes();
       const failed = result.ties.filter((tie) => !tie.point);
       const examples = failed.slice(0, 5).map((tie) => formatStation(tie.station, units())).join(', ');
       const status = failed.length && result.problem !== 'taper-ground' ? t('fl.family.tie.status', { n: failed.length, stations: examples })
@@ -129,13 +177,19 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
       }));
     }
     drawSteps();
-    const form = el('div', { 'data-fl-family': '', oninput: invalidate },
+    const form = el('div', { 'data-fl-family': '', oninput: (event) => {
+      if (event.target === faceLimit) {
+        updateFaceSlopes();
+        redraw();
+      } else invalidate();
+    } },
       el('div', { className: 'cv-props' }, ...row(t('fl.family.name'), name, name.id), ...row(t('fl.family.target'), target, target.id),
         ...row(t('fl.side'), side, side.id), ...row(t('fl.family.from', { unit }), from, from.id), ...row(t('fl.family.to', { unit }), to, to.id),
         ...row(t('fl.family.taper.start', { unit }), startTaper, startTaper.id), ...row(t('fl.family.taper.end', { unit }), endTaper, endTaper.id),
-        ...row(t('fl.family.cut'), cut, cut.id), ...row(t('fl.family.fill'), fill, fill.id)),
+        ...row(t('fl.family.cut'), cut, cut.id), ...row(t('fl.family.fill'), fill, fill.id),
+        ...row(t('fl.family.faces.limit'), faceLimit, faceLimit.id)),
       el('p', { className: 'cv-note' }, t('fl.family.note')), el('p', { className: 'cv-note' }, t('fl.family.taper.note')), steps,
-      el('div', { className: 'cv-actions' }, add, save, preview, apply), report);
+      el('div', { className: 'cv-actions' }, add, save, preview, apply), report, faceReport);
     e.nodes = [el('h3', { className: 'cv-h3' }, t('fl.family.head')), form];
     return e.nodes;
   }
@@ -165,6 +219,17 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
       canvas.fill();
       canvas.stroke();
       canvas.globalAlpha = 1;
+      if (e.faceSlopes?.aboveLimit.length) {
+        canvas.save();
+        canvas.beginPath();
+        for (const i of e.faceSlopes.aboveLimit) { trace(tin.faces[i].map((j) => tin.pts[j])); canvas.closePath(); }
+        canvas.fillStyle = canvas.strokeStyle = colors.red || colors.action;
+        canvas.globalAlpha = 0.45;
+        canvas.fill();
+        canvas.globalAlpha = 1;
+        canvas.stroke();
+        canvas.restore();
+      }
     }
     canvas.setLineDash([5, 3]);
     canvas.lineWidth = 2;

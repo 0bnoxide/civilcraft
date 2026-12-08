@@ -96,6 +96,8 @@ export function installFeatureGroups(Project) {
       ...terrainItem(groupAsTerrain(g), () => this.groupBuilt(g)), kind: 'group', about: { kind: 'group', id: g.id },
     }));
   };
+  /** Whether a group's surface (so its outline) is worked out from the existing ground: it holds a feature template (FX.779). */
+  Project.prototype.groupNeedsGround = function (id) { const g = (this.state.featureGroups || []).find((x) => x.id === id); return !!g && membersOf(g).templates.length > 0; };
   /** The outline of a group in plan: its boundary line, else the outline round its lines and points; null when it has no surface. */
   Project.prototype.groupOutline = function (id) {
     const g = (this.state.featureGroups || []).find((x) => x.id === id);

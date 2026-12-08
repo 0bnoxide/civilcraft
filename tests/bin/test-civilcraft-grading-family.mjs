@@ -17,6 +17,8 @@ registerHooks({ resolve(spec, ctx, next) {
 const { Project } = await import(pathToFileURL(path.join(app, 'project.js')));
 const { init } = await import(pathToFileURL(path.join(app, 'i18n.js')));
 const { createLive } = await import(pathToFileURL(path.join(app, 'live.js')));
+const { checkGradingFaceSlopes } = await import(pathToFileURL(path.join(app, 'grading-family-ui.js')));
+assert.equal(typeof checkGradingFaceSlopes, 'function', 'grading Preview exposes a proposed-face slope check');
 init({ strings: JSON.parse(fs.readFileSync(path.join(app, 'lang/en.json'), 'utf8')) });
 
 const xyz = (x, y, z = 100) => ({ x, y, z });
@@ -561,6 +563,50 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(p.saveGradingFamily('f1', good).problem, null);
   assert.equal((await beforeSave.takeoff()).problem, 'stale');
   assert.equal(p.applyGradingFamily(beforeSave).problem, 'stale');
+}
+
+
+{
+  const p = open(file({ units: 'ft', features: [{ ...file().features[0], pts: [xyz(0, 0), xyz(20, 0)] }] }));
+  const design = { ...recipe, cut: 1.5, fill: 1.5, steps: [{ width: 2, mode: 'delta', value: 1 }] };
+  const square = p.previewGradingFamily('f1', design);
+  const tapered = p.previewGradingFamily('f1', { ...design, startTaper: 2, endTaper: 2 });
+  assert.equal(square.problem, null);
+  assert.equal(tapered.problem, null);
+  const limit = 100 / 1.5;
+  const squareCheck = checkGradingFaceSlopes(square.tin, limit);
+  near(squareCheck.maximum, limit);
+  assert.deepEqual(squareCheck.aboveLimit, [], 'a face at the limit is not highlighted');
+  // In the daylight band of the taper, the transverse grade is 2/3 and
+  // the longitudinal grade is (1 + 2/1.5) / 2 = 7/6. The resultant is sqrt(65)/6.
+  const taperCheck = checkGradingFaceSlopes(tapered.tin, limit);
+  near(taperCheck.maximum, 100 * Math.sqrt(65) / 6);
+  assert.equal(tapered.tin.faces.length, 156);
+  assert.equal(taperCheck.aboveLimit.length, 14);
+  for (const index of taperCheck.aboveLimit) {
+    const face = tapered.tin.faces[index].map((i) => tapered.tin.pts[i]);
+    assert.ok(face.every((p) => p.x <= 2) || face.every((p) => p.x >= 18), 'the highlighted faces are on the taper ends');
+  }
+  assert.deepEqual(checkGradingFaceSlopes(tapered.tin, 66.667), taperCheck);
+}
+
+{
+  const x = 750000, y = 4200000;
+  // The projected triangle uses perpendicular five-unit legs with rises 3 and 4,
+  // so the combined gradient has magnitude 1 and nonzero components in x and y.
+  const mixed = { pts: [xyz(x, y), xyz(x + 3, y + 4, 103), xyz(x - 4, y + 3, 104),
+    xyz(0, 0), xyz(1, 0), xyz(0, 1)], faces: [[3, 4, 5], [0, 2, 1]] };
+  const check = checkGradingFaceSlopes(mixed, 99.9);
+  near(check.maximum, 100);
+  assert.deepEqual(check.aboveLimit, [1], 'the steep face keeps its original index after reversing its winding');
+  assert.deepEqual(checkGradingFaceSlopes(mixed, 100).aboveLimit, []);
+  assert.deepEqual(checkGradingFaceSlopes(mixed), { maximum: check.maximum, aboveLimit: [], invalidLimit: false });
+  assert.deepEqual(checkGradingFaceSlopes(mixed, -1), { maximum: check.maximum, aboveLimit: [], invalidLimit: true });
+  assert.deepEqual(checkGradingFaceSlopes({ ...mixed, faces: [[3, 4, 5]] }, 0), { maximum: 0, aboveLimit: [], invalidLimit: false });
+  assert.equal(checkGradingFaceSlopes({ pts: [...mixed.pts, xyz(2, 0, 101)], faces: [...mixed.faces, [3, 4, 6]] }, 50), null,
+    'a zero-area face invalidates the report rather than silently shrinking the checked mesh');
+  assert.equal(checkGradingFaceSlopes({ ...mixed, faces: [] }, 50), null);
+  assert.equal(checkGradingFaceSlopes(null, 50), null);
 }
 
 console.log('Saved grading families: deterministic preview, signed offsets, exact ties, NoData, apply, ownership, undo and reopen passed.');

@@ -741,6 +741,7 @@ export class Project {
     const out = [];
     for (const c of s.merge?.clips || []) {
       if (!c.grid) continue;
+      if (c.shape.kind === 'group' && this.groupNeedsGround(c.shape.id)) continue;   // its outline is worked out from the ground: it cannot say where the ground is built (it would recurse)
       const poly = this.mergeShape(c.shape);
       if (poly && poly.length >= 3) out.push({ id: c.id, name: c.name, poly, ...c.grid });
     }
@@ -748,7 +749,9 @@ export class Project {
   }
   surfaceDeps() { const A = this.groundAreas(), { tin, ...s } = this.state.surface; return (A.length ? JSON.stringify(A) + '#' : '') + this.pointsVersion + '|' + (tin ? tin.pts.length + ':' + tin.faces.length : '') + '|' + JSON.stringify(s) + '|' + JSON.stringify((this.state.features || []).filter((f) => f.use === 'eg')) + '|' + this.state.units + this.refGroundDeps(); }
   /** 0.13 FX.803: this file has ground of its own (points, breaklines, a TIN or ground feature lines), so a referenced ground does not stand in for it. */
-  egHasOwn() { const s = this.state.surface; return !!(s.tin || this.hasEgPoints() || s.breaklines.length || (this.state.features || []).some((f) => f.use === 'eg')); }
+  egHasOwn() { return !!(this.state.surface.tin || this.hasEgInput()); }
+  /** Anything the ground is triangulated from: ground points (egRows) or ground breaklines (breakline groups, drawn lines, EG feature lines). */
+  hasEgInput() { return this.hasEgPoints() || this.egBreaklines().length > 0; }
   /** Whether any point goes into the existing ground (egRows: a design point does not): stops at the first. */
   hasEgPoints() { let any = false; this.egRows(() => (any = true)); return any; }
   /** 0.13 FX.803: the referenced ground's identity (it stands in for the ground when the file has none of its own); '' without one. */
@@ -775,8 +778,9 @@ export class Project {
   egPointsWithSecond() {
     const out = this.egPoints().map((p) => (p.blk && Number.isFinite(p.blk.v) ? { ...p, v: p.blk.v } : p));
     for (const b of this._pts.blocks) {
-      if (b.irr) for (const o of b.irr.values()) if (o && o.blk && Number.isFinite(o.blk.v) && (o.z === null || o.z === undefined)) out.push({ x: o.x, y: o.y, z: null, v: o.blk.v });
-      if (b.bk) for (const [k, blk] of b.bk) if (blk && Number.isFinite(blk.v) && b.z[k] !== b.z[k] && !(b.irr && b.irr.has(k))) out.push({ x: b.x[k], y: b.y[k], z: null, v: blk.v });
+      // a design point's reading is no ground reading (egRows leaves design points out too)
+      if (b.irr) for (const o of b.irr.values()) if (o && o.blk && o.blk.src !== 'design' && Number.isFinite(o.blk.v) && (o.z === null || o.z === undefined)) out.push({ x: o.x, y: o.y, z: null, v: o.blk.v });
+      if (b.bk) for (const [k, blk] of b.bk) if (blk && blk.src !== 'design' && Number.isFinite(blk.v) && b.z[k] !== b.z[k] && !(b.irr && b.irr.has(k))) out.push({ x: b.x[k], y: b.y[k], z: null, v: blk.v });
     }
     return out;
   }
@@ -811,7 +815,7 @@ export class Project {
     return this.memo('eg', deps, () => {
       const s = this.state.surface;
       if (s.tin) return surfaceFromFaces(s.tin);
-      if (!this.hasEgPoints() && !s.breaklines.length && !(this.state.features || []).some((f) => f.use === 'eg')) {   // design points alone are no ground of its own
+      if (!this.hasEgInput()) {   // design points alone are no ground of its own; a breakline-group survey is
         const rg = this.refGroundId();   // 0.13 FX.803: a file with no ground of its own cuts the ground it brought from a source file (extra-surfaces.js)
         return rg ? this.extraBuilt(rg) : { surface: null, report: { notes: [], errors: [] } };
       }

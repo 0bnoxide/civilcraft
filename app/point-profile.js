@@ -65,7 +65,8 @@ export function projectPoints(al, points, { band = null } = {}) {
     const so = al.stationOffset(p.x, p.y);
     if (!so || so.outside) { outside++; continue; }
     if (band !== null && Math.abs(so.off) > band + 1e-9) { beyond++; continue; }
-    rows.push({ n: String(p.n), sta: so.sta, off: so.off, x: p.x, y: p.y, z: fin(p.z) ? p.z : null, d: p.d || '', source: sourceOf(p) });
+    // sta (internal) places and sorts; dsta is the station people read (station equations: alignment.js display)
+    rows.push({ n: String(p.n), sta: so.sta, dsta: al.display ? al.display(so.sta) : so.sta, off: so.off, x: p.x, y: p.y, z: fin(p.z) ? p.z : null, d: p.d || '', source: sourceOf(p) });
   }
   rows.sort((a, b) => a.sta - b.sta || a.off - b.off);
   return { rows, outside, beyond };
@@ -97,7 +98,7 @@ export function offsetLabel(off) {
   return fixed(Math.abs(off), 2).replace(/,/g, '') + (off < 0 ? ' L' : ' R');
 }
 export function labelText(r, units = 'ft') {
-  return [r.n, formatStation(r.sta, units), offsetLabel(r.off), r.z === null ? '' : fixed(r.z, 2).replace(/,/g, '')].filter((x) => x !== '').join('  ');
+  return [r.n, formatStation(r.dsta ?? r.sta, units), offsetLabel(r.off), r.z === null ? '' : fixed(r.z, 2).replace(/,/g, '')].filter((x) => x !== '').join('  ');
 }
 
 export function profileCsv(rows, { units = 'ft' } = {}) {
@@ -105,6 +106,6 @@ export function profileCsv(rows, { units = 'ft' } = {}) {
   const c = (v) => (/[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
   const q = (v) => (/^[=+\-@\t\r]/.test(v) && !/^-?\d/.test(v) ? "'" + v : v);
   const out = [[t('ppr.c.n'), t('ppr.c.sta'), t('ppr.c.off', { u }), t('ppr.c.z'), t('ppr.c.d'), t('ppr.c.source')]];
-  for (const r of [...rows].sort((a, b) => a.sta - b.sta || byNumber(a, b))) out.push([q(r.n), formatStation(r.sta, units), offsetLabel(r.off), r.z === null ? '' : String(r.z), q(r.d), r.source]);
+  for (const r of [...rows].sort((a, b) => a.sta - b.sta || byNumber(a, b))) out.push([q(r.n), formatStation(r.dsta ?? r.sta, units), offsetLabel(r.off), r.z === null ? '' : String(r.z), q(r.d), r.source]);
   return out.map((r) => r.map((v) => c(String(v))).join(',')).join('\r\n') + '\r\n';
 }

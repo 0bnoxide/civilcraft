@@ -45,9 +45,10 @@ export function referenceWithBundle(p, sourceProject, srcId, file, opts = {}) {
   const adopt = !!opts.adoptUnits && emptyFile(p) && other.units !== p.state.units;
   const adoptFoot = !!opts.adoptUnits && emptyFile(p) && other.units === 'ft' && !sameFoot;
   const fn = (st) => { if (adopt) st.units = other.units; if (adoptFoot) st.foot = foot(other); id =CO.referenceAlignment(st, other, srcId, file, (x) => p.nextId(x), now, o); };
-  if (grounds.length) p.replaceRefSurfaces(t('co.undo.ref'), file, grounds, fn);
+  let taken = 0;   // the surfaces kept (one too big for an extra surface, or past the limits, is left out)
+  if (grounds.length) taken = p.replaceRefSurfaces(t('co.undo.ref'), file, grounds, fn).length;
   else p.change(t('co.undo.ref'), fn, { refOk: true });
-  return id ? { id, ground: grounds.length, notes: CO.bundleNotes(other, srcId), unitsAdopted: adopt ? other.units : null } : null;
+  return id ? { id, ground: taken, skipped: grounds.length - taken, notes: CO.bundleNotes(other, srcId), unitsAdopted: adopt ? other.units : null } : null;
 }
 
 export function reloadWithBundle(p, aid, sourceProject, file, opts = {}) {
@@ -65,9 +66,10 @@ export function reloadWithBundle(p, aid, sourceProject, file, opts = {}) {
     if (r.ok && b) { b.ref.file = String(file || b.ref.file).slice(0, 200); if (hadGround && !grounds.length) delete b.ref.ground; }
   };
   const before = groundSig(p);
-  if (hadGround) p.replaceRefSurfaces(t('co.undo.reload'), oldFile, grounds, fn);
+  let taken = 0;
+  if (hadGround) taken = p.replaceRefSurfaces(t('co.undo.reload'), oldFile, grounds, fn).length;
   else p.change(t('co.undo.reload'), fn, { refOk: true });
-  return { ...r, groundChanged: hadGround && grounds.length > 0 && before !== groundSig(p), ground: grounds.length };
+  return { ...r, groundChanged: hadGround && grounds.length > 0 && before !== groundSig(p), ground: taken, skipped: grounds.length - taken };
 }
 
 /** A fingerprint of the referenced surfaces' triangles (names, sizes and the corner values): equal when a reload brought the same ground. */
