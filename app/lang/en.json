@@ -10222,7 +10222,7 @@
   "fl.family.taper.end": "End taper length ({unit})",
   "fl.family.taper.note": "Each taper runs inward from the selected end. The held line must meet ground at the tip. Leave a taper blank or enter zero for a square end.",
   "fl.family.taper.volumes": "Cut {cut}. Fill {fill}.",
-  "fl.family.taper.slope.note": "Daylight ratios apply along the rays. The steepest TIN face can exceed the specified daylight slope when a taper is used.",
+  "fl.family.taper.slope.note": "Daylight ratios control how the rays tie to the ground. The steepest TIN face can exceed the specified daylight slope when a taper is used.",
   "fl.family.step": "Offset {n}",
   "fl.family.width": "Width ({unit})",
   "fl.family.mode": "Elevation method",
