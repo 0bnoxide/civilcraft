@@ -741,7 +741,7 @@
     "cv.surf.use.lines": "Added to that status when the existing ground was built from the survey points and the new surface had breaklines or a boundary of its own; {name} = the new existing ground.",
     "cv.surf.use.live": "Status when the swap is refused in Studio Live (every window there builds the ground from the points).",
     "cv.surf.use.rebuilding": "Status when the swap is refused because the surface of a big project is still being rebuilt in the background.",
-    "cv.lx.surfaces.kept": "Note after opening a LandXML file with several surfaces; {name} = the one opened as the existing ground, {n} = how many more were kept.",
+    "cv.lx.surfaces.kept": "Note after opening a LandXML file with several surfaces; {name} = the one opened as the existing ground, {n} = how many more were kept, {list} = their names (quoted, comma-separated).",
     "cv.lx.surfaces.dropped": "Note after opening a LandXML file with more surfaces than are kept; {n} = how many were not opened.",
     "cv.lx.surfaces.notin": "Note after opening a LandXML file whose other surfaces have no triangles (no TIN definition); {n} = how many.",
     "ifc.in.kept": "Said after an IFC import, after ifc.in.done; {n} = how many of the file's other surfaces were kept as the project's other surfaces.",
@@ -4447,10 +4447,7 @@
   "cv.surf.use.lines": "The breaklines and boundary of \"{name}\" were not brought over: the ground keeps its own drawn ones, so Rebuild from points still works.",
   "cv.surf.use.live": "Leave Studio Live to change the existing ground.",
   "cv.surf.use.rebuilding": "The surface is still being rebuilt in the background. Try again when it is done.",
-  "cv.lx.surfaces.kept": {
-    "one": "Opened \"{name}\" as the existing ground; 1 more surface was kept and will be exported.",
-    "other": "Opened \"{name}\" as the existing ground; {n} more surfaces were kept and will be exported."
-  },
+  "cv.lx.surfaces.kept": "Opened \"{name}\" as the existing ground and kept {n} more as extra surfaces: {list}.",
   "cv.lx.surfaces.dropped": {
     "one": "1 more surface was not opened (too many).",
     "other": "{n} more surfaces were not opened (too many)."

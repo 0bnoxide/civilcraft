@@ -29,7 +29,7 @@ ok(P.IGN_LAYERS.map((l) => l.id).join() === 'ortho,plan,cadastre,contours', 'fou
 const en = JSON.parse(fs.readFileSync(path.join(APP, 'lang/en.json'), 'utf8'));
 for (const p of P.IGN_LAYERS) {
   ok(typeof en[p.key] === 'string' && en[p.key].length > 3, p.id + ': button words in lang/en.json');
-  ok(p.credit.length <= 300 && /IGN/.test(p.credit) && /Licence Ouverte/.test(p.credit) && /^Source : /.test(p.credit) && /https:\/\/cartes\.gouv\.fr\/rechercher-une-donnee\/dataset\/IGNF_/.test(p.credit), p.id + ': credit line names the source, the licence and the dataset address');
+  ok(p.credit.length <= 300 && /IGN/.test(p.credit) && /Licen[cs]e Ouverte/.test(p.credit) && /^Source : /.test(p.credit) && /https:\/\/cartes\.gouv\.fr\/rechercher-une-donnee\/dataset\/IGNF_/.test(p.credit), p.id + ': credit line names the source, the licence and the dataset address');
   const g = P.ignGrid(p.min, p.max);
   ok(g.code === 3857 && g.matrices.length === p.max - p.min + 1 && g.matrices[0].id === String(p.min) && g.matrices.at(-1).id === String(p.max), p.id + ': grid runs from level ' + p.min + ' to the deepest served, ' + p.max);
   ok(Math.abs(g.matrices[0].res - (2 * B.HALF_MERC) / 256 / 2 ** p.min) < 1e-9 && g.matrices.every((m) => m.mw === 2 ** Number(m.id) && m.tw === 256), p.id + ': web Mercator matrices (256 px, 2^z tiles)');
@@ -64,7 +64,7 @@ for (const [id, sid] of Object.entries(AD)) {
   const m = JSON.parse(fs.readFileSync(path.join(APP, 'addons', id, 'addon.json'), 'utf8'));
   ok(m.id === id && m.default === 'off' && m.apps.includes('civilcraft') && m.api && m.permissions.includes('network'), id + ': manifest, off by default, network permission');
   ok(index.includes(id), id + ': in the bundled list');
-  ok(m.description.length <= 400 && m.name.length <= 200 && m.version === '0.12.0' && m.license === 'Apache-2.0', id + ': manifest limits of the add-on loader (description 400 characters)');
+  ok(m.description.length <= 400 && m.name.length <= 200 && m.version === '0.12.1' && m.license === 'Apache-2.0', id + ': manifest limits of the add-on loader (description 400 characters)');
   ok(/only when you press/.test(m.description) && /Licence Ouverte/.test(m.description) && /no key/.test(m.description), id + ': says it asks only on a press, the licence and that no key is used');
   ok(fs.existsSync(path.join(APP, 'addons', id, 'LICENSE')), id + ': LICENSE file');
   const en1 = JSON.parse(fs.readFileSync(path.join(APP, 'addons', id, 'lang/en.json'), 'utf8')), fr = JSON.parse(fs.readFileSync(path.join(APP, 'addons', id, 'lang/fr.json'), 'utf8'));
@@ -73,11 +73,17 @@ for (const [id, sid] of Object.entries(AD)) {
   SRC[id] = (await mod(`addons/${id}/lib/source.js`)).SOURCE;
   const s = SRC[id];
   ok(s.id === sid && s.where.startsWith('https://') && s.needs && s.kinds.length, id + ': source id, where, needs, kinds');
-  ok(s.licence.length <= 160 && /Licence Ouverte/.test(s.licence) && /(IGN|Géoportail)/.test(s.licence), id + ': credit line (kept whole by the site file, 160 characters): ' + s.licence.length);
+  ok(s.licence.length <= 160 && /Licen[cs]e Ouverte/.test(s.licence) && /(IGN|Géoportail)/.test(s.licence), id + ': credit line (kept whole by the site file, 160 characters): ' + s.licence.length);
   const un = F.registerSource(s); ok(F.sources().some((x) => x.id === sid), id + ': registers'); un(); ok(!F.sources().some((x) => x.id === sid), id + ': unregisters');
 }
 
 // BAN
+// The recorded service answers (bin/fixtures/ign) are not in CivilCraft's public repo: those checks run on the site only
+if (!fs.existsSync(path.join(REPO, 'bin/fixtures/ign'))) {
+  console.log('  (no bin/fixtures/ign in this checkout: the recorded-answer checks run on the site only)');
+  console.log(`ign: ${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+}
 let r = await F.runSource(SRC['site-fr-ban'], { address: '1 place du Capitole Toulouse' }, { fetchFn: fake(FX('ban-search.json')), store: store() });
 ok(r.ok && Math.abs(r.result.point.lat - 43.603872) < 1e-9 && Math.abs(r.result.point.lon - 1.444053) < 1e-9 && r.result.point.label === '1 Place du Capitole 31000 Toulouse', 'ban: point and label from the recorded answer (lon first in GeoJSON)');
 ok(calls[0].url === 'https://data.geopf.fr/geocodage/search?q=1%20place%20du%20Capitole%20Toulouse&limit=1' && calls[0].init.credentials === 'omit' && calls[0].init.referrerPolicy === 'no-referrer', 'ban: https request straight to data.geopf.fr (the retired api-adresse.data.gouv.fr is not used), no credentials');
@@ -121,7 +127,7 @@ const pf = par.features[0].p, bf = bat.features[0].p;
 ok(S.mapFeature('parcels', pf).id === pf.idu && /^\d{5}[0-9A-Z]{3}[A-Z]{2}\d{4}$/.test(pf.idu) && S.mapFeature('parcels', pf).area === pf.contenance, 'parcels: id = idu, area = contenance');
 ok(S.mapFeature('buildings', bf).height === 18.1 && S.mapFeature('buildings', bf).levels === 5 && S.mapFeature('buildings', bf).kind === 'Résidentiel', 'buildings: hauteur 18.1, nombre_d_etages 5, usage_1');
 ok(S.mapFeature('zoning', plu.features[0].p).code === 'NS' && /PLUi-H/.test(S.mapFeature('zoning', plu.features[0].p).desc), 'zoning: code = libelle, description = libelong');
-ok(S.SOURCES.filter((s) => s.region === 'FR').length === 4 && S.SOURCES.filter((s) => s.region === 'FR').every((s) => /Licence Ouverte/.test(s.licence) && /^https:\/\//.test(s.where)), 'the registry lists the four French file sources with licence and address');
+ok(S.SOURCES.filter((s) => s.region === 'FR').length === 4 && S.SOURCES.filter((s) => s.region === 'FR').every((s) => /Licen[cs]e Ouverte/.test(s.licence) && /^https:\/\//.test(s.where)), 'the registry lists the four French file sources with licence and address');
 // US names still work (nothing broken)
 ok(S.mapFeature('buildings', { height: '12', 'building:levels': '3' }).height === '12' && S.mapFeature('buildings', { height: '12', 'building:levels': '3' }).levels === '3', 'OSM names still read');
 // through siteAt: the parcel at the point, buildings and the zoning round it

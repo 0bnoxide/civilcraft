@@ -212,12 +212,12 @@ try {
       const fresh = new PJ.Project();
       fresh.state.units = 'm';
       RD.applyIfcImport(fresh, first.data, { refs: false, file: 'before.ifc' });
-      const targetId = fresh.state.moreSurfaces[0].id;
+      const targetId = list(fresh)[0].id;
       fresh.state.gradingFamilies = [{ v: 1, id: 'f8', run: null,
         recipe: { name: 'Bench', targetId, side: 1, steps: [{ width: 5, mode: 'slope', value: -0.5 }], cut: 2, fill: 3 } }];
       fresh.undoStack = [];
       const project = reopen ? PJ.Project.fromJSON(JSON.parse((await writePair(fresh, { now: NOW, stem: 'surface-matches' })).jsonText)).project : fresh;
-      const before = project.state.moreSurfaces;
+      const before = list(project);
       const result = RD.applyIfcImport(project, next.data, { refs: false, file: 'after.ifc' });
       return { project, before, result, first, next };
     };
@@ -230,11 +230,11 @@ try {
       ['trailing space after save and reopen', [padded], [second, padded]],
       ['space at the 120-character boundary', [boundaryPadded], [{ ...second, name: boundaryLabel }, boundaryPadded]],
       ['control character after save and reopen', [control], [{ ...second, name: 'FG bench' }, control]],
-      ['default surface name after save and reopen', [blank], [{ ...second, name: I18N.t('lx.def.surface') }, blank]],
+      ['default surface name after save and reopen', [blank], [{ ...second, name: I18N.t('xs.name.default') }, blank]],
       ['two live saved labels with one effective name', [fg, { ...second, name: 'FG ' }], [second], false],
     ]) {
       const { project, before, result, first, next } = await run(saved, incoming, reopen);
-      const actual = project.state.moreSurfaces;
+      const actual = list(project);
       const heights = (rows) => rows.map((row) => zAt(row.tin, X0, Y0));
       const unchanged = before.length === saved.length && actual.length === before.length
         && actual.every((row, i) => row.id === before[i].id && row.tin === before[i].tin);
@@ -249,8 +249,8 @@ try {
     }
     for (const [saved, incoming] of [[fg, fg], [padded, { ...fg, name: ' FG  ' }]]) {
       const unique = await run([saved], [{ ...incoming, ...grid(101) }]);
-      const updated = unique.project.state.moreSurfaces[0];
-      ok(unique.result.updated.join() === 'FG' && unique.project.state.moreSurfaces.length === 1
+      const updated = list(unique.project)[0];
+      ok(unique.result.updated.join() === 'FG' && list(unique.project).length === 1
         && zAt(updated.tin, X0, Y0) === 101 && updated.id !== unique.before[0].id
         && unique.project.state.gradingFamilies[0].recipe.targetId === updated.id && unique.project.undoStack.length === 1,
         'one unambiguous IFC match still updates the TIN and retargets its family', { incoming: incoming.name, ...unique.result });
@@ -264,7 +264,7 @@ try {
     const firstProject = new PJ.Project();
     firstProject.state.units = 'm';
     const firstImport = RD.applyIfcImport(firstProject, initialIfc.data, { eg: 0, refs: true, file: 'ground-and-tin.ifc' });
-    const firstNamed = firstProject.state.moreSurfaces?.[0];
+    const firstNamed = list(firstProject)[0];
     ok(new Set(initialIfc.gids).size === 2 && firstImport.eg && firstImport.kept === 1 && firstImport.refs === 0
       && firstProject.state.surface.name === 'EG ' && zAt(firstProject.state.surface.tin, X0, Y0) === 100
       && firstNamed?.name === 'EG' && zAt(firstNamed.tin, X0, Y0) === 110,
@@ -280,10 +280,10 @@ try {
         if (json === null) project.state.surface.name = 'EG ';
         const before = project.state.surface.tin;
         const result = RD.applyIfcImport(project, parse(surfaces).data, { refs: true, file: 'raised-eg.ifc' });
-        const [named] = project.state.moreSurfaces;
+        const [named] = list(project);
         ok(result.updated.join() === 'EG' && !result.egDiff && !result.ambiguous.length
           && project.state.surface.name === 'EG ' && project.state.surface.tin === before && zAt(before, X0, Y0) === 100
-          && project.state.moreSurfaces.length === 1 && named.name === 'EG' && zAt(named.tin, X0, Y0) === 111,
+          && list(project).length === 1 && named.name === 'EG' && zAt(named.tin, X0, Y0) === 111,
           path + ' with ' + contents + ' updates the named TIN and preserves ground', result);
       }
     }
@@ -293,14 +293,14 @@ try {
     const originalGround = ground.state.surface.tin;
     const groundInput = parse([second]).data;
     const protectedGround = RD.applyIfcImport(ground, groundInput, { refs: false, file: 'ground-match.ifc' });
-    ok(protectedGround.egDiff === 'FG' && !ground.state.moreSurfaces?.length
+    ok(protectedGround.egDiff === 'FG' && !list(ground).length
       && ground.state.surface.tin === originalGround && !ground.undoStack.length,
       'an exact match to existing ground leaves the ground in place and reports the difference', protectedGround);
     const referenceProject = site();
     referenceProject.state.surface.name = 'FG';
     const refOnly = RD.applyIfcImport(referenceProject, parse([fg, { ...second, name: ' FG ' }]).data,
       { keep: false, refs: true, file: 'reference.ifc' });
-    ok(refOnly.refs === 2 && !refOnly.ambiguous?.length && !referenceProject.state.moreSurfaces?.length,
+    ok(refOnly.refs === 2 && !refOnly.ambiguous?.length && !list(referenceProject).length,
       'reference-only import shows both matching IFC surfaces as references', refOnly);
   }
 

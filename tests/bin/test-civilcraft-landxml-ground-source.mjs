@@ -176,9 +176,7 @@ test('mixed geometry and changed native coordinates suppress the declaration wit
   editedDeclaration.landXmlSource.ground.coordinateSystem.desc = declared.replace('1.001', '1.002');
   await expectUncertain(harness(Project.fromJSON(editedDeclaration).project));
 
-  h.ctx.project.change('Add another TIN', (s) => {
-    s.moreSurfaces = [{ id: 'ts2', name: 'Imported other TIN', tin: { pts: pts.map((p) => ({ ...p, x: p.x + 10 })), faces: tin.faces } }];
-  });
+  h.ctx.project.addExtraSurfaces('Add another TIN', [{ name: 'Imported other TIN', pts: pts.map((p) => ({ ...p, x: p.x + 10 })), faces: tin.faces }]);
   await expectUncertain(h);
   await h.reopenPair();
   await expectUncertain(h);

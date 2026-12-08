@@ -498,7 +498,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   const repeat = p.previewGradingFamily('f1', ramp);
   assert.equal((await repeat.takeoff()).problem, null);
   assert.equal(p.applyGradingFamily(repeat).changed, false);
-  assert.equal(p.state.moreSurfaces.length, 2);
+  assert.equal(p.extraList().length, 2);
   assert.equal(p.state.features.length, 4);
 
   const regenerate = { ...ramp, startTaper: 8 };
@@ -533,7 +533,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, String(a) + ' ≈ ' + b
   assert.equal(failed.problem, 'taper-ground');
   assert.equal(failed.tin, null);
   assert.equal(missedTip.applyGradingFamily(failed).problem, 'taper-ground');
-  assert.equal(missedTip.state.moreSurfaces.length, 1);
+  assert.equal(missedTip.extraList().length, 1);
 
   const highToe = open(file({ features: [{ ...parent, pts: [xyz(0, 0, 101), xyz(30, 0, 101)] }] }));
   const high = highToe.previewGradingFamily('f1', good);
