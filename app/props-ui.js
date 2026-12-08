@@ -287,6 +287,11 @@ export function mountProps(ctx) {
     // Slice 1: station equations (read from LandXML or IFC), shown read-only
     if (al.eqs?.length) out.push(el('h3', { className: 'cv-h3' }, t('cv.al.eqs')), el('ul', { className: 'cv-eqs', 'data-al-eqs': '' }, ...al.eqs.map((q, i) => el('li', {}, t('cv.al.eq.row', { back: formatStation(al.eqBack(i), units()), ahead: formatStation(q.ahead, units()) })))),
       el('p', { className: 'cv-note' }, t('cv.al.eq.note')));
+    {   // 0.13 FX.800: an alignment as a construction element (a control line): dashed, in its own colour, left out of sheets and exports; corridors and targets still use it
+      const consBox = el('input', { type: 'checkbox', id: 'cv-al-cons', 'data-al-cons': '', checked: a.construction === true });
+      consBox.addEventListener('change', () => { const on = consBox.checked; ctx.project.change(t(on ? 'fl.undo.cons.on' : 'fl.undo.cons.off'), () => { const x = findAl(a.id); if (on) x.construction = true; else delete x.construction; }, { keys: ctx.project.keysOf('alignments', a.id) }); say(t(on ? 'fl.cons.said.on' : 'fl.cons.said.off', { name: a.name })); });
+      out.push(el('label', { className: 'cv-check', for: 'cv-al-cons', title: t('fl.cons.tip') }, consBox, ' ', t('fl.cons.label')));
+    }
     const why = curveWhy(a.pis, { minR: a.minR || 0 });
     if (why.length) out.push(whyBlock(a, why));
     else if (al.errors.length) out.push(el('div', { className: 'cv-report is-error' }, el('ul', {}, ...al.errors.map((e) => el('li', {}, e)))));
@@ -442,8 +447,31 @@ export function mountProps(ctx) {
           onclick: () => { ctx.project.useOtherProfile(a.id, i); ctx.selPvi = -1; } }, t('cv.prof.more.use')))))];
   }
 
+  /** 0.13 FX.803: everything the alignment's Properties held about its corridors, for the Corridors panel (corridors-ui.js): the same builders, not a copy. */
+  function corridorSettings(a) {
+    const al = ctx.project.alignment(a), out = [];
+    if (!al.ok) return out;
+    out.push(...corridorProps(a));
+    if (!a.rail?.on) out.push(...tpUi.moreCorridors(a, eg().surface ? graded() : { items: ctx.project.standInCorridors() }));   // 0.9 SU.1110: more corridors on this alignment
+    return out;
+  }
+  /** Properties: "2 corridors" and an Open button (the Corridors panel on this alignment). */
+  function corridorsLine(a) {
+    const n = (ctx.coUi?.list?.() || []).filter((c) => c.alignment === a.id).length;
+    return [el('h3', { className: 'cv-h3' }, t('co.props.head')),
+      el('p', { className: 'cv-note', 'data-co-line': '' }, t('co.props.line', { n })),
+      el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-co-open': a.id, onclick: () => ctx.coUi.start(a.id) }, el('i', { className: 'bi bi-signpost-split', 'aria-hidden': 'true' }), ' ', t('co.props.open')))];
+  }
+  /** Properties: the sample-line spacing in one line and an Open button (the Sample lines panel on this alignment). */
+  function samplesLine(a) {
+    const smp = a.sampling, U0 = units() === 'm' ? 'm' : 'ft';
+    return [el('h3', { className: 'cv-h3' }, t('sec.props.head')),
+      el('p', { className: 'cv-note', 'data-sl-line': '' }, smp ? t('sl.props.line', { step: +Number(smp.step).toFixed(2), left: +Number(smp.left).toFixed(2), right: +Number(smp.right).toFixed(2), unit: U0 }) : t('sl.props.none')),
+      el('div', { className: 'cv-actions' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-sl-open': a.id, onclick: () => ctx.slUi.start(a.id) }, el('i', { className: 'bi bi-distribute-vertical', 'aria-hidden': 'true' }), ' ', t('sl.props.open')))];
+  }
+
   function corridorProps(a) {
-    const out = [el('h3', { className: 'cv-h3' }, t('cv.co.head'))], U = u(), al = ctx.project.alignment(a);
+    const out = [el('h3', { className: 'cv-h3', 'data-co-type': 'offset' }, t('co.type.offset')), el('p', { className: 'cv-note', 'data-co-type-note': 'offset' }, t('co.type.offset.note'))], U = u(), al = ctx.project.alignment(a);   // 0.13 WB.9: named for what it is
     const c = { ...defaultAssembly(units()), ...(a.corridor || {}) };
     const on = el('input', { type: 'checkbox', id: 'cv-co-on', checked: !!a.corridor?.on });
     on.addEventListener('change', () => ctx.project.change(on.checked ? t('cv.undo.co.on') : t('cv.undo.co.off'), () => { const x = findAl(a.id); x.corridor = { ...defaultAssembly(units()), ...(x.corridor || {}), on: on.checked }; }, { keys: ctx.project.keysOf('alignments', a.id) }));

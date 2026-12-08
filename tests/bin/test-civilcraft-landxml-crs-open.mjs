@@ -47,6 +47,7 @@ for (const [kind, declaration] of [
   assert.deepEqual(values(back), coordinates, kind + ' after reopen');
   assert.equal(back.state.crs, null);
   assert.equal(back.state.units, 'ft');
+  assert.equal(back.state.foot, 'ft');   // fork Slice 2: the file's international foot is kept
   const note = I18N.t('cv.lx.crs.missing');
   if (kind === 'declared') {
     assert.equal(loads, 1);
