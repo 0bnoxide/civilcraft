@@ -21,6 +21,7 @@ const mod = (name) => import(pathToFileURL(path.join(app, name)).href);
 (await mod('i18n.js')).init({ strings: JSON.parse(fs.readFileSync(path.join(app, 'lang/en.json'), 'utf8')) });
 const { mountFiles } = await mod('files-ui.js');
 const { Project } = await mod('project.js');
+const { writeLandXml } = await mod('landxml.js');
 const { applyIfcImport } = await mod('ifc-civil-read.js');
 const { setCatalog, byCode, crsFromEntry } = await mod('crs.js');
 setCatalog(JSON.parse(fs.readFileSync(path.join(app, 'crs-db.json'), 'utf8')));
@@ -54,8 +55,10 @@ function harness({ crs = crsFromEntry(byCode(2256)) } = {}) {
   p.setPoints([{ n: '1', x: 0, y: 0, z: 30 }, { n: '2', x: 300, y: 0, z: 31 }, { n: '3', x: 0, y: 300, z: 32 }], 'pts');
   const { openText } = mountFiles(ctx);
   /** Open a file and press Import (existing ground: as the dialog defaults, none when the project has one). */
-  const open = async (text) => { shown.length = 0; await openText(text, 'rev.xml'); const d = shown[0]; return d && { d, res: d.block ? null : applyIfcImport(ctx.project, d.r, { eg: -1, refs: false, file: 'rev.xml', from: null }) }; };
-  return { ctx, open, shown, said };
+  const prepare = async (text) => { shown.length = 0; await openText(text, 'rev.xml'); return shown[0]; };
+  const apply = (d) => d.block || d.validate?.() ? null : applyIfcImport(ctx.project, d.r, { eg: -1, refs: false, file: 'rev.xml', from: null });
+  const open = async (text) => { const d = await prepare(text); return d && { d, res: apply(d) }; };
+  return { ctx, open, prepare, apply, shown, said };
 }
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 const maxX = (pts) => Math.max(...pts.filter(Boolean).map((q) => q.x)), maxZ = (pts) => Math.max(...pts.filter(Boolean).map((q) => q.z));
@@ -164,6 +167,48 @@ test('a measured-start revision can update an alignment without station-dependen
   assert.equal(p.state.alignments[0].id, id);
   const al = p.alignment(p.state.alignments[0]);
   assert.deepEqual([al.start, al.end], [80, 180]);
+});
+
+test('an exported start rounded to file precision allows a display-equation revision', async () => {
+  const { ctx, open } = harness();
+  const p = ctx.project;
+  await open(lx({ start: 80, prof: [[80, 100], [180, 110]] }));
+  const [a] = p.state.alignments, steps = p.undoStack.length;
+  const xml = writeLandXml({ units: 'ft', foot: 'ft', alignments: [{ ...a, alignment: p.alignment(a) }] });
+  assert.match(xml, /staStart="262\.467192"/);
+  const same = await open(xml);
+  assert.equal(same.d.block, '');
+  assert.deepEqual(same.res.alSame, ['CL']);
+  assert.equal(p.undoStack.length, steps);
+
+  const equation = '<StaEquation staInternal="400" staBack="400" staAhead="1400"/>';
+  const revised = await open(xml.replace('</Alignment>', equation + '</Alignment>'));
+  assert.equal(revised.d.block, '');
+  const [cl] = p.state.alignments;
+  assert.equal(cl.id, a.id);
+  assert.equal(cl.start, a.start, 'the retained stations still use the exact measured start');
+  assert.deepEqual(cl.pvis, a.pvis);
+  assert.equal(p.alignment(cl).display(450), 1450);
+  assert.equal(p.undoStack.length, steps + 1);
+});
+
+test('a pending LandXML import is refused if the project gains design before Import', async () => {
+  const { ctx, open, prepare, apply } = harness({ crs: null });
+  const p = ctx.project;
+  p.state.units = 'm';
+  await open(lx({ crs: '', prof: [] }));
+  const pending = await prepare(lx({ crs: '', start: 80, prof: [], ramp: true }));
+  assert.equal(pending.block, '');
+
+  p.change('Add design', (s) => {
+    s.alignments[0].pvis = [{ sta: 0, z: 100, L: 0 }, { sta: 100, z: 110, L: 0 }];
+    s.alignments[0].corridor = { on: true };
+  });
+  const before = structuredClone(p.state), steps = p.undoStack.length;
+  assert.equal(apply(pending), null);
+  assert.match(pending.validate(), /project changed.*Open .* again/);
+  assert.deepEqual(p.state, before);
+  assert.equal(p.undoStack.length, steps);
 });
 
 test('coordinate systems: another system, ground against grid and Studio Live are refused; none in the file is said', async () => {

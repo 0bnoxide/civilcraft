@@ -98,9 +98,9 @@ export function installIfc(ctx) {
 
   /** The import dialog for a read file: an IFC (importFile) or a LandXML opened into a project with work (files-ui.js: r.lx =
    *  { linearUnit, cs }, its surfaces and alignments already in project units). `block`: why it cannot go into this project (Import
-   *  is off); `asNew`: opens the file as a new project instead (its button shows). */
-  function showImport(r, file, { notes: more = [], block = '', asNew = null } = {}) {
-    pending = { r, file, asNew };
+   *  is off); `asNew` opens the file as a new project. `validate` can give a refusal reason when Import is clicked. */
+  function showImport(r, file, { notes: more = [], block = '', asNew = null, validate = null } = {}) {
+    pending = { r, file, asNew, validate };
     $(inDlg, '[data-ifc-in-file]').textContent = file;
     $(inDlg, '[data-ifc-in-found]').textContent = r.lx ? t('lx.in.found', { al: r.alignments.length, surf: r.surfaces.length }) : t('ifc.in.found', { al: r.alignments.length, surf: r.surfaces.length, refs: r.refs.length, schema: r.schema });
     const sel = $(inDlg, '[data-ifc-in-eg]'), hasEg = !!ctx.project().eg().surface && !r.fresh;
@@ -122,9 +122,11 @@ export function installIfc(ctx) {
   }
 
   async function apply() {
-    const { r, file } = pending || {};
+    const { r, file, validate } = pending || {};
     inDlg.close();
     if (!r) return;
+    const problem = validate?.();
+    if (problem) { ctx.say(problem); return; }
     if (r.fresh) {
       if (!(await ctx.confirmDiscard())) return;
       const np = new Project();
@@ -179,7 +181,7 @@ export function installIfc(ctx) {
     if (e.target.closest('[data-close]')) { pending = null; inDlg.close(); } else if (e.target.closest('[data-ifc-in-ok]')) apply();
     else if (e.target.closest('[data-ifc-in-new]')) { const go = pending?.asNew; pending = null; inDlg.close(); go?.(); }
   });
-  inDlg.addEventListener('close', () => ctx.refocus());
+  inDlg.addEventListener('close', () => { if (!inDlg.open) pending = null; ctx.refocus(); });
   /** The project as IFC without the dialog: the schema asked for, else the one last chosen here, else IFC 4.3. Same writer and download as the dialog's button. */
   async function exportNow(schema = null) {
     model = civilIfcModel(ctx.project(), { species: ctx.species?.() || null });

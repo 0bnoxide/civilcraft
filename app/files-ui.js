@@ -187,19 +187,29 @@ export function mountFiles(ctx) {
       for (const a of r.alignments) {
         const old = existing.get(a.name);
         existing.delete(a.name);   // the merge only compares the first incoming alignment of each existing name
-        const before = old?.start ?? 0;
-        if (!old || Math.abs(a.start - before) <= 1e-9) continue;
-        if (old.pvis?.length || old.moreProfiles?.length || old.corridor || old.corridors?.length || old.sampling
-          || s.geo?.turnouts?.some((x) => x.alignment === old.id)) {
-          stationBlock = t('lx.in.station.start', { name: old.name, before, after: a.start, unit: projectUnitName(s) });
-          break;
+        if (!old) continue;
+        const hasDesign = old.pvis?.length || old.moreProfiles?.length || old.corridor || old.corridors?.length || old.sampling
+          || s.geo?.turnouts?.some((x) => x.alignment === old.id);
+        if (!hasDesign) continue;
+        const before = old.start ?? 0;
+        // staStart is written to six decimals in the file unit.
+        if (Math.abs(a.start - before) <= 5e-7 * k + 1e-9) {
+          a.start = before;
+          continue;
         }
+        stationBlock = t('lx.in.station.start', { name: old.name, before, after: a.start, unit: projectUnitName(s) });
+        break;
       }
     }
+    const current = () => ctx.project === p && p.version === version;
     const ui = await ifcUi();
-    if (ctx.project !== p || p.version !== version) return;
+    if (!current()) return;
     if (!ui && stationBlock) return say(stationBlock);
-    return ui ? ui.showImport(r, name, { notes, block: block || stationBlock, asNew: () => newLandXml(d0, name) }) : newLandXml(d0, name);
+    const reason = block || stationBlock;
+    return ui ? ui.showImport(r, name, {
+      notes, block: reason, asNew: () => newLandXml(d0, name),
+      validate: () => reason || (current() ? '' : t('lx.in.stale', { file: name })),
+    }) : newLandXml(d0, name);
   }
   /** A LandXML alignment as the project keeps it (no id). */
   function lxAlignment(a, units) {
