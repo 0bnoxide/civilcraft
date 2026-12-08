@@ -207,5 +207,16 @@ section('The project file keeps construction lines and alignments; an older buil
   ok(!('construction' in Project.fromJSON(j).project.state.alignments[0]), 'untrusted alignment flag dropped');
 }
 
+section('LandXML export leaves construction alignments out, as it does construction lines');
+{
+  const LXP = await imp('landxml-project.js');
+  const p = site();
+  p.change('t', (s) => { s.alignments.push({ id: 'a1', name: 'Road CL', start: 0, pis: [{ x: 0, y: 0, r: 0 }, { x: 100, y: 0, r: 0 }], pvis: [], corridor: null }, { id: 'a2', name: 'Ditch CL', start: 0, pis: [{ x: 0, y: 20, r: 0 }, { x: 100, y: 20, r: 0 }], pvis: [], corridor: null, construction: true }); });
+  for (const includeWater of [false, true]) {
+    const xml = LXP.projectLandXml(p, { includeWater }).xml.string();
+    ok(xml.includes('Road CL') && !xml.includes('Ditch CL'), 'includeWater ' + includeWater + ': the ordinary alignment is written, the construction one is not');
+  }
+}
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

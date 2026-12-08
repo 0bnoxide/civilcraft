@@ -128,6 +128,14 @@ try {
     ok(u.state.surface.name === 'FG Top' && Math.abs(at(u) - 3102) < 1e-9, 'redo swaps again');
     u.undo();
     ok(u.useExtraAsGround('sf999').problem === 'none', 'no such surface: refused');
+    // the extras' points as their list records them: after the swap the extras are Datum and the old ground; put Datum one point too close to the 10-million limit
+    const datum = u.state.surfaces.find((m) => m.id === datumId), real = datum.nPts, eg = u.state.surface.tin.pts.length;
+    datum.nPts = 1e7 - eg + 1;
+    const steps2 = u.undoStack.length;
+    ok(u.useExtraAsGround(fgId).problem === 'toomany' && u.state.surface.name === 'EG' && u.extraList().length === 2 && u.undoStack.length === steps2, 'refused when the old ground would put the extras over 10 million points (it would be dropped on reopening); nothing changes');
+    datum.nPts = 1e7 - eg;
+    ok(!u.useExtraAsGround(fgId).problem && u.state.surface.name === 'FG Top', 'exactly at the limit: allowed');
+    u.undo(); datum.nPts = real;
   }
   {
     // the existing ground built from points, with a drawn breakline; a grading family targets FG Top, another was run on the ground
