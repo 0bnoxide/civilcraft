@@ -145,7 +145,7 @@ export function siteInput(project, { species = null } = {}) {
     // CV.1 2026-11-12: each turnout's diverging rails at the main track's top of rail (its design profile; none = not drawn in 3D)
     turnouts: (project.allTurnouts?.() || []).flatMap((x) => { const pr = x.alignment.pvis?.length >= 2 ? project.designProfile(x.alignment) : null; return pr?.ok ? turnoutLines3d(x.placed, (sta) => pr.elevationAt(sta)).map((l) => ({ ...l, owner: { kind: 'alignment', id: x.alignment.id, name: x.alignment.name } })) : []; }),
     landscape: landscapeInput(project, { species, zAt: fg || eg ? (x, y) => { const z = (fg || eg).elevationAt(x, y, 1e-6); return Number.isFinite(z) ? z : null; } : null }),
-    more: project.otherSurfaces?.() || [],   // the project's other surfaces (state.moreSurfaces): saved, so drawn after a reopen too
+    extraSurfaces: project.extraViews3d ? project.extraViews3d() : [],   // civilcraft#6: the extra TIN surfaces
     ifcRefs: project.ifcRefs || [],   // 0.7.1 71.24: an opened IFC's other surfaces and elements (ifc-civil-read.js applyIfcImport), as reference
   };
 }
@@ -221,14 +221,6 @@ export function buildSite3D(input, opts = {}) {
       if (min.length) scene.lines.push({ key: it.key + '-minor', name: t('s3.contours.minor', { surface: it.name }), color: C.minor, positions: new Float32Array(min) });
       if (maj.length) scene.lines.push({ key: it.key + '-major', name: t('s3.contours.major', { surface: it.name }), color: C.major, positions: new Float32Array(maj) });
     }
-  }
-
-  // the project's other surfaces, one grey (as reference: not used for design)
-  for (const x of input.more || []) {
-    if (!x.surface) continue;
-    const m = surfaceMesh(x.surface, origin, exag, null, rgb(C.ifcRef));
-    scene.meshes.push({ key: 'surface-' + x.id, name: x.name, ...m });
-    scene.counts.triangles += m.indices.length / 3;
   }
 
   // 0.4 V5: line sets carry owners — `owners` [{kind, id, name}] and `segOwner` (Uint32, one per segment) — so a click can
@@ -320,7 +312,7 @@ export function declutterLabels(labels, project, { w, h, hPx = 16, charPx = 7, g
 
 /** x, y: the existing ground's local origin (else the first thing with coordinates); z: its lowest elevation, rounded down. */
 export function siteOrigin(input) {
-  const s = input.eg || input.fg || input.more?.find((x) => x.surface)?.surface;
+  const s = input.eg || input.fg || input.terrains?.[0]?.surface || input.extraSurfaces?.[0]?.surface;   // fork #31: a project of extra surfaces only
   if (s) { const st = s.stats(); return { x: s.ox, y: s.oy, z: Math.floor(Math.min(st.minZ, input.fg && input.eg ? input.fg.stats().minZ : Infinity)) }; }
   const first = input.points?.find((p) => Number.isFinite(p.x)) || input.network?.structures?.[0] || input.alignments?.[0]?.alignment?.pis?.[0];
   let z = Infinity;

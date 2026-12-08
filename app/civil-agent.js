@@ -73,7 +73,7 @@ export function landXmlOf(p, { date } = {}) {
   return writeLandXml({
     name: s.name, units: s.units, foot: s.foot, points: p.points, surfaces, crs: s.crs, ...(date ? { date } : {}),   // foot: Slice 2
     alignments: s.alignments.map((a) => ({ name: a.name, alignment: p.alignment(a), eg: r.surface ? { name: s.surface.name || t('surface.eg'), pts: p.egProfile(a) } : null, profile: a.pvis.length >= 2 ? { name: p.designProfileName(a), profile: p.designProfile(a) } : null, more: p.otherProfiles(a), cant: a.rail?.on ? { plan: p.railPlan(a), rail: a.rail, speed: p.railAsm(a).rail.speed } : null })),   // cant: CV.1 2026-11-12
-    features: s.features || [],
+    features: (s.features || []).filter((f) => !f.construction),   // 0.13 FX.800
     networks: s.network ? [{ ...s.network, structures: s.network.structures.map((x) => { const i = p.networkCheck().structs.get(x.id); return { ...x, rimShown: i?.rim ?? null, sump: i?.sump ?? null }; }) }] : [],
   });
 }

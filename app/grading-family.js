@@ -13,7 +13,7 @@ const planTolerance = ({ x, y }) => Math.max(XY_EPS, Math.max(Math.abs(x), Math.
 const xyz = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
   && Math.abs(p.x) < 1e9 && Math.abs(p.y) < 1e9 && Math.abs(p.z) < 1e6;
 const positive = (x) => Number.isFinite(x) && x > 0;
-const familyTargetId = (id) => id === 'eg' || /^ts\d+$/.test(id);
+const familyTargetId = (id) => id === 'eg' || /^sf\d+$/.test(id);
 
 function validRange({ from, to }, length = Infinity) {
   return (from == null || (Number.isFinite(from) && from >= 0))

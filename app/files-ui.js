@@ -7,10 +7,11 @@
 import { t } from './i18n.js';
 import { decodePartsAsync, partsOf, parseJsonParts } from './textin.js';
 import { primeSurface, primeFigures, parseProjectAsync, readLandXmlListsAsync, ASYNC_FROM, PARSE_ASYNC_FROM } from './open-async.js';   // 0.11 PERF.33
-import { Project, olderCopy, MAX_POINTS, MAX_MORE_PROFILES, MAX_MORE_SURFACES } from './project.js';
+import { Project, olderCopy, MAX_POINTS, MAX_MORE_PROFILES } from './project.js';
 /** 0.11 (the cap lifted, perf-finish-11 civil): the largest project file Open takes, in MB (measured: see docs/0.11-sessions/perf-finish-11-civil-cap.md). */
 export const OPEN_JSON_MB = 1024;
 import { cleanLandXmlSource, readLandXml, writeLandXmlChunks, scaleImport } from './landxml.js';
+import { compactTin } from './extra-surfaces.js';
 import { cleanRail, railDefaults } from './rail.js';
 import { cleanWater } from './water.js';
 import { waterFromNetwork, waterNetwork } from './water-objects.js';
@@ -121,7 +122,7 @@ export function mountFiles(ctx) {
     if (!d.points.length && !d.surfaces.length && !d.alignments.length && !d.networks?.length && !d.features?.length) { say(t('cv.lx.empty', { file: name }) + (d.notes.length ? ' ' + d.notes.join(' ') : '')); return; }
     // option B: a project with work: the file's surfaces and alignments can go into it (the import dialog, ifc-civil-ui.js), or it opens
     // as a new project; a file with neither opens as a new project
-    const p0 = ctx.project, work = p0.points.length || p0.state.alignments.length || p0.state.surface.tin || p0.state.pads.length || p0.state.moreSurfaces?.length;
+    const p0 = ctx.project, work = p0.points.length || p0.state.alignments.length || p0.state.surface.tin || p0.state.pads.length || p0.extraList().length;
     if (work && (d.alignments.length || d.surfaces.some((x) => x.faces.length))) return landXmlInto(d, name);
     return newLandXml(d, name);
   }
@@ -189,31 +190,21 @@ export function mountFiles(ctx) {
       p.state.surface.breaklines = s0.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts }));
       p.state.surface.boundary = s0.boundary;
       if (s0.faces.length) p.state.surface.tin = tinOf(s0);
-      // Slice 3: the other surfaces with a TIN are kept (and exported); the first is the existing ground
-      const more = d.surfaces.slice(1).filter((x) => x.faces.length), kept = more.slice(0, MAX_MORE_SURFACES);
-      if (kept.length) {
-        p.state.moreSurfaces = kept.map((x) => ({ id: p.nextId('ts'), name: x.name.slice(0, 120), ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), tin: tinOf(x),
-          ...(x.breaklines.length ? { breaklines: x.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts })) } : {}), ...(x.boundary ? { boundary: x.boundary } : {}) }));
-        notes.push(t('cv.lx.surfaces.kept', { name: s0.name, n: kept.length }));
-      }
-      if (s0.faces.length || kept.length) {
-        const basis = { generation: p.documentGeneration, linearUnit: d.linearUnit, coordinateSystem: d.coordinateSystem };
-        p.tinVolumeSources = new WeakMap();
-        for (const { tin } of [p.state.surface, ...(p.state.moreSurfaces || [])]) if (tin) p.tinVolumeSources.set(tin, basis);
-      }
-      if (more.length > kept.length) notes.push(t('cv.lx.surfaces.dropped', { n: more.length - kept.length }));
-      if (d.surfaces.length - 1 > more.length) notes.push(t('cv.lx.surfaces.notin', { n: d.surfaces.length - 1 - more.length }));
     }
     // civilcraft#6: the other surfaces stay in the project as extra TIN surfaces (saved with it, written back out on export)
     const rest = d.surfaces.slice(1).filter((x) => x.faces.length), flat = d.surfaces.slice(1).length - rest.length;
     if (rest.length) {
-      const ids = p.addExtraSurfaces(t('xs.h'), rest.map((x) => ({ name: x.name, from: 'landxml', ...compactTin(x) })));
+      const ids = p.addExtraSurfaces(t('xs.h'), rest.map((x) => ({ name: x.name, from: 'landxml', ...compactTin(x), sourceVertical: d.sourceVertical, desc: x.desc, breaklines: x.breaklines, boundary: x.boundary })));
       p.undoStack.length = 0; p.redoStack.length = 0;   // a fresh project: opening is not an undo step
       const kept = ids.length;
       notes.push(t('cv.lx.surfaces.kept', { name: s0.name, n: kept, list: rest.slice(0, kept).map((x) => '"' + x.name + '"').join(', ') }));
       if (kept < rest.length) notes.push(t('xs.open.dropped', { n: rest.length - kept }));
     }
     if (flat) notes.push(t('cv.lx.surfaces.notin', { n: flat }));
+    if (p.state.surface.tin || p.xtins.size) {   // the LandXML's units and coordinate system, for the cut and fill compare (props-ui.js)
+      const basis = { generation: p.documentGeneration, linearUnit: d.linearUnit, coordinateSystem: d.coordinateSystem };
+      p.tinVolumeSources = new WeakMap([p.state.surface.tin, ...p.xtins.values()].filter(Boolean).map((tin) => [tin, basis]));
+    }
     for (const a of d.alignments) {
       const prof = a.profiles[0];
       p.state.alignments.push({ id: p.nextId('a'), ...lxAlignment(a, p.state.units) });
@@ -386,7 +377,7 @@ export function mountFiles(ctx) {
 
   function exportLandXml() {
     const s = ctx.project.state, r = ctx.eg();
-    if (!ctx.project.points.length && !r.surface && !s.alignments.length && !(s.features || []).length && !(s.moreSurfaces || []).length) { say(t('cv.export.none')); return; }
+    if (!ctx.project.points.length && !r.surface && !s.alignments.length && !(s.features || []).length && !ctx.project.extraList().length) { say(t('cv.export.none')); return; }
     const surfaces = [];
     if (r.surface) surfaces.push({ name: s.surface.name || t('surface.eg'), desc: s.surface.desc || t('surface.eg'), surface: r.surface, breaklines: ctx.project.egBreaklines(), boundary: s.surface.boundary });
     for (const x of ctx.project.otherSurfaces()) if (x.surface) surfaces.push({ name: x.name, desc: x.desc, surface: x.surface, breaklines: x.breaklines, boundary: x.boundary });   // Slice 3: the other surfaces a file brought
