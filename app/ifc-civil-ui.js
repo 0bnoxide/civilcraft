@@ -18,7 +18,7 @@ import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
 import { readCivilIfc, applyIfcImport, sameTin, groundTin } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
-import { Project, MAX_MORE_SURFACES, MAX_MORE_PROFILES } from './project.js';
+import { Project, cleanGroundSurfaceName, MAX_MORE_SURFACES, MAX_MORE_PROFILES } from './project.js';
 import { t } from './i18n.js';
 
 const KEY = 'civilcraft.ifcSchema';
@@ -111,7 +111,8 @@ export function installIfc(ctx) {
     $(inDlg, '[data-ifc-in-refs]').checked = true;
     $(inDlg, '[data-ifc-in-refsbox]').hidden = !!r.lx;   // a LandXML file has no other elements
     // the project's existing ground never updates from a file of the same name: said here, where it can be chosen
-    const p = ctx.project(), egName = p.state.surface.name, egFile = hasEg ? r.surfaces.find((s) => s.name.slice(0, 120) === egName) : null;
+    const p = ctx.project(), egName = p.state.surface.name, egKey = cleanGroundSurfaceName(egName);
+    const egFile = hasEg ? r.surfaces.find((s) => cleanGroundSurfaceName(s.name) === egKey) : null;
     const notes = [...(block ? [block] : []), ...(egFile && !sameTin(egFile, groundTin(p)) ? [t('ifc.in.eg.differs', { name: egName })] : []), ...more, ...r.notes];
     $(inDlg, '[data-ifc-in-notes]').replaceChildren(...notes.slice(0, 12).map((n) => Object.assign(document.createElement('li'), { textContent: n })));
     $(inDlg, '[data-ifc-in-ok]').disabled = !!block;
@@ -155,6 +156,7 @@ export function installIfc(ctx) {
     ctx.say((r.lx ? t('lx.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '' }) : t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs }))
       + (res.kept ? ' ' + t('ifc.in.kept', { n: res.kept }) : '') + (res.left ? ' ' + t('ifc.in.kept.full', { n: res.left, max: MAX_MORE_SURFACES }) : '') + (res.dup ? ' ' + t('ifc.in.kept.dup', { n: res.dup }) : '')   // the other surfaces, kept as the project's own
       + (res.updated.length ? ' ' + t('ifc.in.updated', { names: quoted(res.updated) }) : '') + (res.families ? ' ' + t('ifc.in.families', { n: res.families, count: res.families }) : '')   // same name, other geometry
+      + (res.ambiguous.length ? ' ' + t('ifc.in.ambiguous', { names: quoted(res.ambiguous) }) : '')
       + (res.same.length ? ' ' + t('ifc.in.same', { names: quoted(res.same) }) : '') + (res.egDiff ? ' ' + t('ifc.in.egdiff', { name: res.egDiff }) : '')
       + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '')
       + (res.alMoved.length ? ' ' + t('in.al.moved', { names: quoted(res.alMoved) }) : '') + (res.alProfiles.length ? ' ' + t('in.al.profile', { names: quoted(res.alProfiles) }) : '')   // option B: same-name alignments

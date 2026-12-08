@@ -702,6 +702,7 @@
     "ifc.in.kept.full": "Said after an IFC import when the project had no room for more surfaces; {n} = how many were not kept, {max} = the most a project keeps.",
     "ifc.in.kept.dup": "Said after an IFC import; {n} = how many of the file's surfaces were skipped because the file holds another surface with that name.",
     "ifc.in.updated": "Said after an IFC import; {names} = the project's other surfaces (quoted, comma-separated) that the file's surfaces of the same name but other geometry replaced.",
+    "ifc.in.ambiguous": "Said after an IFC or LandXML import; {names} = names (quoted, comma-separated) with multiple saved or incoming TINs, so no automatic replacement was made.",
     "ifc.in.families": "Added after ifc.in.updated; {count} = grading families that were run on an earlier version of an updated surface (plural by {n}).",
     "ifc.in.same": "Said after an IFC import; {names} = the file's surfaces (quoted, comma-separated) that the project already has with the same name and geometry, so were left as they were.",
     "ifc.in.egdiff": "Said after an IFC import; {name} = a surface in the file with the existing ground's name but other geometry; the existing ground is never changed this way.",
@@ -6819,6 +6820,7 @@
     "other": "{n} surfaces were skipped: the file has other surfaces with their names."
   },
   "ifc.in.updated": "Updated from the file: {names}.",
+  "ifc.in.ambiguous": "Skipped ambiguous surface matches for {names}. Multiple saved or imported surfaces match the same name under the project's naming rules.",
   "ifc.in.families": {
     "one": "1 grading family was run on an earlier version of an updated surface: run it again to grade to the new one.",
     "other": "{count} grading families were run on an earlier version of an updated surface: run them again to grade to the new one."
