@@ -2,7 +2,7 @@
 import { t } from './i18n.js';
 import { MAX_GRADING_STEPS } from './grading-family.js';
 import { FEATURE_DEFAULTS } from './featureline.js';
-import { fixed, formatStation, unitOf } from './units.js';
+import { fixed, footOf, formatStation, unitOf, volumeText } from './units.js';
 
 export function createGradingFamilyEditor({ el, project, units, row, redraw, say }) {
   let editor = null;
@@ -38,6 +38,7 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     const side = select('cv-fl-family-side', [[1, t('fl.family.side.right')], [-1, t('fl.family.side.left')]], recipe.side);
     const cut = number('cv-fl-family-cut', recipe.cut), fill = number('cv-fl-family-fill', recipe.fill);
     const from = number('cv-fl-family-from', recipe.from), to = number('cv-fl-family-to', recipe.to);
+    const startTaper = number('cv-fl-family-start-taper', recipe.startTaper), endTaper = number('cv-fl-family-end-taper', recipe.endTaper);
     const fields = recipe.steps.map(offsetFields);
     const steps = el('div', { 'data-fl-family-steps': '' });
     const report = el('p', { className: 'cv-note', 'data-fl-family-status': '', role: 'status' },
@@ -46,6 +47,7 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     const invalidate = () => { e.preview = null; apply.disabled = true; report.textContent = idleStatus; redraw(); };
     const getRecipe = () => ({ name: name.value, targetId: target.value, side: Number(side.value), cut: cut.valueAsNumber,
       fill: fill.valueAsNumber, from: optionalNumber(from), to: optionalNumber(to),
+      startTaper: optionalNumber(startTaper), endTaper: optionalNumber(endTaper),
       steps: fields.map((f) => ({ width: f.width.valueAsNumber, mode: f.mode.value, value: f.value.valueAsNumber })) });
     const add = btn('data-fl-family-add', t('fl.family.add'), () => {
       fields.push(offsetFields({ width: defaults.offset, mode: 'slope', value: 0 }));
@@ -58,15 +60,29 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
       const result = p.saveGradingFamily(parent.id, getRecipe());
       say(message(result) || t('fl.family.saved'));
     });
-    const preview = btn('data-fl-family-preview', t('fl.family.preview'), () => {
+    const preview = btn('data-fl-family-preview', t('fl.family.preview'), async () => {
       if (!current(project(), e)) { say(t('fl.family.err.stale')); return; }
       const result = e.preview = p.previewGradingFamily(parent.id, getRecipe());
       const failed = result.ties.filter((tie) => !tie.point);
       const examples = failed.slice(0, 5).map((tie) => formatStation(tie.station, units())).join(', ');
-      report.textContent = failed.length ? t('fl.family.tie.status', { n: failed.length, stations: examples })
+      const status = failed.length && result.problem !== 'taper-ground' ? t('fl.family.tie.status', { n: failed.length, stations: examples })
         : message(result) || t('fl.family.ready', { from: fixed(result.ties[0].station, 3), to: fixed(result.ties.at(-1).station, 3), unit,
           n: result.ties.length, faces: result.tin.faces.length });
       apply.disabled = !!result.problem;
+      report.textContent = status;
+      if (result.takeoff) {
+        apply.disabled = true;
+        report.textContent = t('fl.family.err.measuring');
+        redraw();
+        const active = () => editor === e && e.preview === result && current(project(), e);
+        const quantity = await result.takeoff(active);
+        if (!active()) return;
+        const foot = footOf(units(), p.state.crs, p.state.foot);
+        report.textContent = message(quantity) || status + ' ' + t('fl.family.taper.volumes', {
+          cut: volumeText(quantity.cut, units(), 3, foot), fill: volumeText(quantity.fill, units(), 3, foot),
+        });
+        apply.disabled = !!quantity.problem;
+      }
       redraw();
     });
     const apply = btn('data-fl-family-apply', t('fl.family.apply'), () => {
@@ -113,8 +129,9 @@ export function createGradingFamilyEditor({ el, project, units, row, redraw, say
     const form = el('div', { 'data-fl-family': '', oninput: invalidate },
       el('div', { className: 'cv-props' }, ...row(t('fl.family.name'), name, name.id), ...row(t('fl.family.target'), target, target.id),
         ...row(t('fl.side'), side, side.id), ...row(t('fl.family.from', { unit }), from, from.id), ...row(t('fl.family.to', { unit }), to, to.id),
+        ...row(t('fl.family.taper.start', { unit }), startTaper, startTaper.id), ...row(t('fl.family.taper.end', { unit }), endTaper, endTaper.id),
         ...row(t('fl.family.cut'), cut, cut.id), ...row(t('fl.family.fill'), fill, fill.id)),
-      el('p', { className: 'cv-note' }, t('fl.family.note')), steps,
+      el('p', { className: 'cv-note' }, t('fl.family.note')), el('p', { className: 'cv-note' }, t('fl.family.taper.note')), steps,
       el('div', { className: 'cv-actions' }, add, save, preview, apply), report);
     e.nodes = [el('h3', { className: 'cv-h3' }, t('fl.family.head')), form];
     return e.nodes;
