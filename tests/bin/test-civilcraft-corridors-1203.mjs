@@ -157,6 +157,15 @@ section('An alignment from another file');
   const s1 = rs(), s1j = JSON.stringify(s1), s2 = rs(), s2j = JSON.stringify(s2);
   ok(CO.moveCorridor(s1, 'cr1', 'a2', () => 'cr7') === null && JSON.stringify(s1) === s1j, 'into a referenced alignment\'s corridors: refused, the corridor stays');
   ok(CO.moveCorridor(s2, 'cr2', 'a1', () => 'cr8') === null && JSON.stringify(s2) === s2j, 'out of them: refused too');
+  // another corridor takes widths or elevations from it: a target can only name an alignment's own corridor, so the move is refused
+  const tg = (where) => ({ alignments: [{ id: 'a1', name: 'Main', corridor: { on: true } }, { id: 'a2', name: 'Side', corridor: null },
+    { id: 'a3', name: 'Ramp', corridor: { on: true, ...(where === 'wl' ? { targets: [{ side: 'L', what: 'width', part: 'eop', from: { kind: 'corridor', id: 'a1', line: 'EOP' } }] } : { regions: [{ from: 0, L: { uses: [{ tpl: 'tp1', targets: { EOP: { kind: 'corridor', id: 'a1', line: 'EOP' } } }], end: null }, R: { uses: [], end: null } }] }) } }] });
+  for (const where of ['wl', 'use']) {
+    const s = tg(where), sj = JSON.stringify(s);
+    ok(CO.moveCorridor(s, 'a1', 'a2', () => 'cr9') === null && JSON.stringify(s) === sj, 'a corridor another one targets (' + (where === 'wl' ? 'a WL.25 target' : 'a template point target') + '): the move is refused, nothing changes');
+  }
+  const free = tg('wl'); free.alignments[2].corridor.targets[0].from.id = 'a7';
+  ok(CO.moveCorridor(free, 'a1', 'a2', () => 'cr9') === 'cr9', 'targets on other corridors do not stop it');
 }
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

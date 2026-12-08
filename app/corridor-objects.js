@@ -117,6 +117,16 @@ export function setCorridorRange(state, key, from, to) {
 }
 /** Link a corridor to another alignment (its stations are kept: set the range again if the other alignment is numbered differently).
  *  The alignment's own corridor becomes a corridor of the other with a new id; its place in Merge and clip goes with it. */
+/** Whether any corridor targets the main corridor `key` (its WL.25 targets or a template use's point targets). */
+function targeted(state, key) {
+  const hit = (f) => f?.kind === 'corridor' && f.id === key;
+  for (const a of state.alignments || []) for (const c of [a.corridor, ...(a.corridors || [])]) {
+    if (!c) continue;
+    if ((c.targets || []).some((g) => hit(g.from))) return true;
+    for (const r of c.regions || []) for (const sd of [r.L, r.R]) for (const u of [...(sd?.uses || []), sd?.end]) if (Object.values(u?.targets || {}).some(hit)) return true;
+  }
+  return false;
+}
 export function moveCorridor(state, key, aid, nextId) {
   const f = find(state, key), to = (state.alignments || []).find((x) => x.id === aid);
   if (!f || !to || to.id === f.a.id) return null;
@@ -127,6 +137,7 @@ export function moveCorridor(state, key, aid, nextId) {
     (to.corridors ||= []).push(f.c);
     return key;
   }
+  if (targeted(state, key)) return null;   // other corridors take widths or elevations from it: a target names an alignment's own corridor (corridor.js cleanTargets), so its new cr… id could not be one
   const id = 'cr' + String(nextId('cr')).replace(/^\D+/, ''), c = clone(f.c);
   c.name = f.c.name || f.a.name;
   f.a.corridor = null;

@@ -742,6 +742,7 @@
     "cv.surf.use.live": "Status when the swap is refused in Studio Live (every window there builds the ground from the points).",
     "cv.surf.use.rebuilding": "Status when the swap is refused because the surface of a big project is still being rebuilt in the background.",
     "cv.surf.use.toomany": "Status when the swap is refused because the old ground, kept as an extra surface, would put the extra surfaces over their total point limit.",
+    "cv.surf.use.toobig": "Status when the swap is refused because the old ground has more points than one extra surface may hold, so it could not be kept whole.",
     "cv.lx.surfaces.kept": "Note after opening a LandXML file with several surfaces; {name} = the one opened as the existing ground, {n} = how many more were kept, {list} = their names (quoted, comma-separated).",
     "cv.lx.surfaces.dropped": "Note after opening a LandXML file with more surfaces than are kept; {n} = how many were not opened.",
     "cv.lx.surfaces.notin": "Note after opening a LandXML file whose other surfaces have no triangles (no TIN definition); {n} = how many.",
@@ -4449,6 +4450,7 @@
   "cv.surf.use.live": "Leave Studio Live to change the existing ground.",
   "cv.surf.use.rebuilding": "The surface is still being rebuilt in the background. Try again when it is done.",
   "cv.surf.use.toomany": "The old ground would be kept as an extra surface, and the extra surfaces would then hold more than 10 million points. Remove an extra surface first.",
+  "cv.surf.use.toobig": "The old ground has more than 5 million points, more than one extra surface can hold, so it could not be kept whole. The existing ground stays as it is.",
   "cv.lx.surfaces.kept": "Opened \"{name}\" as the existing ground and kept {n} more as extra surfaces: {list}.",
   "cv.lx.surfaces.dropped": {
     "one": "1 more surface was not opened (too many).",

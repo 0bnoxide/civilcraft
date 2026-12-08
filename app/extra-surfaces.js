@@ -22,7 +22,7 @@
  *     p.addExtraSurfaces(label, items, fn?) → [ids]   items [{ name, pts, faces, from? }]; ONE undo step (fn(state) may change more in it)
  *     p.removeExtraSurface(id) · p.renameExtraSurface(id, name) · p.showExtraSurface(id, on)
  *     p.useExtraAsGround(id)            the extra becomes the existing ground; the old ground is kept as an extra (one undo step)
- *                                       → { name, was, families, lines } | { problem: 'live' | 'rebuilding' | 'toomany' | 'none' }
+ *                                       → { name, was, families, lines } | { problem: 'live' | 'rebuilding' | 'toobig' | 'toomany' | 'none' }
  *     p.otherSurfaces(id?) → [{ id, name, desc, surface, breaklines, boundary }]   every extra (or one) with its built Surface
  *     p.extraBuilt(id) → { surface | null, report }     the Surface of a TIN (memoised on the TIN)
  *     p.extraViews3d() → [{ id, name, surface, contours }]      the ones shown in the 3D scene
@@ -202,7 +202,8 @@ export function installExtraSurfaces(Project) {
     let old = was ? { pts: was.pts, faces: was.faces, from: was.from, sourceVertical: was.sourceVertical } : null;
     if (!old && g.surface) old = g.surface.toFaces();
     const kept = !!(old && cleanTin(old));
-    // the old ground joins the extras: over the extras' point limit it would be dropped the next time the project opens
+    // the old ground joins the extras: over one extra's point limit cleanTin would cut it short; over the extras' total it would be dropped the next time the project opens
+    if (old && old.pts.length > MAX_EXTRA_POINTS) return { problem: 'toobig' };
     if (kept && total(this) - (meta.nPts || 0) + old.pts.length > MAX_TOTAL_POINTS) return { problem: 'toomany' };
     const families = (this.state.gradingFamilies || []).filter((f) => f.run?.recipe.targetId === 'eg').length;
     const lines = fromPts && !!(meta.breaklines?.length || meta.boundary);

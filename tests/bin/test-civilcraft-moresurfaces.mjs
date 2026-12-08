@@ -136,6 +136,11 @@ try {
     datum.nPts = 1e7 - eg;
     ok(!u.useExtraAsGround(fgId).problem && u.state.surface.name === 'FG Top', 'exactly at the limit: allowed');
     u.undo(); datum.nPts = real;
+    // an old ground with more points than one extra surface may hold (5 million) would be cut short as an extra: refused, nothing changes
+    const tin0 = u.state.surface.tin, steps3 = u.undoStack.length;
+    u.state.surface.tin = { pts: new Array(5e6 + 1), faces: [] };   // only its length is read before the refusal
+    ok(u.useExtraAsGround(fgId).problem === 'toobig' && u.extraList().length === 2 && u.undoStack.length === steps3, 'an old ground of 5,000,001 points: refused, not kept short');
+    u.state.surface.tin = tin0;
   }
   {
     // the existing ground built from points, with a drawn breakline; a grading family targets FG Top, another was run on the ground
