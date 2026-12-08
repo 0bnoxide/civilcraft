@@ -110,6 +110,20 @@ test('ground declaration is source-only on Open, paired reopen, and both export 
   }
 });
 
+test('the first Undo after File Open keeps the original source declaration', async () => {
+  const h = harness();
+  await h.open(fixture(ground));
+  const provenance = h.ctx.project.state.landXmlSource;
+  h.ctx.project.change('Assign a grid CRS', (s) => { s.crs = grid; });
+  h.ctx.project.undo();
+  assert.equal(h.ctx.project.state.crs, null);
+  assert.deepEqual(h.ctx.project.state.landXmlSource, provenance);
+  for (const { xml, status } of Object.values(await h.outputs())) {
+    assert.equal(readLandXml(xml).coordinateSystem.ground, declared);
+    assert.doesNotMatch(status, warning);
+  }
+});
+
 test('editing a surface description keeps the declared ground frame', async () => {
   const h = harness();
   await h.open(fixture(ground));
