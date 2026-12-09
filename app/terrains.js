@@ -177,7 +177,7 @@ function pull(r, d, end) {
   return null;
 }
 
-/** A closed ring offset by d toward its inside. Bevel sharp exterior offsets to keep both adjoining edges. */
+/** A closed ring offset by d toward its inside. Bevel sharp exterior offsets and limit sharp inward mitres to the adjoining edges. */
 function offsetRing(R, d) {
   let A = 0;
   for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length]; A += p.x * q.y - q.x * p.y; }
@@ -188,12 +188,14 @@ function offsetRing(R, d) {
     if (!(l1 > 1e-12) || !(l2 > 1e-12)) continue;
     const n1 = { x: (-(p.y - a.y) / l1) * sg, y: ((p.x - a.x) / l1) * sg }, n2 = { x: (-(b.y - p.y) / l2) * sg, y: ((b.x - p.x) / l2) * sg };   // inward normals
     const bx = n1.x + n2.x, by = n1.y + n2.y, bl = Math.hypot(bx, by);
-    if (bl < 0.2) {
-      if (d < 0) out.push({ x: p.x + n1.x * d, y: p.y + n1.y * d }, { x: p.x + n2.x * d, y: p.y + n2.y * d });
+    if (bl < 1e-12) continue;
+    if (d < 0 && bl < 0.2) {
+      out.push({ x: p.x + n1.x * d, y: p.y + n1.y * d }, { x: p.x + n2.x * d, y: p.y + n2.y * d });
       continue;
     }
-    const c = (bx * n1.x + by * n1.y) / bl;
-    out.push({ x: p.x + (bx / bl) * (d / c), y: p.y + (by / bl) * (d / c) });
+    const mitre = d / (bl / 2);
+    const reach = bl < 0.2 ? Math.min(mitre, l1 / 2, l2 / 2) : mitre;
+    out.push({ x: p.x + (bx / bl) * reach, y: p.y + (by / bl) * reach });
   }
   return out;
 }

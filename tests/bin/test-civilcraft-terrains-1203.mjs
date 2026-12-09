@@ -279,6 +279,15 @@ section('A later terrain with an acute corner');
   const levels = [zg(p, 40, 50), zg(p, 40, 70), zg(p, 40, 60)];
   ok(near(levels[0], 110) && near(levels[1], 110) && near(levels[2], 106),
     'both sides of the acute corner hold the earlier top, and the later part wins inside', levels);
+  p.change('acute opening', (s) => {
+    s.features.push(shape('f3', 106, [[14, 35], [100, 35], [100, 85], [14, 85]]));
+    s.terrains[1].features = ['f3'];
+    s.terrains[1].boundary = 'f3';
+    s.terrains[1].holes = ['f2'];
+  });
+  const opening = [zg(p, 40, 60), zg(p, 60, 60), zg(p, 40, 50)];
+  ok(near(opening[0], 110) && near(opening[1], 110) && near(opening[2], 106),
+    'the earlier top remains visible through an acute opening', opening);
 }
 
 section('A clip boundary cuts a terrain of more than one piece');
