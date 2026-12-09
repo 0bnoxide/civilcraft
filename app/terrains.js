@@ -177,8 +177,8 @@ function pull(r, d, end) {
   return null;
 }
 
-/** A closed ring moved `d` toward its inside (mitred corners; a corner sharper than about 12° is left out). */
-function insetRing(R, d) {
+/** A closed ring offset by d toward its inside. Bevel sharp exterior offsets to keep both adjoining edges. */
+function offsetRing(R, d) {
   let A = 0;
   for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length]; A += p.x * q.y - q.x * p.y; }
   const sg = A >= 0 ? 1 : -1, n = R.length, out = [];
@@ -188,7 +188,10 @@ function insetRing(R, d) {
     if (!(l1 > 1e-12) || !(l2 > 1e-12)) continue;
     const n1 = { x: (-(p.y - a.y) / l1) * sg, y: ((p.x - a.x) / l1) * sg }, n2 = { x: (-(b.y - p.y) / l2) * sg, y: ((b.x - p.x) / l2) * sg };   // inward normals
     const bx = n1.x + n2.x, by = n1.y + n2.y, bl = Math.hypot(bx, by);
-    if (bl < 0.2) continue;
+    if (bl < 0.2) {
+      if (d < 0) out.push({ x: p.x + n1.x * d, y: p.y + n1.y * d }, { x: p.x + n2.x * d, y: p.y + n2.y * d });
+      continue;
+    }
     const c = (bx * n1.x + by * n1.y) / bl;
     out.push({ x: p.x + (bx / bl) * (d / c), y: p.y + (by / bl) * (d / c) });
   }
@@ -207,7 +210,7 @@ function faceCreases(surface, { pts, faces }, name) {
         firstFace.set(key, grade);
       } else {
         firstFace.delete(key);
-        if (Math.abs(grade.gx - other.gx) > 1e-9 || Math.abs(grade.gy - other.gy) > 1e-9) lines.push({ name, pts: [pts[a], pts[b]] });
+        if (Math.abs(grade.gx - other.gx) > 1e-9 || Math.abs(grade.gy - other.gy) > 1e-9) lines.push({ name, pts: [pts[a], pts[b]], terrainSupport: true });
       }
     }
   }
@@ -223,13 +226,13 @@ function preservedTerrainEdges(surf, { rings: [outer, ...holes], sourceSurface }
   }));
   const lines = [];
   const hold = (ring, inside) => {
-    const offset = insetRing(ring, inside ? GAP : -STEP);
+    const offset = offsetRing(ring, inside ? GAP : -STEP);
     const keep = (x, y) => pointInPoly(x, y, ring) === inside && surf.elevationAt(x, y, 1e-6) !== null;
     for (let i = 0; i < offset.length; i++) {
       const a = offset[i], b = offset[(i + 1) % offset.length];
       for (const section of surfaceSection(surf, a, b, 0, 1)) {
         const line = section.map(({ o, z }) => ({ x: a.x + (b.x - a.x) * o, y: a.y + (b.y - a.y) * o, z }));
-        for (const pts of clipRuns(line, [ring], keep)) lines.push({ name: 'terrain edge', pts });
+        for (const pts of clipRuns(line, [ring], keep)) lines.push({ name: 'terrain edge', pts, terrainSupport: true });
       }
     }
   };

@@ -252,6 +252,33 @@ section('An earlier terrain with nonplanar faces');
     ok(near(proposed, prior), 'the earlier face at (' + x + ', 55) keeps its source elevation', [prior, proposed]);
   }
   ok(near(zg(p, 75, 55), 106), 'the later terrain still wins in the overlap');
+
+  const line = { id: 'f2', name: 'Open design line', closed: false, use: 'design',
+    pts: [{ x: 30, y: 49.34, z: 125 }, { x: 70, y: 74.88, z: 125 }] };
+  p.change('open design line over the warped terrain', (s) => {
+    delete s.proposedFrom;
+    s.pads = [];
+    s.terrains.pop();
+    s.features.push(line);
+  });
+  const elevations = Array.from({ length: 101 }, (_, i) => zg(p, 30 + 40 * i / 100, 49.34 + 25.54 * i / 100));
+  ok(elevations.every((z) => near(z, 125)), 'an authored open design line keeps its elevation through terrain face edges', elevations.slice(0, 5));
+}
+
+section('A later terrain with an acute corner');
+{
+  const p = site();
+  const shape = (id, z, coordinates) => ({ id, name: id, closed: true, use: 'off', pts: coordinates.map(([x, y]) => ({ x, y, z })) });
+  p.change('two terrain outlines', (s) => {
+    s.proposedFrom = 'terrains';
+    s.features.push(shape('f1', 110, [[10, 10], [180, 10], [180, 150], [10, 150]]),
+      shape('f2', 106, [[20, 60], [90, 54], [90, 66]]));
+  });
+  mk(p, { name: 'Earlier platform', features: ['f1'], boundary: 'f1', objects: [] });
+  mk(p, { id: 'tn2', name: 'Acute platform', features: ['f2'], boundary: 'f2', objects: [] });
+  const levels = [zg(p, 40, 50), zg(p, 40, 70), zg(p, 40, 60)];
+  ok(near(levels[0], 110) && near(levels[1], 110) && near(levels[2], 106),
+    'both sides of the acute corner hold the earlier top, and the later part wins inside', levels);
 }
 
 section('A clip boundary cuts a terrain of more than one piece');
