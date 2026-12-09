@@ -83,6 +83,10 @@ section('Terrains only');
   mk(p);
   p.change('mode', (s) => { s.proposedFrom = 'terrains'; });
   ok(near(zg(p, 60, 60), 110, 1e-6) && near(zg(p, 25, 60), 105, 1e-6) && near(zg(p, 150, 100), 100, 1e-6), 'terrains only: the pad is in the proposed surface through its terrain (110, 105, ground 100 beyond)');
+  const corner = p.terrainBuilt(p.state.terrains[0]).surface.elevationAt(13.1, 31.6);
+  // In this 10° fan sector, grade along the 195° bisector is (1/3) / cos(5°).
+  ok(near(corner, 100.5783194, 1e-5) && near(zg(p, 13.1, 31.6), corner),
+    'the proposed surface keeps the single pad corner fan', [corner, zg(p, 13.1, 31.6)]);
   ok(p.graded().items.some((x) => x.id === 'pd1'), 'the pad still works out its own figures (item kept)');
   ok(p.graded().items.some((x) => x.id === 'tn1' && x.kind === 'terrain'), 'the terrain is the grading item');
   ok(near(p.volumes(0.5).fill, fillObjects, 20), 'fill equals the design-objects mode: ' + p.volumes(0.5).fill + ' vs ' + fillObjects);
@@ -196,19 +200,58 @@ section('Overlapping parts: the terrain is the surface the proposed surface lays
   const GP = await imp('gis-poly.js');
   const p = site();
   // Pad A 40..80 at 110 (slopes to 10..110); Pad B 70..110 at 106 (slopes from x 52): B is laid after A, so B wins from x 52 on
-  p.change('pads', (s) => s.pads.push(pad('pd1', 'Pad A', 40, 40, 80, 80, 110), pad('pd2', 'Pad B', 70, 40, 110, 80, 106)));
-  mk(p, { objects: [{ kind: 'pad', id: 'pd1' }, { kind: 'pad', id: 'pd2' }] });
+  p.change('pad', (s) => s.pads.push(pad('pd1', 'Pad A', 40, 40, 80, 80, 110)));
+  mk(p);
   p.change('mode', (s) => { s.proposedFrom = 'terrains'; });
+  ok(near(zg(p, 45, 60), 110), 'Pad A alone has a flat top at 110');
+  p.change('add B after A', (s) => {
+    s.pads.push(pad('pd2', 'Pad B', 70, 40, 110, 80, 106));
+    s.terrains[0].objects.push({ kind: 'pad', id: 'pd2' });
+  });
   const B = p.terrainBuilt(p.state.terrains[0]), sf = B.surface;
   ok(B.parts.length === 2, 'two parts', B.notes);
   for (const [x, y, z, what] of [[75, 60, 106, 'Pad B\'s top over Pad A\'s top'], [61, 60, 103, 'Pad B\'s slope over Pad A\'s top (106 − 9/3)']]) {
     ok(near(sf.elevationAt(x, y), z, 1e-6) && near(zg(p, x, y), z, 1e-6), what + ': terrain and proposed surface both ' + z, [sf.elevationAt(x, y), zg(p, x, y)]);
   }
-  // shortcut: only the terrain here; the proposed surface re-triangulates what is left of Pad A's top from its corners (reads 105.83), a separate issue
-  ok(near(sf.elevationAt(45, 60), 110, 1e-6), 'Pad A\'s top where Pad B does not reach: the terrain reads 110', sf.elevationAt(45, 60));
+  for (const [x, z, what] of [[25, 105, "Pad A's slope away from Pad B"], [45, 110, "Pad A's remaining top"],
+    [51.9, 110, "Pad A's top just outside Pad B"], [52.1, 100 + 0.1 / 3, "Pad B's slope just inside its daylight"]]) {
+    const values = [sf.elevationAt(x, 60), zg(p, x, 60)];
+    ok(values.every((v) => near(v, z)), what + ': terrain and proposed surface both match', values);
+  }
   const ring = (P) => { const r = P.outer.map((q) => [q.x, q.y]); return [[...r, r[0]]]; };
   const [A1, A2] = B.parts.map(ring), both = GP.area(GP.union([A1], [A2]));
   ok(near(B.stats.area2d, both, 0.5), 'its plan area is the two footprints counted once: ' + B.stats.area2d.toFixed(2) + ' vs ' + both.toFixed(2));
+  p.change('hole in Pad B', (s) => {
+    s.parcels = [{ id: 'r1', name: 'Opening', pts: [[60, 55], [64, 55], [64, 65], [60, 65]].map(([x, y]) => ({ x, y })) }];
+    s.merge = { order: {}, clips: [{ id: 'cl1', name: 'Opening', shape: { kind: 'parcel', id: 'r1' }, mode: 'out', targets: ['pd2'] }] };
+  });
+  ok(near(zg(p, 61, 60), 110) && near(zg(p, 65, 60), 100 + 13 / 3),
+    'the earlier top shows through a hole in the later part', [zg(p, 61, 60), zg(p, 65, 60)]);
+  p.change('clip the terrain edge', (s) => {
+    s.parcels.push({ id: 'r2', name: 'Work limit', pts: [[0, 0], [120, 0], [120, 160], [0, 160]].map(([x, y]) => ({ x, y })) });
+    s.merge.clips.push({ id: 'cl2', name: 'Work limit', shape: { kind: 'parcel', id: 'r2' }, mode: 'in', targets: ['tn1'] });
+  });
+  ok(near(zg(p, 61, 60), 110) && near(zg(p, 115, 60), 100 + 13 / 3) && near(zg(p, 125, 60), 100),
+    'an exterior clip preserves the opening and stops the later part at the work limit', [zg(p, 61, 60), zg(p, 115, 60), zg(p, 125, 60)]);
+}
+
+section('An earlier terrain with nonplanar faces');
+{
+  const p = site();
+  const outline = { id: 'f1', name: 'Warped outline', closed: true, use: 'off',
+    pts: [[20, 20, 104], [90, 20, 122], [90, 90, 104], [20, 90, 118]].map(([x, y, z]) => ({ x, y, z })) };
+  p.change('outline', (s) => { s.features.push(outline); s.proposedFrom = 'terrains'; });
+  mk(p, { objects: [], features: ['f1'], boundary: 'f1' });
+  const original = p.terrainBuilt(p.state.terrains[0]).surface;
+  p.change('overlap', (s) => {
+    s.pads.push(pad('pd2', 'Pad B', 70, 40, 110, 80, 106));
+    s.terrains.push({ id: 'tn2', name: 'Pad B', on: true, features: [], points: [], boundary: null, holes: [], objects: [{ kind: 'pad', id: 'pd2' }] });
+  });
+  for (const x of [35, 50]) {
+    const prior = original.elevationAt(x, 55), proposed = zg(p, x, 55);
+    ok(near(proposed, prior), 'the earlier face at (' + x + ', 55) keeps its source elevation', [prior, proposed]);
+  }
+  ok(near(zg(p, 75, 55), 106), 'the later terrain still wins in the overlap');
 }
 
 section('A clip boundary cuts a terrain of more than one piece');
@@ -221,7 +264,11 @@ section('A clip boundary cuts a terrain of more than one piece');
   p.change('keep', (s) => { s.merge = { order: {}, clips: [{ id: 'cl1', name: 'Far', shape: { kind: 'parcel', id: 'r1' }, mode: 'in', targets: ['tn1'] }] }; });
   ok(near(zg(p, 45, 45), 100, 1e-6) && near(zg(p, 135, 105), 100, 1e-6), 'kept only inside a shape that touches neither piece: both are gone (ground 100)', [zg(p, 45, 45), zg(p, 135, 105)]);
   p.change('out', (s) => { s.merge = { order: {}, clips: [{ id: 'cl1', name: 'B', shape: { kind: 'parcel', id: 'r2' }, mode: 'out', targets: ['tn1'] }] }; });
-  ok(near(zg(p, 45, 45), 106, 1e-6) && near(zg(p, 135, 105), 100, 1e-6), 'a shape cut out round Pad B: Pad A stays (106), Pad B goes (100)', [zg(p, 45, 45), zg(p, 135, 105)]);}
+  ok(near(zg(p, 45, 45), 106, 1e-6) && near(zg(p, 135, 105), 100, 1e-6), 'a shape cut out round Pad B: Pad A stays (106), Pad B goes (100)', [zg(p, 45, 45), zg(p, 135, 105)]);
+  p.change('partial clip', (s) => { s.parcels[1].pts[0].x = 135; s.parcels[1].pts[3].x = 135; });
+  ok(near(zg(p, 45, 45), 106) && near(zg(p, 130, 105), 108) && near(zg(p, 140, 105), 100),
+    'a partial clip keeps the unaffected Pad A and Pad B faces', [zg(p, 45, 45), zg(p, 130, 105), zg(p, 140, 105)]);
+}
 
 section('An object in pieces (a corridor with junction corners): each piece keeps its own outline');
 {
