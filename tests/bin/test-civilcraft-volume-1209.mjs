@@ -94,7 +94,11 @@ section('Outlines');
     const run = (poly, cell = 1) => SV.compareSurfaces(base, up, { region: [poly], method, cell });
     ok(run(bow).why === 'outline' && run(bow.slice(0, 2)).why === 'outline', method + ' refuses crossing or incomplete rings');
     ok(near(run(tiny, 0.00001).fill, 1e-8, 1e-12), method + ' accepts a small square inside a larger surface');
+    ok(near(run([...L, L[0]]).fill, 64) && run([...L, L[0], L[0]]).why === 'outline'
+      && run([L[0], ...L]).why === 'outline', method + ' removes only one terminal copy of the starting corner');
   }
+  const closed = [...L, L[0]];
+  ok(near(SV.walkPieces(base, up, () => {}, { region: [closed] }).fill, 64) && closed.length === 7, '3D uses the same ring and leaves its closure intact');
   ok(SV.compareSurfaces(base, up, { region: [[{ x: 50, y: 50 }, { x: 60, y: 50 }, { x: 60, y: 60 }]] }).why === 'empty', 'an outline off both surfaces says there is nothing');
   const far = square(() => 1, { ox: 20 });
   ok(SV.compareSurfaces(base, far).why === 'empty', 'surfaces that do not overlap say so');
@@ -348,6 +352,38 @@ section('Curved comparison outlines');
     }
     straighten(1 - i);
     ok([q, reopen(q)].every((r) => r.volCompare({ ...rec, outline: 'ftf1' }).why === 'nooutline'), 'two straight segments cannot enclose a comparison');
+  }
+}
+
+section('Survey coordinates and explicit closure');
+for (const [e, n] of [[0, 0], [500000, 5000000]]) {
+  const p = new Project(), xy = (x, y) => ({ x: e + x, y: n + y });
+  const [base, comp] = p.addExtraSurfaces('Planes', [0, 1].map((z) => ({ name: 'Level ' + z,
+    pts: [xy(-20, -20), xy(20, -20), xy(20, 20), xy(-20, 20)].map((q) => ({ ...q, z })), faces: [[0, 1, 2], [0, 2, 3]] })));
+  const square = [xy(0, 0), xy(10, 0), xy(10, 10), xy(0, 10), xy(0, 0)];
+  const line = { id: 'f1', name: 'Arc', use: 'off', closed: true, pts: [xy(0, 0), xy(12, 15)].map((q) => ({ ...q, z: 1 })) };
+  const retraced = setArc(setArc(line, 0, 50, true), 1, 50, false);
+  p.change('Outlines', (s) => {
+    s.surface.boundary = square;
+    s.features = [retraced];
+    const [a, b] = retraced.pts.map(({ x, y, b }) => ({ x, y, b }));
+    s.parcels = [{ id: 'r1', pts: [a, b] }, { id: 'r2', pts: [a, { ...b, b: b.b + Number.EPSILON }, xy(0, 0)] }];
+  });
+  for (const method of ['prism', 'grid']) {
+    const rec = { base, comp, method, cell: 0.1 };
+    const id = p.addVolSurface('Square', { ...rec, outline: 'boundary' });
+    const q = reopen(p);
+    ok(near(p.volResult(id).fill, 100) && near(q.volResult(id).fill, 100) && q.state.surface.boundary.length === 5,
+      method + ' accepts one explicit closing point without changing the saved boundary at ' + e);
+    for (const outline of ['pcr1', 'pcr2', 'ftf1']) {
+      const run = (r) => r.volCompare({ ...rec, outline });
+      ok(run(p).why === 'outline' && run(q).why === 'outline', method + ' refuses opposite 50 m arcs at ' + e + ' for ' + outline);
+    }
+    const run = () => p.volCompare({ ...rec, outline: 'ftf1' });
+    p.change('Narrow lens', (s) => { s.features[0] = setArc(retraced, 1, 49, false); });
+    const narrow = run();
+    p.undo();
+    ok(narrow.ok && narrow.fill > 0 && narrow.fill < 1 && run().why === 'outline', method + ' rechecks a narrow lens and its undo at ' + e, narrow.fill);
   }
 }
 

@@ -316,10 +316,17 @@ function comparisonSurface(surface) {
   return result;
 }
 
-function comparisonPair(base, comp, region) {
+// A typed ring may repeat its first corner once. Keep the authored vertices untouched.
+function withoutClosingPoint(pts) {
+  const a = pts?.[0], b = pts?.at(-1);
+  return a && b && a.x === b.x && a.y === b.y ? pts.slice(0, -1) : pts;
+}
+
+function comparisonPair(base, comp, outlines) {
   if (!base || !comp) return { ok: false, why: 'nosurface' };
   const a = comparisonSurface(base), b = comparisonSurface(comp);
   if (!a || !b) return { ok: false, why: 'invalid', message: t('cv.tin.invalid') };
+  const region = outlines?.map(withoutClosingPoint);
   for (const poly of region || []) {
     if (!poly || poly.length < 3) return { ok: false, why: 'outline' };
     // Use local coordinates and the prism's relative area tolerance, not the boundary editor's minimum side length.
@@ -328,7 +335,7 @@ function comparisonPair(base, comp, region) {
     for (const p of local) scale = Math.max(scale, Math.abs(p.x), Math.abs(p.y));
     if (!isSimple(local, { minEdge: 0, minArea: 1e-12 * scale * scale })) return { ok: false, why: 'outline' };
   }
-  return { ok: true, base: a, comp: b };
+  return { ok: true, base: a, comp: b, region };
 }
 
 /**
@@ -342,7 +349,7 @@ export function walkPieces(base, comp, visit, { region = null } = {}) {
   const pair = comparisonPair(base, comp, region);
   if (!pair.ok) return pair;
   const A = meshOf(pair.base), B = meshOf(pair.comp);
-  const r = prismMethod(A, B, region && region.length ? region : null, false, visit);
+  const r = prismMethod(A, B, pair.region, false, visit);
   if (!r.ok) return r;
   r.net = r.fill - r.cut;
   r.meshes = { A, B };
@@ -354,7 +361,7 @@ export function compareSurfaces(base, comp, { method = 'prism', cell = 0, region
   const t0 = Date.now();
   const pair = comparisonPair(base, comp, region);
   if (!pair.ok) return pair;
-  const r = method === 'grid' ? gridMethod(pair.base, pair.comp, region, fin(cell) ? cell : 0, keep) : prismMethod(meshOf(pair.base), meshOf(pair.comp), region, keep);
+  const r = method === 'grid' ? gridMethod(pair.base, pair.comp, pair.region, fin(cell) ? cell : 0, keep) : prismMethod(meshOf(pair.base), meshOf(pair.comp), pair.region, keep);
   if (!r.ok) return r;
   const s = Math.min(99, Math.max(0, fin(shrink) ? shrink : 0)), w = Math.min(500, Math.max(0, fin(swell) ? swell : 0));
   r.net = r.fill - r.cut;
@@ -474,6 +481,11 @@ export function installSurfaceVolume(Project) {
       out.push({
         key: prefix + id, kind, name: name || id,
         get poly() {
+          // Opposite bulges retrace the same arc. Rounding its samples at survey coordinates can invent a sliver.
+          if (pts.length <= 3 && withoutClosingPoint(pts).length === 2) {
+            const [a, b] = pts;
+            if (a.b && b.b && Math.abs(a.b + b.b) <= 1e-12) return [];
+          }
           const ring = hasArcs(line) ? flatten(line).slice(0, -1) : pts;
           return ring.map(({ x, y }) => ({ x, y }));
         },
