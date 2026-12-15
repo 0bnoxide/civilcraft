@@ -97,6 +97,25 @@ section('Crossing of a bearing and a distance');
   const tg = PC.bearingDistance({ x: 0, y: 0 }, 0, { x: 6, y: 5 }, 5);
   ok(tg.ok && tg.points.length === 1 && tg.tangent && near(tg.points[0].x, 6), 'r 5 about (6,5) touches at x = 6', tg);
   ok(PC.bearingDistance({ x: 0, y: 0 }, 0, { x: 6, y: 5 }, 4).why === 'miss', 'r 4 about (6,5) misses');
+  const far = (y) => PC.bearingDistance({ x: 0, y: 0 }, 0, { x: 10000, y }, 0.1);
+  const miss = far(0.2);
+  ok(!miss.ok && miss.why === 'miss', 'a line 0.2 from the centre misses a 0.1 circle even 10000 along', miss);
+  const cross = far(0.06);   // 0.06, 0.08, 0.1 right triangle
+  ok(cross.ok && cross.points.length === 2 && near(cross.points[0].x, 9999.92) && near(cross.points[1].x, 10000.08), 'two distinct answers in signed distance order', cross);
+  for (const y of [0.1, 0.1 - 5e-10, 0.1 + 5e-10]) {
+    const touch = far(y);
+    ok(touch.ok && touch.tangent && touch.points.length === 1 && near(touch.points[0].x, 10000) && near(touch.points[0].y, 0), 'within the length tolerance of tangency at y = ' + y, touch);
+  }
+  ok(far(0.1 + 2e-9).why === 'miss', 'just outside the tangent tolerance: no answer');
+  const close = far(0.1 - 2e-9);
+  ok(close.ok && close.points.length === 2 && near(close.points[0].a, 9999.99998) && near(close.points[1].a, 10000.00002), 'just inside the circle: both answers survive', close);
+  const oblique = PC.bearingDistance({ x: 500000, y: 4000000 }, Math.atan2(4, 3), { x: 506000.048, y: 4007999.964 }, 0.1);
+  ok(oblique.ok && oblique.points.length === 2 && near(oblique.points[0].x, 505999.952) && near(oblique.points[0].y, 4007999.936)
+    && near(oblique.points[1].x, 506000.048) && near(oblique.points[1].y, 4008000.064), 'oblique bearing at survey coordinates, centre on the right', oblique);
+  const tiny = PC.bearingDistance({ x: -5e8, y: 0 }, 0, { x: 1, y: 0 }, 1e-8);
+  ok(tiny.ok && tiny.points.length === 2 && near(tiny.points[0].x, 0.99999999) && near(tiny.points[1].x, 1.00000001), 'small chord survives a distant origin', tiny);
+  const unresolved = PC.bearingDistance({ x: 0, y: 0 }, 0, { x: 5e8, y: 0 }, 1e-8);
+  ok(!unresolved.ok, 'refuse crossings that round to the same plan point', unresolved);
   const back = PC.bearingDistance({ x: 20, y: 0 }, 0, { x: 6, y: 3 }, 5);
   ok(back.points.length === 2 && near(back.points[0].a, -18) && near(back.points[1].a, -10), 'both answers behind the start have negative distances', back);
 }

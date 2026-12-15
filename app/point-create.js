@@ -66,14 +66,16 @@ export function distanceDistance(p1, r1, p2, r2) {
 
 export function bearingDistance(p1, t1, p2, r2) {
   if (!finPt(p1) || !finPt(p2) || !fin(t1) || !fin(r2) || r2 < 0) return { ok: false, why: 'input' };
-  const d = { x: Math.cos(t1), y: Math.sin(t1) }, u = { x: p1.x - p2.x, y: p1.y - p2.y };
-  const b = u.x * d.x + u.y * d.y, c = u.x * u.x + u.y * u.y - r2 * r2;
-  const disc = b * b - c, tol = TANGENT * scaleOf(r2, Math.sqrt(u.x * u.x + u.y * u.y)) * scaleOf(r2, Math.sqrt(u.x * u.x + u.y * u.y));
-  if (disc < -tol) return { ok: false, why: 'miss' };
-  const s = Math.sqrt(Math.max(0, disc));
-  const at = (a) => ({ x: p1.x + d.x * a, y: p1.y + d.y * a, a });
-  if (s * s <= tol) return { ok: true, points: [at(-b)], tangent: true };
-  return { ok: true, points: [at(-b - s), at(-b + s)] };
+  const d = { x: Math.cos(t1), y: Math.sin(t1) }, u = { x: p2.x - p1.x, y: p2.y - p1.y };
+  const along = u.x * d.x + u.y * d.y, normal = u.y * d.x - u.x * d.y;
+  const perp = Math.abs(normal), gap = r2 - perp, tol = TANGENT * scaleOf(r2, perp);
+  if (gap < -tol) return { ok: false, why: 'miss' };
+  // Offset from the circle's centre: adding a short half-chord to a long along-distance can lose it.
+  const at = (s) => ({ x: p2.x + d.y * normal + d.x * s, y: p2.y - d.x * normal + d.y * s, a: along + s });
+  if (gap <= tol) return { ok: true, points: [at(0)], tangent: true };
+  const s = Math.sqrt(gap * (r2 + perp)), first = at(-s), second = at(s);
+  if (Math.hypot(second.x - first.x, second.y - first.y) < tol) return { ok: false, why: 'none' };
+  return { ok: true, points: [first, second] };
 }
 
 export function slopeZ(z0, run, pct) { return fin(z0) && fin(run) && fin(pct) ? z0 + (run * pct) / 100 : null; }

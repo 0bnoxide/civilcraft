@@ -104,6 +104,18 @@ try {
   ok(/Two answers/.test(await where()) && /x 2\.000, y 0\.000/.test(await where()), 'nearer first: x 2: ' + await where());
   await fill('dist2', '2');
   ok(/passes too far/.test(await where()), 'a miss is said: ' + await where());
+  const before = await E(() => window.civilcraft.project.version);
+  const nBefore = await count();
+  await fill('p2', '10000,0.2'); await fill('dist2', '0.1');
+  ok(await page.locator('[data-cp-accept]').isDisabled() && /passes too far/.test(await where()), 'a distant miss disables Accept: ' + await where());
+  await page.press('[data-cp-f="dist2"]', 'Enter');
+  ok(await count() === nBefore && await E(() => window.civilcraft.project.version) === before, 'Enter on a miss leaves the project unchanged');
+  await fill('p2', '10000,0.06');
+  ok(/Two answers/.test(await where()) && /x 9999\.920/.test(await where()), 'the first crossing is previewed: ' + await where());
+  await page.selectOption('[data-cp-answer]', '1');
+  await page.click('[data-cp-accept]');
+  p = (await last())[0];
+  ok(await count() === nBefore + 1 && p.src === 'design' && near(p.x, 10000.08) && near(p.y, 0), 'only the chosen second crossing is placed', p);
 
   console.log('\nStation and offset, interval, between');
   await way('so'); await page.selectOption('[data-cp-f="al"]', 'a1'); await fill('sta', '12+50'); await fill('off', '20');
