@@ -107,6 +107,35 @@ section('equivalent on-grade grates in metres and feet');
   near(us.bypass * ft ** 3, m.bypass, 2e-5, 'equivalent bypass in m³/s');
 }
 
+section('inlet capture at each pipe’s rainfall intensity');
+{
+  const IN = await mod('inlet.js'), n = net();
+  n.structures[0].inlet = { ...IN.INLET_DEFAULTS(), clog: 0.9 };
+  n.structures[1].x = 1000; n.structures[2].x = 1200;
+  n.catchments = [{ ...n.catchments[0], pts: sq(0, 0, 200), C: 0.9 }];
+  const f = HY.rationalFlows(n, 'ft', { velocity: () => 1 }), p1 = f.pipes.get('p1'), p2 = f.pipes.get('p2');
+  const captured = f.inlets.get('s1').captured, expected = captured * p2.i / p1.i;
+  near(p1.Q, captured, 1e-12, 'the first pipe carries the local capture');
+  ok(captured > 0 && p2.i < p1.i && p2.Qr < f.inlets.get('s1').bypass, 'after 1000 ft the original bypass exceeds the gross rational flow');
+  near(p2.Q, expected, 1e-12, 'without lateral inflow the captured share survives travel');
+  near(HY.sizePipes(n, f)[1].Q, expected, 1e-12, 'sizing uses the downstream capture');
+}
+{
+  // Two branches meet at S3. S1 sends its bypass across to S2, whose own catchment has a longer tc.
+  const IN = await mod('inlet.js'), n = net();
+  n.structures[0].inlet = { ...IN.INLET_DEFAULTS('m'), clog: 0.9, to: 's2' };
+  n.structures[1].inlet = IN.INLET_DEFAULTS('m');
+  n.catchments[0].pts = sq(0, 0, 100); n.catchments[1].pts = sq(0, 0, 50);
+  n.pipes[0].to = 's3';
+  n.structures.push({ id: 's4', x: 600, y: 0 });
+  n.pipes.push({ id: 'p3', from: 's3', to: 's4' });
+  const f = HY.rationalFlows(n, 'm', { velocity: () => 1 }), a = f.inlets.get('s1'), b = f.inlets.get('s2');
+  const p2 = f.pipes.get('p2'), p3 = f.pipes.get('p3'), capturedCA = (0.2 + 0.5 * (1 - a.E)) * b.E;
+  near(b.bypassIn, a.bypass, 1e-12, 'the receiving grate sees the actual bypass');
+  near(p2.Q, capturedCA * p2.i / 360, 1e-12, 'the receiving pipe gains only the intercepted share');
+  near(p3.Q, (0.5 * a.E + capturedCA) * p3.i / 360, 1e-12, 'the junction counts each intercepted share once');
+}
+
 section('sizing and the grade lines');
 {
   const N = net(12, 12);

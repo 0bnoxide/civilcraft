@@ -131,30 +131,41 @@ function order(net) {
 }
 
 /** 0.14 MW.430: each inlet at the flow arriving at its structure (its own catchments' C·A·i plus the bypass sent to it): the captured part stays in the
- *  network, the bypass goes on to the structure named (or leaves). → { res: Map(id → inlet result), out: Map(id → bypass sent on), in: Map(id → bypass received) }.
- *  The pipe flow downstream is the rational flow less what was bypassed and not yet received. */
+ *  network, the bypass goes on to the structure named (or leaves). Inlets receive actual bypass flows. Pipes use the equivalent
+ *  C·A bypassed and received so each pipe can apply its own rainfall intensity. */
 function inletFlows(net, own, h, units, problems) {
-  const res = new Map(), out = new Map(), inn = new Map(), sts = (net?.structures || []).filter((s) => s.inlet);
-  if (!sts.length) return { res, out, in: inn };
+  const res = new Map(), outCA = new Map(), incoming = new Map(), sts = (net?.structures || []).filter((s) => s.inlet);
+  if (!sts.length) return { res, outCA, incoming };
   const loop = bypassLoop(sts), byId = new Map(sts.map((s) => [s.id, s]));
   if (loop) problems.push({ id: loop, kind: 'structure', msg: t('in.loop') });
-  const done = new Set(), q = (s) => { const o = own.get(s.id); return o ? ((units === 'm' ? 1 / 360 : 1) * o.CA * idf(Math.max(o.tc, h.minTc), h)) : 0; };
+  const done = new Set();
   const feeds = new Map();   // structures that send bypass to s (inlets only)
   for (const s of sts) if (s.inlet.to && !loop) { if (!feeds.has(s.inlet.to)) feeds.set(s.inlet.to, []); feeds.get(s.inlet.to).push(s.id); }
   const go = (s, guard = 0) => {
     if (done.has(s.id) || guard > 1000) return;
     for (const id of feeds.get(s.id) || []) if (byId.has(id)) go(byId.get(id), guard + 1);
-    const own0 = q(s), bin = inn.get(s.id) || 0, arriving = own0 + bin;
+    const local = own.get(s.id), received = incoming.get(s.id);
+    const own0 = local ? (units === 'm' ? 1 / 360 : 1) * local.CA * idf(Math.max(local.tc, h.minTc), h) : 0;
+    const bin = received?.Q || 0, arriving = own0 + bin;
     const r = runInlet(s.inlet, arriving, units);
     done.add(s.id);
     if (!r) { problems.push({ id: s.id, kind: 'structure', msg: t('in.bad.gutter', { name: s.name }) }); return; }
     const over = h.spreadLimit && r.T > h.spreadLimit;
     res.set(s.id, { ...r, arriving, own: own0, bypassIn: bin, over: !!over, kind: s.inlet.kind, location: s.inlet.location });
     if (over) problems.push({ id: s.id, kind: 'structure', msg: t('in.over', { name: s.name }) });
-    if (r.bypass > 0) { out.set(s.id, r.bypass); if (s.inlet.to && !loop) inn.set(s.inlet.to, (inn.get(s.inlet.to) || 0) + r.bypass); }
+    if (r.bypass > 0) {
+      // Apply the same bypass fraction to every contributing area, even when their local intensities differ.
+      const bypassCA = ((own0 > 0 ? local.CA : 0) + (received?.CA || 0)) * (r.bypass / arriving);
+      outCA.set(s.id, bypassCA);
+      if (s.inlet.to && !loop) {
+        const dest = incoming.get(s.inlet.to) || { Q: 0, CA: 0 };
+        dest.Q += r.bypass; dest.CA += bypassCA;
+        incoming.set(s.inlet.to, dest);
+      }
+    }
   };
   for (const s of sts) go(s);
-  return { res, out, in: inn };
+  return { res, outCA, incoming };
 }
 export function rationalFlows(net, units = 'ft', { velocity = null } = {}) {
   const h = cleanHydro(net?.hydro, units), problems = [];
@@ -169,12 +180,13 @@ export function rationalFlows(net, units = 'ft', { velocity = null } = {}) {
   const pipes = new Map(), byId = new Map((net?.structures || []).map((x) => [x.id, x]));
   const ord = order(net || { pipes: [] });
   if (!ord) { problems.push({ id: null, kind: 'network', msg: t('hy.loop') }); return { structs, pipes, problems, hydro: h }; }
-  const inl = inletFlows(net, own, h, units, problems), adjAt = new Map();   // 0.14 MW.430: what the inlets leave out of the pipe flows
+  const inl = inletFlows(net, own, h, units, problems), adjAt = new Map();   // net C·A bypassed upstream
   for (const p of ord) {
     const up = structs.get(p.from), dn = structs.get(p.to);
     if (!up || !dn) continue;
-    const tc = Math.max(up.tc, h.minTc), i = idf(tc, h), Qr = units === 'm' ? (up.CA * i) / 360 : up.CA * i;
-    const adj = (adjAt.get(p.from) || 0) + (inl.out.get(p.from) || 0) - (inl.in.get(p.from) || 0), Q = adj ? Math.max(0, Qr - adj) : Qr;
+    const tc = Math.max(up.tc, h.minTc), i = idf(tc, h), divisor = units === 'm' ? 360 : 1;
+    const adj = (adjAt.get(p.from) || 0) - (inl.incoming.get(p.from)?.CA || 0) + (inl.outCA.get(p.from) || 0);
+    const Qr = up.CA * i / divisor, Q = adj ? Math.max(0, up.CA - adj) * i / divisor : Qr;
     if (adj) adjAt.set(p.to, (adjAt.get(p.to) || 0) + adj);
     const a = byId.get(p.from), b = byId.get(p.to), len = Math.hypot(b.x - a.x, b.y - a.y);
     const S = fin(p.invUp) && fin(p.invDn) && len > 0 ? (p.invUp - p.invDn) / len : 0;
