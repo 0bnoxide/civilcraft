@@ -255,6 +255,61 @@ const reopen = (p) => Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).p
   ok(Project.fromJSON(old).project.volSurfaces().length === 0, 'an old file opens with none');
 }
 
+section('Curved comparison outlines');
+{
+  // Unit depth makes both the fill and its footprint equal to the clipped plan area.
+  const p = new Project();
+  const [base, comp] = p.addExtraSurfaces('Planes', [0, 1].map((z) => ({ name: 'Level ' + z,
+    pts: [[-20, -20], [20, -20], [20, 20], [-20, 20]].map(([x, y]) => ({ x, y, z })), faces: [[0, 1, 2], [0, 2, 3]] })));
+  const circle = (n, dir) => Array.from({ length: n }, (_, i) => {
+    const a = dir * i * 2 * Math.PI / n;
+    return { x: 10 * Math.cos(a), y: 10 * Math.sin(a), b: dir * Math.tan(Math.PI / (2 * n)) };
+  });
+  const disk4 = [[10, 0], [0, 10], [-10, 0], [0, -10]].map(([x, y]) => ({ x, y, b: Math.tan(Math.PI / 8) }));
+  const shapes = [disk4, circle(2, -1), circle(144, -1),
+    [[-10, -10], [10, -10], [10, 0], [0, 0], [0, 10], [-10, 10]].map(([x, y]) => ({ x, y })),
+    [{ x: -10, y: -10 }, { x: 10, y: -10 }, { x: 10, y: 10 }, { x: -10, y: 10, b: -1 }]];
+  p.change('Outlines', (s) => {
+    s.parcels = shapes.map((pts, i) => ({ id: 'r' + i, name: 'Parcel ' + i, pts }));
+    s.features = shapes.map((pts, i) => ({ id: 'f' + i, name: 'Line ' + i, use: 'off', closed: true, pts: pts.map((v) => ({ ...v, z: 7 })) }));
+    s.features.push({ ...s.features[3], id: 'f5', closed: false });
+    s.parcels.push({ id: 'r5', pts: [{ x: -10, y: 0 }, { x: 10, y: 0, b: 1 }] },
+      { id: 'r6', pts: [{ x: -10, y: 0 }, { x: 10, y: 0, b: 1e-6 }] });
+  });
+  const disk = 100 * Math.PI, band = 2 * Math.PI * 10 * 0.01; // perimeter times the terrain chord tolerance
+  const authored = (q) => JSON.stringify([...q.state.parcels, ...q.state.features].map((o) => o.pts.map(({ x, y, b, z }) => [x, y, b, z])));
+  const before = authored(p);
+  for (const prefix of ['pcr', 'ftf']) {
+    const run = (i, cell) => p.volCompare({ base, comp, outline: prefix + i, method: cell ? 'grid' : 'prism', cell }, { keep: false });
+    const prism = run(0), coarse = run(0, 2), fine = run(0, 0.1), dense = run(2);
+    ok(near(prism.fill, disk, band) && near(prism.fillArea, prism.fill), prefix + ' four quarter arcs enclose a disk', prism.fill);
+    ok(near(fine.fill, disk, band) && near(fine.fillArea, fine.fill) && Math.abs(fine.fill - prism.fill) < Math.abs(coarse.fill - prism.fill),
+      prefix + ' finer grid approaches the prism result', [coarse.fill, fine.fill]);
+    ok(near(run(1).fill, prism.fill) && near(run(1, 0.1).fill, fine.fill), prefix + ' two clockwise semicircles give the same disk');
+    ok(near(dense.fill, disk, band) && Math.abs(dense.fill - disk) < Math.abs(prism.fill - disk), prefix + ' denser clockwise arcs converge on the analytic area');
+    ok(near(run(3).fill, 300) && near(run(3, 1).fill, 300), prefix + ' straight concave outline is unchanged');
+    ok(near(run(4).fill, 400 - disk / 2, band / 2) && near(run(4, 0.1).fill, 400 - disk / 2, band / 2), prefix + ' inward closing arc removes half a disk');
+    for (const method of ['prism', 'grid']) {
+      const id = p.addVolSurface('Compare', { base: comp, comp: base, method, cell: 0.1, outline: prefix + '1' });
+      const saved = reopen(p).volResult(id);
+      ok(near(saved.cut, method === 'grid' ? fine.fill : prism.fill) && near(saved.cutArea, saved.cut) && near(saved.fill, 0),
+        prefix + ' ' + method + ' reverse comparison retains the curved outline on reopen');
+    }
+  }
+  ok(near(p.volCompare({ base, comp, outline: 'pcr5' }).fill, disk / 2, band / 2), 'a parcel with one semicircle and its diameter');
+  for (const method of ['prism', 'grid']) {
+    ok(p.volCompare({ base, comp, outline: 'ftf5', method }).why === 'nooutline', method + ' excludes open lines');
+    ok(p.volCompare({ base, comp, outline: 'pcr6', method }).why === 'outline', method + ' reports an outline too thin to tessellate instead of dropping the selection');
+  }
+  ok(authored(p) === before && authored(reopen(p)) === before, 'comparison and reopen preserve original vertices, bulges and elevations');
+  const rec = { base, comp, outline: 'pcr0', method: 'prism' };
+  const initial = p.volCompare(rec);
+  p.change('Remove arcs', (s) => { for (const v of s.parcels[0].pts) delete v.b; });
+  ok(near(initial.fill, disk, band) && near(p.volCompare(rec).fill, 200), 'changing only the bulges invalidates the cached region');
+  p.undo();
+  ok(near(p.volCompare(rec).fill, disk, band), 'undo restores the curved comparison');
+}
+
 section('TIN coverage and unchanged ground');
 {
   const pts = [[0, 0], [10, 0], [10, 10], [0, 10], [4, 4], [6, 4], [6, 6], [4, 6]].map(([x, y]) => [x, y, 0]);

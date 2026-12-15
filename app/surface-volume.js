@@ -22,6 +22,7 @@
  */
 
 import { t } from './i18n.js';
+import { flatten, hasArcs } from './featureline.js';
 import { Surface } from './tin.js';
 import { hasOverlappingTinFaces } from './grading.js';
 import { tinComparisonProblem } from './tin-comparison.js';
@@ -457,8 +458,21 @@ export function installSurfaceVolume(Project) {
   P.volOutlines = function () {
     const s = this.state, out = [];
     if (s.surface?.boundary?.length >= 3) out.push({ key: 'boundary', kind: 'boundary', name: '', poly: s.surface.boundary.map((p) => ({ x: p.x, y: p.y })) });
-    for (const pc of s.parcels || []) if (pc.pts?.length >= 3) out.push({ key: 'pc' + pc.id, kind: 'parcel', name: pc.name || pc.id, poly: pc.pts.map((p) => ({ x: p.x, y: p.y })) });
-    for (const f of s.features || []) if (f.closed && f.pts?.length >= 3) out.push({ key: 'ft' + f.id, kind: 'line', name: f.name || f.id, poly: f.pts.map((p) => ({ x: p.x, y: p.y })) });
+    // Tessellate only the selected outline, with terrain's 0.01 sagitta and 5-degree step.
+    // Two vertices can enclose an area with arcs. Drop only flatten's repeated start.
+    const add = (prefix, kind, { id, name, pts }) => {
+      const line = { pts, closed: true };
+      if (!pts || pts.length < 2 || (pts.length === 2 && !hasArcs(line))) return;
+      out.push({
+        key: prefix + id, kind, name: name || id,
+        get poly() {
+          const ring = hasArcs(line) ? flatten(line).slice(0, -1) : pts;
+          return ring.map(({ x, y }) => ({ x, y }));
+        },
+      });
+    };
+    for (const pc of s.parcels || []) add('pc', 'parcel', pc);
+    for (const f of s.features || []) if (f.closed) add('ft', 'line', f);
     return out;
   };
   /** A record { base, comp, outline?, method, cell?, shrink?, swell? } worked out now (not stored): the result, or { ok: false, why }. */
@@ -469,13 +483,14 @@ export function installSurfaceVolume(Project) {
     const tins = [rec.base, rec.comp].map((k) => k === 'eg' || k === 'fg' ? this.state.surface.tin : this.xtins.get(k));
     const reason = tinComparisonProblem(this, tins);
     if (reason) return { ok: false, why: 'incompatible', message: t('cv.tin.incompatible', { reason }) };
-    const out = rec.outline ? this.volOutlines().find((o) => o.key === rec.outline) : null;
-    if (rec.outline && !out) return { ok: false, why: 'nooutline' };
-    const key = [rec.method, rec.cell || 0, rec.shrink || 0, rec.swell || 0, keep ? 1 : 0, out ? JSON.stringify(out.poly) : ''].join('|');
+    const poly = rec.outline ? this.volOutlines().find((o) => o.key === rec.outline)?.poly : null;
+    if (rec.outline && !poly) return { ok: false, why: 'nooutline' };
+    if (poly && poly.length < 3) return { ok: false, why: 'outline' };   // never drop a sub-tolerance ring and compare the whole site
+    const key = [rec.method, rec.cell || 0, rec.shrink || 0, rec.swell || 0, keep ? 1 : 0, poly ? JSON.stringify(poly) : ''].join('|');
     let m = cache.get(A); if (!m) cache.set(A, m = new WeakMap());
     const hit = m.get(B);
     if (hit && hit.key === key) return hit.res;
-    const res = compareSurfaces(A, B, { method: rec.method, cell: rec.cell, region: out ? [out.poly] : null, shrink: rec.shrink, swell: rec.swell, keep });
+    const res = compareSurfaces(A, B, { method: rec.method, cell: rec.cell, region: poly ? [poly] : null, shrink: rec.shrink, swell: rec.swell, keep });
     m.set(B, { key, res });
     return res;
   };
