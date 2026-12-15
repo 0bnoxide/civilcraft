@@ -264,7 +264,9 @@ test('reject damaged faces and invalid source heights before coercion can turn t
 test('non-finite elevation samples remain excluded', () => {
   for (const value of [Infinity, -Infinity, NaN]) {
     const p = site();
-    p.eg().surface.elevationAt = () => value;
+    const surface = p.eg().surface;
+    surface.stats();
+    surface.Z[0] = value; // corrupt a cached sample after the original mesh was validated
     const r = run(p, { surfaceId: 'eg' }).report;
     assert.equal(r.summary.pairedCount, 0);
     assert.deepEqual([r.rows[0].status, r.rows[0].surfaceZ, r.rows[0].residual], ['no-surface', null, null]);
@@ -436,4 +438,109 @@ test('a long thin triangle is refused before the grid can allocate millions of e
   p.setTin('Too thin', tin);
   p.eg().surface.grid = () => assert.fail('allocated an oversized grid');
   blocked(run(p, { surfaceId: 'eg' }), 'complexity');
+});
+
+test('one robust sign decides both coverage and NoData at a diagonal, regardless of order, winding or bins', () => {
+  const points = [[0.1, 3.9], [2, 2], [2, 1.9999999999999998], [2, 2.0000000000000004],
+    [2, 1.99999999], [2, 2.00000001], [4, 0], [0, 4], [3, 3]];
+  const csv = [header, ...points.map(([x, y], i) => [i, x, y, 99, 'c'].join(','))].join('\n');
+  // All these binary64 coordinates are exact multiples of 2^-56. Adding as doubles loses the side.
+  const fixed = v => BigInt(v * 2 ** 56);
+  const expected = points.map(([x, y]) => fixed(x) + fixed(y) < fixed(4) ? ['no-surface', null] : ['paired', 100]);
+  for (const extra of [false, true]) for (const reversed of [false, true]) for (const clockwise of [false, true]) {
+    const p = site(), tin = flat(100);
+    tin.pts[0].z = -9999;
+    tin.pts.push({ x: 4, y: 4, z: 100 });
+    tin.faces = [[2, 1, 3], [0, 1, 2]];
+    if (reversed) tin.faces.reverse();
+    if (clockwise) tin.faces = tin.faces.map(f => f.toReversed());
+    if (extra) for (let x = -40; x < 0; x += 5) {
+      const i = tin.pts.length;
+      tin.pts.push(...flat(10).pts.map(v => ({ ...v, x: v.x + x, y: v.y - 8 })));
+      tin.faces.push([i, i + 1, i + 2]);
+    }
+    p.setTin('Seam', tin);
+    const { rows } = run(p, { csv, noData: -9999, surfaceId: 'eg' }).report;
+    assert.deepEqual(rows.map(r => [r.status, r.surfaceZ]), expected, JSON.stringify({ extra, reversed, clockwise }));
+  }
+});
+
+test('outer and collinear edges include exact points only, with and without a marker', () => {
+  const p = site(), tin = flat(0);
+  tin.pts[1].z = 8;
+  tin.pts[2].z = 4;
+  p.setTin('z = 2x + y', tin);
+  const csv = header + '\nE,1,0,2,c\nV,4,0,8,c\nBEYOND,4.000000000000001,0,0,c\nOUT,1,-1e-12,0,c\nIN,1,1,3,c\nDIAG,2,2,6,c';
+  for (const noData of [null, -9999]) {
+    const { rows } = run(p, { surfaceId: 'eg', csv, noData }).report;
+    assert.deepEqual(rows.map(r => r.status), ['paired', 'paired', 'outside', 'outside', 'paired', 'paired']);
+    assert.deepEqual(rows.map(r => r.residual), [0, 0, null, null, 0, 0]);
+  }
+});
+
+test('a masked node at a T-junction cannot be hidden by a longer valid edge', () => {
+  const pts = [[0, 0, -1], [4, 0, 1], [0, 4, 1], [2, 0, 0], [1, -1, 1], [3, -1, 1]];
+  const csv = header + '\nJUNCTION,2,0,1,c\nGOOD,1,1,1,c\nEDGE,1,0,1,c';
+  for (const faces of [two, two.toReversed()]) {
+    const p = site();
+    p.setTin('T', { pts: pts.map(([x, y, z]) => ({ x, y, z })), faces });
+    const { rows } = run(p, { surfaceId: 'eg', csv, noData: 0 }).report;
+    assert.deepEqual(rows.map(r => [r.status, r.surfaceZ]), [['no-surface', null], ['paired', 0], ['paired', -0.5]]);
+  }
+});
+
+test('absent datum labels remain absent through punctuation, case and unit decorations', () => {
+  const p = site();
+  const check = verticalDatum => run(p, { surfaceReference: { verticalDatum }, checkpointReference: {},
+    csv: directives.replace('level-A', verticalDatum) + opts.csv });
+  for (const name of ['Not defined', 'Unavailable', 'Not supplied', 'Unknown (m)', 'NOT_DEFINED', 'Not-supplied [ft]',
+    'Unknown datum (US survey feet)', 'n/a (ftUS)', 'No datum', 'Undetermined', 'To be determined', 'Not recorded',
+    'Not assigned', 'Unspecified (metres)', 'Not declared', 'Unset', 'Not yet defined', 'Unknown vertical datum (m)']) {
+    blocked(check(name), 'invalid');
+  }
+  for (const name of ['NAVD88', 'NGVD29', 'Local datum BM-17 (m)', 'Assumed 100 ft', 'Local site datum', 'Unknown Creek BM 1']) {
+    assert.equal(check(name).report.reference.verticalDatum, name);
+  }
+});
+
+function residualSummary(values) {
+  const p = site();
+  p.setTin('Zero', flat(0));
+  const csv = [header, ...values.map((d, i) => [i, 1, 1, -d, 'c'].join(','))].join('\n');
+  return run(p, { surfaceId: 'eg', csv }).report.summary;
+}
+
+test('compensated bias retains a small residual between opposite large ones in all six orders', () => {
+  for (const large of [1e16, -1e16]) for (const index of [0, 1, 2]) {
+    const values = [large, -large];
+    values.splice(index, 0, 1);
+    const s = residualSummary(values);
+    assert.equal(s.bias, 1 / 3);
+    assert.equal(s.sampleStdDev, 1e16);
+    assert.equal(s.rmse, 1e16 * Math.sqrt(2 / 3));
+  }
+  assert.equal(residualSummary([1e165, 1e-165, -1e165]).bias, 1e-165 / 3);
+});
+
+test('constant decimals have zero scatter and retain their original bias at any scale', () => {
+  for (const d of [0.1, -0.1, 1e-165, 1e308]) {
+    const s = residualSummary([d, d, d]);
+    assert.deepEqual([s.bias, s.rmse, s.sampleStdDev], [d, Math.abs(d), 0]);
+  }
+  assert.equal(residualSummary([1e16, 1e16 + 2]).sampleStdDev, Math.SQRT2);
+});
+
+test('a distant grid cell does not shift fractional source vertices or admit their outside neighbors', () => {
+  for (const extra of [false, true]) {
+    const p = site(), tin = flat(20);
+    for (const v of tin.pts) v.x += 0.1;
+    if (extra) {
+      tin.pts.push(...flat(20).pts.map(v => ({ ...v, x: v.x - 40 })));
+      tin.faces.push([3, 4, 5]);
+    }
+    p.setTin('Fractional boundary', tin);
+    const csv = header + '\nNODE,0.1,0,20,c\nON,0.1,2,20,c\nOUT,0.09999999999999999,2,20,c\nIN,0.10000000000000002,2,20,c';
+    const { rows } = run(p, { surfaceId: 'eg', csv }).report;
+    assert.deepEqual(rows.map(r => r.status), ['paired', 'paired', 'outside', 'paired']);
+  }
 });

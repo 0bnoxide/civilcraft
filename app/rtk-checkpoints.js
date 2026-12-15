@@ -88,7 +88,9 @@ const absent = v => v == null || v === '';
 const refKeys = ['horizontalCrs', 'xyUnit', 'zUnit', 'verticalDatum'];
 
 const unknownDatums = new Set(['unknown', 'unk', 'undefined', 'unspecified', 'none', 'null', 'nil', 'na', 'tbd', 'tba',
-  'notapplicable', 'notavailable', 'notknown', 'notspecified', 'notset', 'notprovided', 'unverified', 'missing']);
+  'notapplicable', 'notavailable', 'notknown', 'notspecified', 'notset', 'notprovided', 'unverified', 'missing',
+  'notdefined', 'notyetdefined', 'unavailable', 'notsupplied', 'notrecorded', 'notassigned', 'notdeclared', 'unset',
+  'no', 'nodata', 'unassigned', 'undeclared', 'undetermined', 'tobedetermined', 'tobesupplied', 'tobeconfirmed']);
 
 function canonical(key, value) {
   if (key === 'horizontalCrs') {
@@ -99,8 +101,10 @@ function canonical(key, value) {
   if (key === 'verticalDatum') {
     if (typeof value !== 'string' || /\p{C}/u.test(value)) return null;
     const name = value.trim().replace(/\s+/g, ' ').replace(/ height$/i, '');
-    const label = name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-      .replace(/^(?:vertical)?datum|(?:vertical)?datum$/g, '');
+    // Strip unit decorations for absence checks only. Keep actual datum labels intact.
+    const label = name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+      .replace(/(?:^| )(?:m|met(?:er|re)s?|(?:(?:us )?(?:survey )?|international )(?:ft|feet|foot)|ft ?us|usft)$/, '')
+      .replace(/ /g, '').replace(/^(?:vertical)?datum|(?:vertical)?datum$/g, '');
     return /\p{L}/u.test(label) && !unknownDatums.has(label) ? name : null;
   }
   return ['m', 'ft', 'ftUS'].includes(value) ? value : null;
@@ -214,7 +218,7 @@ function gridFits({ X, Y, tris, nT, ox, oy }, bounds) {
   return true;
 }
 
-// locate returns the first covering face. Reject any overlap, even away from the checks,
+// Reject any overlap, even away from the checks,
 // and require touching faces to agree in height. Surface triangles are CCW (orient2d < 0).
 function meshProblem(surface, rowCount) {
   const { X, Y, Z, tris, nT } = surface;
@@ -285,30 +289,60 @@ function meshProblem(surface, rowCount) {
   return null;
 }
 
-function elevation(surface, x, y, marker) {
-  if (marker == null) return surface.elevationAt(x, y);
+function sampler(surface, pts, marker) {
   const { X, Y, Z, tris, ox, oy } = surface;
-  const hit = surface.locate(x - ox, y - oy);
-  if (!hit) return null;
-  const i = 3 * hit.t;
-  for (let j = 0; j < 3; j++) {
-    if (Z[tris[i + j]] !== marker) continue;
-    // A zero weight can round slightly positive at a shared edge. Test the opposite edge exactly.
-    const b = tris[i + (j + 1) % 3], c = tris[i + (j + 2) % 3];
-    if (orient2d(X[b], Y[b], X[c], Y[c], x - ox, y - oy) < 0) return NaN;
-    hit.w[j] = 0;
+  const { b, cw, ch, nx, ny, start, items } = surface.grid();
+  // Use local coordinates only for binning. Translating a point to the TIN origin can round it onto a seam.
+  const px = i => pts ? pts[i].x : X[i] + ox;
+  const py = i => pts ? pts[i].y : Y[i] + oy;
+
+  function edge(u, v, x, y) {
+    if (Z[u] === Z[v]) return Z[u];
+    const axis = Math.abs(px(u) - px(v)) >= Math.abs(py(u) - py(v)) ? px : py;
+    if (axis(u) > axis(v)) [u, v] = [v, u];
+    const t = ((axis === px ? x : y) - axis(u)) / (axis(v) - axis(u));
+    return (1 - t) * Z[u] + t * Z[v];
   }
-  return hit.w.reduce((z, w, j) => z + w * Z[tris[i + j]], 0);
+
+  return (x, y) => {
+    const lx = x - ox, ly = y - oy;
+    if (lx < b.minX || lx > b.maxX || ly < b.minY || ly > b.maxY) return null;
+    const col = Math.min(nx - 1, Math.floor((lx - b.minX) / cw));
+    const row = Math.min(ny - 1, Math.floor((ly - b.minY) / ch));
+    const cell = row * nx + col;
+    const weight = (a, b) => -orient2d(px(a), py(a), px(b), py(b), x, y);
+    let seam = null;
+    for (let s = start[cell]; s < start[cell + 1]; s++) {
+      const i = items[s] * 3, a = tris[i], b = tris[i + 1], c = tris[i + 2];
+      const wa = weight(b, c);
+      if (wa < 0) continue;
+      const wb = weight(c, a);
+      if (wb < 0) continue;
+      const wc = weight(a, b);
+      if (wc < 0) continue;
+      if ((wa > 0 && Z[a] === marker) || (wb > 0 && Z[b] === marker) || (wc > 0 && Z[c] === marker)) return NaN;
+      if (wa && wb && wc) {
+        if (Z[a] === Z[b] && Z[b] === Z[c]) return Z[a];
+        const area = wa + wb + wc;
+        return wa / area * Z[a] + wb / area * Z[b] + wc / area * Z[c];
+      }
+      // Check every touching face for a masked node at a T-junction. An exact vertex takes priority.
+      const u = wa ? a : wb ? b : c, v = wc ? c : wb ? b : a;
+      if (u === v) seam = Z[u];
+      else seam ??= edge(u, v, x, y);
+    }
+    return seam;
+  };
 }
 
-function sample(surface, row, noData, surfaceNoData) {
+function sample(elevation, row, noData) {
   const { id, easting, northing, observedZ, sourceLine, origin } = row;
   const result = { id, easting, northing, observedZ, sourceLine, surfaceZ: null, residual: null };
   if (origin !== 'rtk') result.status = 'not-independent';
   else if (observedZ === null) result.status = 'missing-z';
   else if (observedZ === noData) result.status = 'no-data';
   else {
-    const z = elevation(surface, easting, northing, surfaceNoData);
+    const z = elevation(easting, northing);
     if (z === null) result.status = 'outside';
     else if (!Number.isFinite(z)) result.status = 'no-surface';
     else {
@@ -320,28 +354,42 @@ function sample(surface, row, noData, surfaceNoData) {
   return result;
 }
 
+// Neumaier summation keeps the low-order part when a larger term cancels the running sum.
+function total(rows, term) {
+  let sum = 0, correction = 0;
+  for (const { residual } of rows) {
+    if (residual === null) continue;
+    const x = term(residual), next = sum + x;
+    correction += Math.abs(sum) >= Math.abs(x) ? (sum - next) + x : (x - next) + sum;
+    sum = next;
+  }
+  return sum + correction;
+}
+
 function summarize(rows) {
-  let n = 0, sum = 0, maxAbsError = null, maxAbsErrorId = null;
+  let n = 0, min = Infinity, max = -Infinity, maxAbsError = null, maxAbsErrorId = null;
   for (const { id, residual: d } of rows) {
     if (d === null) continue;
     n++;
-    sum += d;
+    min = Math.min(min, d);
+    max = Math.max(max, d);
     if (maxAbsError === null || Math.abs(d) > maxAbsError) {
       maxAbsError = Math.abs(d);
       maxAbsErrorId = id;
     }
   }
-  const bias = n ? sum / n : null;
-  // Normalize before squaring so small nonzero residuals do not disappear.
+  // Scale the sum only when it could overflow. Normalizing every term can erase a tiny net residual.
+  const divisor = maxAbsError > Number.MAX_VALUE / n ? 2 ** Math.ceil(Math.log2(n)) : 1;
+  const bias = !n ? null : min === max ? min : total(rows, d => d / divisor) / (n / divisor);
   const scale = maxAbsError || 1;
-  let squares = 0, scatter = 0;
-  for (const { residual: d } of rows) {
-    if (d === null) continue;
-    squares += (d / scale) ** 2;
-    scatter += ((d - bias) / scale) ** 2;
+  const rmse = n ? scale * Math.sqrt(total(rows, d => (d / scale) ** 2) / n) : null;
+  let sampleStdDev = null;
+  if (n > 1) {
+    // Correct the centered sum of squares for rounding of the mean (e.g. two adjacent doubles).
+    const centered = d => Number.isFinite(d - bias) ? (d - bias) / scale : d / scale - bias / scale;
+    const scatter = total(rows, d => centered(d) ** 2) - total(rows, centered) ** 2 / n;
+    sampleStdDev = scale * Math.sqrt(Math.max(0, scatter) / (n - 1));
   }
-  const rmse = n ? scale * Math.sqrt(squares / n) : null;
-  const sampleStdDev = n > 1 ? scale * Math.sqrt(scatter / (n - 1)) : null;
   if ([bias, rmse, sampleStdDev].some(v => v !== null && !Number.isFinite(v))) return null;
   return { inputCount: rows.length, pairedCount: n, bias, rmse, maxAbsError, maxAbsErrorId, sampleStdDev };
 }
@@ -391,7 +439,8 @@ export function runRtkCheckpoints(project, options = {}) {
     throw err;
   }
   // Only an explicit common sentinel can exclude a TIN value. A CSV declaration belongs to its observations.
-  const rows = parsed.rows.map(row => sample(built.surface, row, noData, options.noData));
+  const elevation = sampler(built.surface, target.tin?.pts, options.noData);
+  const rows = parsed.rows.map(row => sample(elevation, row, noData));
   const summary = summarize(rows);
   if (!current()) return blocked('stale');
   if (!summary) return blocked('invalid', 'residual');
