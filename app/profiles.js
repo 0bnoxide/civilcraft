@@ -11,7 +11,7 @@
  * Setting another profile active swaps it into a.pvis (the old active one goes to a.profiles). Exactly one is active, always; a single profile
  * is active by itself. Old files have none of the new keys: one profile, active, named the default ("Finished grade").
  *
- * Imported IFC profiles keep their original name and role in ifcSource (profIfcSource while active) so display names can be unique.
+ * Both importers record source name and role in the existing ifcSource field (profIfcSource while active).
  * Names are unique on an alignment (case ignored, they are LandXML's profile names); colors are keys of PROFILE_COLORS (the layer colors).
  */
 import { t } from './i18n.js';
@@ -143,7 +143,7 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
   if (col && col !== 'red') out.profColor = col;
   const activeSource = cleanIfcSource(raw?.profIfcSource);
   if (activeSource) out.profIfcSource = activeSource;
-  // A LandXML revision can have the same source name as the active grade and a distinct display name.
+  // Older LandXML projects can carry a source name without a role.
   const lxName = cleanName(raw?.profLxSourceName);
   if (lxName) out.profLxSourceName = lxName;
   const current = Array.isArray(raw?.profiles) ? raw.profiles : [];
