@@ -209,6 +209,36 @@ try {
   ok(near(num(await txt('[data-sv-cut]')), 0.7 * 6400 / CUYD, 0.5), 'now compared with the lowered survey: a large cut (0.5 + 0.2 shift)', await txt('[data-sv-cut]'));
   await shot('07-updated.png');
 
+  // Keep the saved comparison open while its lower surface becomes the ground.
+  const sameCut = async () => near(num(await txt('[data-sv-cut]')), 0.7 * 6400 / CUYD, 0.5) && await page.isEnabled('[data-sv-csv]');
+  await E((id) => { window.civilcraft.project.useExtraAsGround(id); }, ids[1]);
+  const oldGround = await state((p) => p.extraList().find((m) => m.name === 'Existing ground').id);
+  ok(await page.inputValue('[data-sv-base]') === oldGround && await page.inputValue('[data-sv-comp]') === 'eg' && await sameCut(), 'open comparison follows both surfaces through a ground switch');
+  await E(() => window.civilcraft.project.undo());
+  ok(await page.inputValue('[data-sv-base]') === 'eg' && await page.inputValue('[data-sv-comp]') === ids[1] && await sameCut(), 'undo restores the open comparison');
+
+  // Unsaved operands can use either side of the switch, even in the opposite order to the saved pair.
+  const draft = () => E(() => {
+    const v = window.civilcraft.surfaceVolume;
+    return { net: v.result()?.net, csv: v.csvText(), names: ['base', 'comp'].map((k) => document.querySelector('[data-sv-' + k + ']').selectedOptions[0].text) };
+  });
+  for (const [base, comp, net] of [[ids[0], 'eg', 1280], ['eg', ids[0], -1280], [ids[1], ids[0], 3200], [ids[0], ids[1], -3200]]) {
+    await pick('[data-sv-base]', base); await pick('[data-sv-comp]', comp);
+    const beforeSwap = await draft();
+    const intact = async () => {
+      const d = await draft();
+      return near(d.net, net) && d.csv && d.csv === beforeSwap.csv && d.names.join('|') === beforeSwap.names.join('|');
+    };
+    await page.locator('[data-xs="' + ids[1] + '"] .cv-links button').first().click();
+    ok(await intact(), 'ground switch preserves draft surfaces and signed CSV ' + net);
+    await E(() => window.civilcraft.project.undo());
+    ok(await intact(), 'undo preserves draft ' + net);
+    await E(() => window.civilcraft.project.redo());
+    ok(await intact(), 'redo preserves draft ' + net);
+    await E(() => window.civilcraft.project.undo());
+  }
+  await E(() => window.civilcraft.surfaceVolume.open(window.civilcraft.project.volSurfaces()[0].id));
+
   console.log('\nAn outline, and a file from before');
   await page.waitForTimeout(300);
   await E(() => window.civilcraft.surfaceVolume.close()); await E(() => window.civilcraft.command('surface-volume')); await page.waitForTimeout(300);

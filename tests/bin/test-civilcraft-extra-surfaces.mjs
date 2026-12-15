@@ -83,6 +83,38 @@ section('switching the existing ground');
   ok(q.state.surface.tin && q.extraList().length === 1 && q.extraBuilt(q.extraList()[0].id).surface.stats().points === 25, 'the points ground is kept as a TIN extra');
 }
 
+section('saved comparisons follow the surfaces when switching ground');
+{
+  const p = new Project(); p.state.units = 'm';
+  p.setTin('ground', A, (st) => { st.surface.name = 'Original'; });
+  const [b, c, d] = p.addExtraSurfaces('add', [{ name: 'Stripped', ...B }, { name: 'Other', ...C }, { name: 'Copy', ...A }]);
+  const pairs = [['eg', b, -8000], [b, 'eg', 8000], ['eg', c, -9000], [c, 'eg', 9000], [b, c, -4500], [c, b, 4500], [c, d, 9000]];
+  const ids = pairs.map(([base, comp], i) => p.addVolSurface('keep', { base, comp, name: 'Pair ' + i, method: i % 2 ? 'grid' : 'prism', cell: 2, shrink: 10, swell: 25, spots: true, show: i !== 0 }));
+  const before = structuredClone(p.volSurfaces()), steps = p.undoStack.length;
+  function check(q, original, stripped, stage) {
+    const ref = (key) => key === 'eg' ? original : key === b ? stripped : key;
+    const expected = before.map((v) => ({ ...v, base: ref(v.base), comp: ref(v.comp) }));
+    ok(JSON.stringify(q.volSurfaces()) === JSON.stringify(expected), stage + ': both references, order and options', q.volSurfaces());
+    ok(ids.every((id, i) => Math.abs(q.volResult(id)?.net - pairs[i][2]) < 1e-6), stage + ': signed volumes in both directions');
+  }
+  check(p, 'eg', b, 'before');
+  p.useExtraAsGround(b);
+  const a = p.extraList().find((m) => m.name === 'Original').id;
+  ok(p.undoStack.length === steps + 1, 'the switch and all saved comparisons share one step');
+  check(p, a, 'eg', 'after');
+  p.undo(); check(p, 'eg', b, 'undo');
+  p.redo(); check(p, a, 'eg', 'redo');
+  check(Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project, a, 'eg', 'reopen');
+
+  const q = new Project();
+  const [x, y] = q.addExtraSurfaces('add', [{ name: 'A', ...A }, { name: 'B', ...B }]);
+  const id = q.addVolSurface('keep', { base: x, comp: y });
+  const missing = q.addVolSurface('keep', { base: 'eg', comp: x });
+  q.useExtraAsGround(x);
+  ok(q.volSurfaces()[0].base === 'eg' && Math.abs(q.volResult(id).net + 8000) < 1e-6, 'two extras stay comparable when there was no ground');
+  ok(Project.fromJSON(q.toJSON()).project.volResult(missing)?.why === 'nosurface', 'a missing ground stays unresolved instead of comparing a surface with itself');
+}
+
 section('limits and untrusted files');
 {
   const many = Array.from({ length: XS.MAX_EXTRA + 6 }, (_, i) => ({ id: 'sf' + (i + 1), name: 'S' + i, tin: { pts: C.pts, faces: C.faces } }));

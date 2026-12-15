@@ -15,6 +15,7 @@ import { t } from './i18n.js';
 import { fixed, volumeText, areaText, unitOf, readLength } from './units.js';
 import { floatPanel } from './float-panel.js';
 import { refreshTinCatalog } from './tin-comparison.js';
+import { groundSwapKeys } from './extra-surfaces.js';
 import * as SV from './surface-volume.js';
 
 const SANS = 'Helvetica, Arial, sans-serif';   // i18n-ignore: a CSS font stack
@@ -25,7 +26,7 @@ export function createSurfaceVolume(ctx) {
   const P = () => ctx.project();
   const U = () => ctx.units();
   let dlg = null, fp = null, off = null, heard = null, editId = null, res = null, resBox = null;
-  let form = null, editTimer;
+  let form = null, savedKeys = null, editTimer;
   const words = () => ({ eg: t('sv.eg'), fg: t('sv.fg') });
   const choices = () => P().volChoices(words());
   const nameOf = (key) => choices().find((c) => c.key === key)?.name || key;
@@ -86,6 +87,11 @@ export function createSurfaceVolume(ctx) {
     const s = el('select', { className: 'cv-select', id, ['data-sv-' + id.replace('cv-sv-', '')]: '', 'aria-label': t('sv.f.' + key) }, ...opts.map(([v, text]) => el('option', { value: v, selected: v === form[key] }, text)));
     s.addEventListener('change', () => { form[key] = s.value; on?.(); });
     return s;
+  }
+  function surfaceSelect(key, ch) {
+    const opts = ch.map((c) => [c.key, c.name]);
+    if (key === 'comp') opts.unshift(['', t('sv.pick')]);
+    return select('cv-sv-' + key, key, opts, refreshResult);
   }
   function field(id, key, ph) {
     const i = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', className: 'cv-input', id, ['data-sv-' + key]: '', placeholder: ph || '', 'aria-label': t('sv.f.' + key), style: 'width:7rem', value: form[key] });
@@ -164,6 +170,7 @@ export function createSurfaceVolume(ctx) {
     const body = dlg.querySelector('[data-sv-body]');
     const ch = choices(), outs = outlines();
     const saved = editId && P().volSurfaces().find((v) => v.id === editId);
+    savedKeys = saved && { base: saved.base, comp: saved.comp };
     for (const k of ['base', 'comp']) if (form[k] && !ch.some((c) => c.key === form[k])) {
       form[k] = saved && ch.some((c) => c.key === saved[k]) ? saved[k] : k === 'base' ? 'eg' : '';
     }
@@ -171,14 +178,12 @@ export function createSurfaceVolume(ctx) {
     if (form.outline && !outs.some((o) => o.key === form.outline)) {
       outline.append(el('option', { value: form.outline, selected: true, disabled: true }, t('sv.err.nooutline')));
     }
-    const sOpts = ch.map((c) => [c.key, c.name]);
-    const compOpts = [['', t('sv.pick')], ...sOpts];
     resBox = el('div', { 'data-sv-resbox': '' });
     const grid = form.method === 'grid';
     body.replaceChildren(
       el('p', { className: 'cv-note' }, t('sv.lede')),
-      row(t('sv.f.base'), select('cv-sv-base', 'base', sOpts, refreshResult), 'cv-sv-base'),
-      row(t('sv.f.comp'), select('cv-sv-comp', 'comp', compOpts, refreshResult), 'cv-sv-comp'),
+      row(t('sv.f.base'), surfaceSelect('base', ch), 'cv-sv-base'),
+      row(t('sv.f.comp'), surfaceSelect('comp', ch), 'cv-sv-comp'),
       row(t('sv.f.outline'), outline, 'cv-sv-outline'),
       row(t('sv.f.method'), select('cv-sv-method', 'method', [['prism', t('sv.m.prism')], ['grid', t('sv.m.grid')]], () => { render(); refreshResult(); }), 'cv-sv-method'),
       ...(grid ? [row(t('sv.f.cellu', { u: unitOf(U()).short }), field('cv-sv-cell', 'cell', t('sv.cell.auto')), 'cv-sv-cell')] : []),
@@ -217,10 +222,24 @@ export function createSurfaceVolume(ctx) {
   function hear() {
     off?.();
     heard = P();
+    let tins = heard.xtins;
     off = heard.on?.(() => {
       if (heard !== P()) hear();
       if (!dlg) return;
-      if (editId && !P().volSurfaces().some((x) => x.id === editId)) editId = null;
+      const saved = editId && P().volSurfaces().find((x) => x.id === editId);
+      if (!saved) editId = null;
+      // Both draft choices can differ from the saved pair. Move each independently, even during a pending edit.
+      const moved = groundSwapKeys(tins, heard.xtins);
+      tins = heard.xtins;
+      if (moved || (saved && savedKeys && (saved.base !== savedKeys.base || saved.comp !== savedKeys.comp))) {
+        const ch = choices();
+        for (const k of ['base', 'comp']) {
+          if (moved) form[k] = moved.get(form[k]) ?? form[k];
+          else if (form[k] === savedKeys[k]) form[k] = saved[k];
+          dlg.querySelector('[data-sv-' + k + ']').replaceWith(surfaceSelect(k, ch));
+        }
+        savedKeys = saved && { base: saved.base, comp: saved.comp };
+      }
       if (res?.why === 'editing') return;   // the pending comparison will read the latest surfaces
       const ae = dlg.ownerDocument.activeElement;
       if (dlg.contains(ae) && ae.matches('input, select') && P().volSurfaceOf(form.base) && P().volSurfaceOf(form.comp)) refreshResult();

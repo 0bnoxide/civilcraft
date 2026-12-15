@@ -103,6 +103,17 @@ export function cleanExtraList(list, nextId) {
   return { items, dropped };
 }
 
+// Undo and redo restore the exact extra TIN maps. Associate the two maps weakly so a draft
+// can follow a switch in either direction without keeping any discarded terrain alive.
+const groundSwaps = new WeakMap();
+export function groundSwapKeys(before, after) {
+  if (before === after) return null;
+  const forward = groundSwaps.get(after)?.get(before);
+  if (forward) return forward;
+  const reverse = groundSwaps.get(before)?.get(after);
+  return reverse && new Map([...reverse].map(([from, to]) => [to, from]));
+}
+
 export function installExtraSurfaces(Project) {
   const P = Project.prototype;
   const tinOf = new WeakMap();   // a TIN → its built Surface (the TIN is replaced, never changed, so this never goes stale)
@@ -216,11 +227,21 @@ export function installExtraSurfaces(Project) {
       const map = new Map(xt0), sf = st.surface;
       map.delete(id);
       const list = (st.surfaces || []).filter((m) => m.id !== id);
-      if (kept) {
-        const nid = this.nextId('sf');
+      const nid = kept ? this.nextId('sf') : null;
+      if (nid) {
         list.push({ id: nid, name: wasName, ...(FROMS.includes(old.from) ? { from: old.from } : {}), show: true, nPts: old.pts.length, nTris: old.faces.length,
           ...(sf.desc ? { desc: sf.desc } : {}), ...(sf.breaklines?.length ? { breaklines: structuredClone(sf.breaklines) } : {}), ...(sf.boundary ? { boundary: structuredClone(sf.boundary) } : {}) });
         map.set(nid, demoted);
+      }
+      // Keep the same surfaces in the same order so the sign of fill minus cut stays correct.
+      const moved = new Map([[id, 'eg']]);
+      if (nid) moved.set('eg', nid);
+      groundSwaps.set(map, new WeakMap([[xt0, moved]]));
+      for (const v of st.volSurfaces || []) {
+        const base = moved.get(v.base) ?? v.base, comp = moved.get(v.comp) ?? v.comp;
+        if (base === comp) continue;   // no previous ground: leave a missing pair unresolved
+        v.base = base;
+        v.comp = comp;
       }
       if (list.length) st.surfaces = list; else delete st.surfaces;
       sf.name = meta.name;
