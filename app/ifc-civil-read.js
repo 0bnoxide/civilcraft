@@ -15,6 +15,7 @@
  *     refs: [{ id, name, cls, positions: Float64Array (project coordinates), indices: Uint32Array }],
  *     counts, notes: [text] }
  *   layoutToPis(h) → { pis, notes } · layoutToPvis(v, start) → { pvis, notes }   (exported for the test)
+ *   The release option surfaces and result extra are aliases for keep and kept. An explicit keep takes precedence.
  *   applyIfcImport(project, r, { eg, refs, keep, file, label, from }) → { alignments, eg, kept, left, dup, refs, updated, same, ambiguous, egDiff, graded, live, big,
  *     families, alMoved, alProfiles, alSame, alFull }   one undo step (setTin when a TIN becomes the existing ground); `eg` = the index in r.surfaces to use as the existing
  *     ground, or -1 (none); the other surfaces are kept as the project's extra surfaces (extra-surfaces.js, as a LandXML file's are:
@@ -58,6 +59,7 @@ import { cleanGroundSurfaceName } from './project.js';
 import { hash64Parts } from './ifc-native.js';
 import { buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
+import { cleanProfileKeys } from './profiles.js';
 import { MAX_MORE_PROFILES } from './project.js';   // Slice 4
 import { buildProfile } from './profile.js';
 import { readFrame, readAlignments, segEnd, KIND_OF, layoutToPis as layoutToPisX, layoutToPvis as layoutToPvisX } from './ifc/align-read.js';   // 2026-11: the alignment reader is shared (lib/ifc)
@@ -305,7 +307,7 @@ export const sameTin = (a, b) => !!a && !!b && tinPrint(a) === tinPrint(b);
 /** The existing ground's triangles (built from the points: its TIN now), or null. */
 export const groundTin = (project) => project.state.surface.tin || project.eg().surface?.toFaces() || null;
 
-export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, file = 'file.ifc', label = t('ifc.in.undo'), from = 'ifc' } = {}) {
+export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = true, keep = surfaces, file = 'file.ifc', label = t('ifc.in.undo'), from = 'ifc' } = {}) {
   const s = project.state, added = [];
   const sourceVertical = cleanTinVerticalSource(r.georef);
   const tinOf = ({ pts, faces }) => ({ pts, faces, ...(sourceVertical ? { sourceVertical } : {}) });
@@ -357,10 +359,12 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
     if (!old) { alNew.push(a); continue; }
     if (alSeen.has(nm)) continue;   // the file holds two of that name: the first is compared
     alSeen.add(nm);
-    // a profile is compared with the one of its name (a revision imported before, else the design profile); a new name with any
-    const have = new Set([old.pvis, ...(old.moreProfiles || []).map((x) => x.pvis)].map(profKey));
+    // An exact alternate name identifies a revision. Native migration disambiguates a clash
+    // with the active name, so an already stored grade can now have a different display name.
+    const alternates = old.profiles || old.moreProfiles || [];
+    const have = new Set([old.pvis, ...alternates.map((x) => x.pvis)].map(profKey));
     const differs = (name, pvis) => {
-      const nm = name.slice(0, 120), to = (old.moreProfiles || []).find((x) => x.name === nm)?.pvis || (nm === old.profName ? old.pvis : null);
+      const nm = name.slice(0, 120), to = alternates.find((x) => x.name === nm)?.pvis;
       return to ? profKey(to) !== profKey(pvis) : !have.has(profKey(pvis));
     };
     const moved = planKey(a) !== planKey(old) || a.pis.some((q, j) => q.cant !== undefined && round(0, q.cant) !== round(0, old.pis[j].cant));   // the cant the file gives too
@@ -398,14 +402,18 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
         if (a.eqs?.length) b.eqs = a.eqs; else delete b.eqs;
       }
       // the file's profiles beside the one designed with; a revision of one imported before (same name) replaces it
-      const more = [...(b.moreProfiles || [])], put = (name, pvis) => {
+      const more = [...(b.profiles || b.moreProfiles || [])], put = (name, pvis) => {
         const nm = name.slice(0, 120), j = more.findIndex((x) => x.name === nm);
-        if (j >= 0) more[j] = { name: nm, pvis }; else if (more.length < MAX_MORE_PROFILES) more.push({ name: nm, pvis }); else if (!alFull.includes(b.name)) alFull.push(b.name);
+        if (j >= 0) more[j] = { ...more[j], name: nm, pvis }; else if (more.length < MAX_MORE_PROFILES) more.push({ name: nm, pvis }); else if (!alFull.includes(b.name)) alFull.push(b.name);
       };
       if (prof && b.pvis.length < 2) { b.pvis = a.pvis; if (a.profName) b.profName = a.profName.slice(0, 120); }
       else if (prof) put(a.profName || t('cv.lx.design', { name: b.name }), a.pvis);
       for (const m of extra) put(m.name || t('cv.lx.design', { name: b.name }), m.pvis);
-      if (more.length) b.moreProfiles = more;
+      if (b.profiles) {
+        // Keep IDs and colors on revision. Assign new grades the same keys as on native reopen.
+        const n = b.profiles.length;
+        Object.assign(b, cleanProfileKeys({ ...b, profiles: more.slice(0, n), moreProfiles: more.slice(n) }, (p) => p, t('prof.default')));
+      } else if (more.length) b.moreProfiles = more;
       st.alignments[i] = b;
     }
     for (const a of alNew) {
@@ -436,7 +444,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, keep = true, 
   }
   project.ifcRefs = [...(project.ifcRefs || []).filter((x) => x.file !== file), ...list];
   if (list.length) project.touch('change');
-  return { alignments: added, eg: !!surf, kept: taken.length, left: fresh.length - taken.length, dup, refs: list.length,
+  return { alignments: added, eg: !!surf, kept: taken.length, extra: taken.length, left: fresh.length - taken.length, dup, refs: list.length,
     updated: updates.map(({ old }) => old.name), same, ambiguous: [...ambiguous], egDiff, graded, live, big, families,
     alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof || x.extra.length).map(({ old }) => old.name), alSame, alFull };
 }

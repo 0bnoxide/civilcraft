@@ -183,7 +183,7 @@ export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', f
       // Slice 1: station equations (internal = the station along the alignment where it applies; back as the stationing before reaches it)
       (al.eqs || []).forEach((q, i) => L.push(`      <StaEquation staInternal="${num(q.internal)}" staBack="${num(al.eqBack(i))}" staAhead="${num(q.ahead)}" staIncrement="increasing"${q.desc ? ` desc="${esc(q.desc)}"` : ''}/>`));
       if (a.cant?.plan) { const cx = cantXml({ name: a.name, plan: a.cant.plan, rail: a.cant.rail, units, speed: a.cant.speed, alignment: al }); if (cx) L.push(cx); }   // CV.1 2026-11-12: a railway's cant (the schema's place: after CoordGeom)
-      const eg = a.eg, fgs = [a.profile, ...(a.more || [])].filter((x) => x?.profile?.pvis?.length);   // Slice 3: every design profile
+      const eg = a.eg, fgs = (a.profiles?.length ? a.profiles : [a.profile, ...(a.more || [])]).filter((x) => x?.profile?.pvis?.length);   // Slice 3: every design profile
       if ((eg && eg.pts?.length) || fgs.length) {
         L.push(`      <Profile name="${esc(a.name)}">`);
         if (eg && eg.pts?.length) {
@@ -890,8 +890,9 @@ function coordGeomTotalReachesEndpoints(length, els, maxStep) {
   return total.value + total.rounding + ALIGNMENT_FIT_EPSILON >= minChord;
 }
 
+// i18n-ignore: LandXML angularUnit values, file-format tokens
 const RADIANS_PER_LANDXML_ANGLE = {
-  radians: 1, grads: Math.PI / 200, 'decimal degrees': Math.PI / 180, 'decimal dd.mm.ss': Math.PI / 180,
+  radians: 1, grads: Math.PI / 200, 'decimal degrees': Math.PI / 180, 'decimal dd.mm.ss': Math.PI / 180, // i18n-ignore: LandXML file tokens
 };
 
 // LandXML rot controls direction. The numeric delta supplies the sweep magnitude.
@@ -899,6 +900,7 @@ function arcSweepRange(token, angularUnit) {
   const angle = coordGeomMeasure(token), step = coordGeomStep(token);
   if (angle === undefined || !Number.isFinite(step)) return null;
   let magnitude = Math.abs(angle), quantum = step;
+  // i18n-ignore: LandXML angularUnit value, a file-format token
   if (angularUnit === 'decimal dd.mm.ss') {
     if (magnitude > 360) return null;
     const digits = Math.min(100, Math.max(0, -Math.round(Math.log10(step))));

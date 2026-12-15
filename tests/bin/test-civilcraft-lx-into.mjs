@@ -276,3 +276,49 @@ test('a project without work opens the file as a new project, as before', async 
   assert.notEqual(h.ctx.project, before);
   assert.equal(h.ctx.project.points.length, 1);
 });
+
+test('a new file revision after native reopen updates the saved alternate in place', async () => {
+  const { ctx, open } = harness();
+  await open(lx());
+  const revision = (z) => lx({ profName: 'Bid', prof: [[0, 5], [100, z]] });
+  await open(revision(7));
+  const saved = () => Project.fromJSON(JSON.parse(JSON.stringify(ctx.project.toJSON()))).project;
+  ctx.project = saved();
+  const cl = () => ctx.project.state.alignments[0];
+  const [{ id, color }] = cl().profiles;
+  assert.deepEqual((await open(revision(7))).res.alSame, ['CL']);
+  assert.deepEqual((await open(revision(8))).res.alProfiles, ['CL']);
+  assert.ok(!cl().moreProfiles && near(cl().pvis[1].z, 6 / M));
+  assert.deepEqual(cl().profiles.map((x) => [x.id, x.name, x.color]), [[id, 'Bid', color]]);
+  assert.ok(near(saved().state.alignments[0].profiles[0].pvis[1].z, 8 / M));
+  assert.deepEqual((await open(revision(8))).res.alSame, ['CL']);
+  ctx.project.undo();
+  assert.ok(near(cl().profiles[0].pvis[1].z, 7 / M));
+});
+
+test('stationing moves an alternate imported before the first native save', async () => {
+  const { ctx, open } = harness();
+  const { restation } = await mod('restation.js');
+  await open(lx());
+  await open(lx({ profName: 'Bid', prof: [[0, 5], [100, 7]] }));
+  const a = ctx.project.state.alignments[0];
+  restation(ctx.project.state, a.id, 30);
+  assert.equal(a.pvis[0].sta, 30);
+  assert.equal(ctx.project.otherProfiles(a)[0].pvis[0].sta, 30);
+});
+
+test('reimporting a same-name revision after native migration does not duplicate its grade', async () => {
+  const { ctx, open } = harness();
+  await open(lx());
+  const revision = lx({ prof: [[0, 5], [100, 9]] });
+  await open(revision);
+  ctx.project = Project.fromJSON(JSON.parse(JSON.stringify(ctx.project.toJSON()))).project;
+  const cl = () => ctx.project.state.alignments[0];
+  assert.deepEqual(cl().profiles.map((x) => x.name), ['CL FG 2']);
+  assert.deepEqual((await open(revision)).res.alSame, ['CL']);
+  assert.ok(cl().profiles.length === 1 && near(cl().profiles[0].pvis[1].z, 9 / M));
+  assert.equal(ctx.project.undoStack.length, 0);
+  await open(lx({ profName: 'New grade', prof: [[0, 5], [100, 10]] }));
+  assert.deepEqual(cl().profiles.map((x) => [x.name, x.id]), [['CL FG 2', 'p2'], ['New grade', 'p3']]);
+  assert.ok(near(cl().pvis[1].z, 6 / M) && near(cl().profiles[1].pvis[1].z, 10 / M));
+});

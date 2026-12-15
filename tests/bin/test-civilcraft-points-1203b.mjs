@@ -50,8 +50,7 @@ section('Geometry tab');
 for (const [k, before] of [['ribbon', 6], ['drafting', 3]]) {
   const tabs = tabsOf(k), geo = tabs.find((tb) => tb.label === 'input.m.geometry');
   ok(!!geo, k + ': a Geometry tab exists');
-  // FX.805 moved the tab counts on (ribbon 7 -> 10, Drafting 4 -> 8): Geometry is still the tab right after Home
-  ok(tabs[1] === geo, k + ': Geometry is the tab right after Home');
+  ok(tabs[0].label === 'input.m.home' && tabs[1].label === 'input.m.drawing' && tabs[2] === geo, k + ': Home, Drawing, Geometry in order');
   const g = idsOf(geo);
   for (const id of ['surface.design-point', 'surface.point-groups', 'design.alignment', 'design.profile', 'design.pvi-add', 'surface.sections', 'surface.free-section', 'surface.section-lines', 'export.landxml', 'gis.import', 'gis.export'])
     ok(g.includes(id), k + ': Geometry holds ' + id);

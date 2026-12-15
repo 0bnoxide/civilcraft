@@ -4,6 +4,7 @@
  * mountFiles(ctx) is called once by init(); ctx carries what the closure shared with this code: values by name, and
  * accessors for the variables init() assigns (read and written as ctx.<name>, exactly as the closure's own variable was).
  */
+import { importProfiles } from './profiles.js';   // 0.13 FX.846
 import { t } from './i18n.js';
 import { decodePartsAsync, partsOf, parseJsonParts } from './textin.js';
 import { primeSurface, primeFigures, parseProjectAsync, readLandXmlListsAsync, ASYNC_FROM, PARSE_ASYNC_FROM } from './open-async.js';   // 0.11 PERF.33
@@ -193,7 +194,7 @@ export function mountFiles(ctx) {
         const old = existing.get(a.name);
         existing.delete(a.name);   // the merge only compares the first incoming alignment of each existing name
         if (!old) continue;
-        const hasDesign = old.pvis?.length || old.moreProfiles?.length || old.corridor || old.corridors?.length || old.sampling
+        const hasDesign = old.pvis?.length || old.profiles?.length || old.moreProfiles?.length || old.corridor || old.corridors?.length || old.sampling
           || s.geo?.turnouts?.some((x) => x.alignment === old.id);
         if (!hasDesign) continue;
         const before = old.start ?? 0;
@@ -261,12 +262,13 @@ export function mountFiles(ctx) {
       p.tinVolumeSources = new WeakMap([p.state.surface.tin, ...p.xtins.values()].filter(Boolean).map((tin) => [tin, basis]));
     }
     for (const a of d.alignments) {
-      const prof = a.profiles[0];
-      p.state.alignments.push({ id: p.nextId('a'), ...lxAlignment(a, p.state.units) });
-      // Slice 3: the other design profiles are kept (and exported); the first is the one designed with
-      const more = a.profiles.slice(1, 1 + MAX_MORE_PROFILES);
-      if (more.length) { p.state.alignments[p.state.alignments.length - 1].moreProfiles = more.map((x) => ({ name: x.name.slice(0, 120), pvis: x.pvis })); notes.push(t('cv.lx.profiles.kept', { name: a.name, first: prof.name, n: more.length })); }
-      if (a.profiles.length > 1 + MAX_MORE_PROFILES) notes.push(t('cv.lx.profiles.dropped', { name: a.name, n: a.profiles.length - 1 - MAX_MORE_PROFILES }));
+      const pk = importProfiles(a.profiles.map((q) => ({ name: cleanText(q.name, 120), pvis: q.pvis })), t('prof.default'));   // 0.13 FX.846: the first design profile opens as active
+      p.state.alignments.push({ id: p.nextId('a'), name: a.name.slice(0, 120), start: a.start, pis: a.pis, ...(a.eqs?.length ? { eqs: a.eqs } : {}), pvis: pk.pvis, ...(pk.profName ? { profName: pk.profName } : {}), ...(pk.profiles ? { profiles: pk.profiles } : {}),
+        ...(a.cant ? { rail: cleanRail({ ...railDefaults(p.state.units), on: true, pivot: a.cant.pivot, ...(a.cant.gauge ? { gauge: a.cant.gauge } : {}) }, p.state.units), ...(a.cant.speed ? { design: { speed: a.cant.speed, unit: a.cant.speedUnit } } : {}) } : {}) });   // CV.1 2026-11-12: a <Cant> makes it a railway
+      if (a.profiles.length > 1) {
+        const n = 1 + (pk.profiles?.length || 0), total = a.profiles.length;
+        notes.push(t(n === total ? 'cv.lx.profiles.all' : 'cv.lx.profiles.partial', { name: a.name, n, total }));
+      }
     }
     const n0 = d.networks?.find((x) => x.type !== 'water'), nw0 = d.networks?.find((x) => x.type === 'water');   // 0.8 LC.16 rest: a water network opens as water mains
     if (nw0) { const w = cleanWater(waterFromNetwork(nw0, p.state.units), p.state.units); if (w.nodes.length) { p.state.water = w; notes.push(t('cv.lx.water', { n: w.pipes.length })); } }

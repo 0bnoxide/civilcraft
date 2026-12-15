@@ -14,6 +14,7 @@
 import { fitSplineControl } from './spline-fit.js';
 import { msg } from './messages.js';
 import { readContainer, SENTINELS, UnsupportedDwg } from './container-read.js';
+import { readR12, R12_VERSIONS } from './read-r12.js';   // R10 / R12 (AC1006, AC1009): CVT.3
 import { BitReader, codepageDecoder, readMC, readMCu, readMS, mod, DwgReadError } from './bits-read.js';
 import { decodeHeaderVars } from './header-vars.js';
 import { decodeObject, stringStreamStart } from './objects-read.js';
@@ -31,6 +32,16 @@ const sameBytes = (b, at, sig) => { for (let i = 0; i < sig.length; i++) if (b[a
 export function readDwg(bytes, opts = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   if (!(bytes instanceof Uint8Array)) bytes = new Uint8Array(bytes);
+  if (bytes.length >= 6 && R12_VERSIONS[String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5])]) {
+    try { return readR12(bytes, opts); }
+    catch (e) {
+      if (opts.strict) throw e;
+      const m = newModel(String.fromCharCode(...bytes.subarray(0, 6)));
+      m.report.error = e.message;
+      m.report.notes.push(e instanceof UnsupportedDwg ? e.message : msg('ccdwg.open.failed', { reason: e.message }));
+      return m;
+    }
+  }
   const model = newModel();
   const notes = model.report.notes;
   let c;
@@ -422,8 +433,20 @@ function buildModelParts(model, records, ctx, buildErrors) {
   // layout block); readers number them. Matching the ODA File Converter's DXF: the number is the record's
   // position in the BLOCK_CONTROL entry list, null entries skipped (the active paper space keeps "*Paper_Space").
   { try {
-    const c = get(num(H.BLOCK_CONTROL_OBJECT));
-    const psH = num(H.BLOCK_RECORD_PAPER_SPACE), msH = num(H.BLOCK_RECORD_MODEL_SPACE);
+    // Recovery (no header: the objects were found by scanning): without BLOCK_CONTROL_OBJECT the list is the BLOCK_CONTROL
+    // object itself, and the model and active paper spaces are the two records it lists after the counted entries (20.4.51).
+    // Before, nothing was numbered: every anonymous block stayed "*U" and every reference to one drew the same block.
+    let c = get(num(H.BLOCK_CONTROL_OBJECT));
+    if (!c) for (const r of records.values()) if (r.type === 'BLOCK_CONTROL') { c = r; break; }
+    let psH = num(H.BLOCK_RECORD_PAPER_SPACE), msH = num(H.BLOCK_RECORD_MODEL_SPACE);
+    if ((!psH || !msH) && c && c._h.entries && Number.isFinite(c.count)) {
+      for (const h of c._h.entries.slice(c.count)) {
+        const r = get(h);
+        if (!r || r.type !== 'BLOCK_HEADER') continue;
+        if (!msH && /^\*Model_Space$/i.test(r.name)) msH = h;
+        else if (!psH && /^\*Paper_Space$/i.test(r.name)) psH = h;
+      }
+    }
     const list = c && c._h.entries ? c._h.entries : [];
     let i = -1;
     list.forEach((h) => {
@@ -433,6 +456,15 @@ function buildModelParts(model, records, ctx, buildErrors) {
       if (!r || r.type !== 'BLOCK_HEADER' || h === psH || h === msH) return;
       if (/^\*[A-Za-z]$/.test(r.name) || /^\*Paper_Space$/i.test(r.name)) { r._storedName = r.name; r.name = r.name + i; }
     });
+    // records the list does not hold (a damaged list): a number no other block uses, so no two share a name
+    const used = new Set();
+    for (const r of records.values()) if (r.type === 'BLOCK_HEADER' && r.name) used.add(String(r.name).toUpperCase());
+    let n = i + 1;
+    for (const [h, r] of records) {
+      if (r.type !== 'BLOCK_HEADER' || h === psH || h === msH || !/^\*[A-Za-z]$/.test(r.name || '')) continue;
+      while (used.has((r.name + n).toUpperCase())) n++;
+      r._storedName = r.name; r.name = r.name + n; used.add(r.name.toUpperCase()); n++;
+    }
   } catch (err) { fail('BLOCK_CONTROL', err); } }
   const xdataOf = (rec) => {
     if (!rec._eed) return undefined;
@@ -466,7 +498,7 @@ function buildModelParts(model, records, ctx, buildErrors) {
       patternLength: r.patternLength,
       elements: r.elements.map((e, i) => {
         const o = { length: e.length };
-        if (e.flags) { o.flags = e.flags; o.shape = e.shape; o.style = hx(r._h.shapes[i]); o.offset = e.offset; o.scale = e.scale; o.rotation = e.rotation; if (e.text !== undefined) o.text = e.text; }
+        if (e.flags) { o.flags = e.flags; o.shape = e.flags & 2 ? 0 : e.shape; /* a text's number is only where its string sits in the record */ o.style = hx(r._h.shapes[i]); o.offset = e.offset; o.scale = e.scale; o.rotation = e.rotation; if (e.text !== undefined) o.text = e.text; }
         return o;
       }),
     });
@@ -531,6 +563,7 @@ function buildModelParts(model, records, ctx, buildErrors) {
     e.linetype = ver < 15 ? (rec._bylayerlt ? 'ByLayer' : nameOf(rec._h.ltype) ?? hx(rec._h.ltype))
       : lf === 0 ? 'ByLayer' : lf === 1 ? 'ByBlock' : lf === 2 ? 'Continuous' : nameOf(rec._h.ltype) ?? hx(rec._h.ltype);
     e.color = rec.color || { index: 256 };
+    if (rec._colorBook) { const c = records.get(rec._h.colorBook)?.color; if (c && c.rgb !== undefined) e.color = { rgb: c.rgb }; }   // bits-read.js ENC
     e.lineweight = rec._lw !== undefined ? lineweightFromIndex(rec._lw) : -1;
     e.ltscale = rec.ltscale;
     e.invisible = rec.invisible;
