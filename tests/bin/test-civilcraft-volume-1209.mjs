@@ -255,5 +255,105 @@ const reopen = (p) => Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).p
   ok(Project.fromJSON(old).project.volSurfaces().length === 0, 'an old file opens with none');
 }
 
+section('Named TIN revisions and source compatibility');
+{
+  const { applyIfcImport } = await imp('ifc-civil-read.js');
+  const { setCatalog, byCode, crsFromEntry } = await imp('crs.js');
+  const square = (z, verticalDatum = 'NAVD88') => ({
+    pts: [[0, 0], [10, 0], [10, 10], [0, 10]].map(([x, y]) => ({ x, y, z })),
+    faces: [[0, 1, 2], [0, 2, 3]], sourceVertical: { verticalDatum },
+  });
+  const site = (datum) => {
+    const p = new Project();
+    p.state.units = 'm';
+    p.setTin('Ground', square(100), (s) => { s.surface.name = 'EG'; });
+    p.addExtraSurfaces('Survey', [{ name: 'FG', ...square(110, datum) }]);
+    return p;
+  };
+  const rec = { name: 'Survey', base: 'eg', comp: 'sf1', method: 'prism' };
+  const revision = (p, z, georef = {}) => applyIfcImport(p, {
+    units: 'm', georef: { verticalDatum: 'NAVD88', ...georef }, alignments: [], refs: [],
+    surfaces: [{ id: 'terrain', name: 'FG', ...square(z) }],
+  }, { refs: false });
+  const blocked = (r) => r?.ok === false && r.why === 'incompatible' && !!r.message && !('net' in r);
+  const p = site(), id = p.addVolSurface('Save', rec);
+  const steps = p.undoStack.length;
+  const matches = (q, key, net) => q.volSurfaces()[0].comp === key && q.xtins.has(key) && near(q.volResult(id)?.net, net);
+  const seen = [];
+  const off = p.on(() => seen.push(matches(p, 'sf3', 1200)));
+  revision(p, 112);
+  off();
+  ok(seen.length === 1 && seen[0] && p.undoStack.length === steps + 1, 'the first change notification sees the replacement TIN and comparison together');
+  p.undo();
+  ok(matches(p, 'sf1', 1000), 'undo restores both the original TIN and comparison');
+  p.redo();
+  ok(matches(p, 'sf3', 1200) && matches(reopen(p), 'sf3', 1200), 'redo and native reopen keep the revised comparison');
+  const other = p.addExtraSurfaces('Other', [{ name: 'Other', ...square(105) }])[0];
+  const reverse = p.addVolSurface('Reverse', { ...rec, base: 'sf3', comp: other, show: false, method: 'grid', cell: 1 });
+  const fixed = p.addVolSurface('Unrelated', { ...rec, comp: other });
+  revision(p, 115);
+  const updated = p.extraList().find((m) => m.name === 'FG').id;
+  ok(matches(p, updated, 1500) && near(p.volResult(reverse)?.net, -1000) && near(p.volResult(fixed)?.net, 500),
+    'all matching base and comparison references follow a second revision, leaving unrelated definitions alone');
+
+  const bad = site('NGVD29'), saved = bad.addVolSurface('Existing definition', rec);
+  for (const q of [bad, reopen(bad)]) {
+    ok(blocked(q.volResult(saved)) && blocked(q.volCompare({ ...rec, base: 'sf1', comp: 'eg', method: 'grid', cell: 1 }, { keep: false })),
+      'mismatched vertical datums block saved and reversed grid results, including on reopen');
+  }
+  const [extra] = bad.addExtraSurfaces('Other', [{ name: 'Other', ...square(105) }]);
+  ok(blocked(bad.volCompare({ ...rec, base: extra })), 'two extras must also have compatible datums');
+  bad.change('Pad', (s) => s.pads.push({ id: 'p1', name: 'Pad', pts: [{ x: 4, y: 4 }, { x: 6, y: 4 }, { x: 6, y: 6 }, { x: 4, y: 6 }], z: 101, cut: 1, fill: 1 }));
+  ok(blocked(bad.volCompare({ ...rec, base: 'fg' })), 'proposed ground inherits the ground elevation datum');
+  const q = site('  navd88 height  '), a = q.state.surface.tin, b = q.xtins.get('sf1');
+  const basis = (tin, fields) => q.tinVolumeSources.set(tin, { generation: q.documentGeneration, ...fields });
+  q.tinVolumeSources = new WeakMap();
+  ok(near(q.volCompare(rec).net, 1000), 'matching normalized datums allow 1,000 cubic meters');
+  basis(a, { zone: '11N' }); basis(b, { zone: '12N' });
+  ok(blocked(q.volCompare(rec)), 'a grid change blocks an already cached comparison');
+  basis(a, { coordinateSystem: { epsgCode: 32611 } }); basis(b, { coordinateSystem: { epsgCode: 32612 } });
+  ok(blocked(q.volCompare(rec)), 'no unchecked result while the coordinate catalog is unavailable');
+  setCatalog(JSON.parse(fs.readFileSync(path.join(APP, 'crs-db.json'), 'utf8')));
+  ok(blocked(q.volCompare(rec)), 'different EPSG grids block the comparison');
+  basis(b, { coordinateSystem: { epsgCode: 32611 } });
+  ok(near(q.volCompare(rec).net, 1000), 'the same EPSG grid permits the comparison');
+  q.state.crs = crsFromEntry(byCode(32612));
+  ok(blocked(q.volCompare(rec)), 'the declared project grid must also match');
+  q.state.crs = null;
+  basis(b, { convertedUnit: 'ft' });
+  ok(blocked(q.volCompare(rec)), 'converted source units must match');
+  basis(a, { geodeticDatum: 'NAD83' }); basis(b, { geodeticDatum: 'WGS84' });
+  ok(blocked(q.volCompare(rec)), 'different horizontal datums block the comparison');
+  basis(a, { projection: 'UTM' }); basis(b, { projection: 'Lambert' });
+  ok(blocked(q.volCompare(rec)), 'different map projections block the comparison');
+  basis(b, { linearUnit: 'foot' });
+  ok(blocked(q.volCompare(rec)), 'unconverted LandXML coordinates must be in the project unit');
+  q.documentGeneration++;
+  ok(near(q.volCompare(rec).net, 1000), 'old document declarations cannot block a new document');
+
+  const fresh = new Project();
+  fresh.state.units = 'm';
+  const source = { units: 'm', georef: { crs: 'EPSG:32611' }, alignments: [], refs: [],
+    surfaces: [{ id: 'ground', name: 'EG', ...square(100) }, { id: 'grade', name: 'FG', ...square(110) }] };
+  applyIfcImport(fresh, source, { eg: 0, refs: false });
+  ok(near(fresh.volCompare(rec).net, 1000), 'new ground and extra TIN from the same grid can be compared');
+  fresh.state.crs = crsFromEntry(byCode(32612));
+  ok(blocked(fresh.volCompare(rec)), 'the new TINs retain their IFC source grid');
+
+  const imported = site();
+  const savedId = imported.addVolSurface('Save', rec);
+  imported.tinVolumeSources = new WeakMap([[imported.state.surface.tin, { generation: imported.documentGeneration, zone: '11N' }]]);
+  let first;
+  const stop = imported.on(() => { first = imported.volResult(savedId); });
+  revision(imported, 112, { zone: '12N' });
+  stop();
+  ok(blocked(first) && blocked(imported.volResult(savedId)), 'a replacement grid is checked before a listener can publish totals');
+  imported.undo();
+  ok(near(imported.volResult(savedId).net, 1000), 'undo removes the incompatible replacement');
+  imported.redo();
+  ok(blocked(imported.volResult(savedId)), 'redo restores its grid guard');
+}
+
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

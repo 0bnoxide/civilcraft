@@ -52,15 +52,15 @@
 import { IfcFile } from './ifc/model.js';
 import { Geometry } from './ifc/geometry.js';
 import { t } from './i18n.js';
-import { FOOT_M } from './units.js';
+import { FOOT_M, footOf } from './units.js';
 import { cleanTinVerticalSource } from './landxml.js';
 import { MAX_EXTRA, MAX_EXTRA_POINTS, MAX_TOTAL_POINTS, cleanTin, cleanSurfaceExtras, extraName } from './extra-surfaces.js';
 import { cleanGroundSurfaceName } from './project.js';
 import { hash64Parts } from './ifc-native.js';
 import { buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.26 / B: rail transitions
 import { railDefaults, cleanRail } from './rail.js';
-import { cleanProfileKeys } from './profiles.js';
-import { MAX_MORE_PROFILES } from './project.js';   // Slice 4
+import { activeId, addProfile, cleanProfileKeys, cleanProfileName, MAX_MIGRATED_ALTERNATES, uniqueName } from './profiles.js';
+import { MAX_MORE_PROFILES } from './project.js';
 import { buildProfile } from './profile.js';
 import { readFrame, readAlignments, segEnd, KIND_OF, layoutToPis as layoutToPisX, layoutToPvis as layoutToPvisX } from './ifc/align-read.js';   // 2026-11: the alignment reader is shared (lib/ifc)
 
@@ -115,6 +115,72 @@ function fullProfiles(fr, list, rowAt) {   // rowAt(start) → a table row (file
     }
     a.pvis = tab;
   }
+}
+
+// Edition-specific IFC GlobalIds can change on export. Within the matched alignment, use the source profile's name and role.
+function mergeIfcProfiles(old, incoming, geometryKey) {
+  const profileKeys = new Map();
+  const profKey = (pvis) => {
+    if (!profileKeys.has(pvis)) profileKeys.set(pvis, geometryKey(pvis));
+    return profileKeys.get(pvis);
+  };
+  const defaultName = t('prof.default'), fallback = cleanProfileName(t('cv.lx.design', { name: old.name })).trimEnd();
+  const cleanName = (name) => cleanProfileName(name).trimEnd() || fallback;
+  const nameKey = (name) => cleanName(name).toLowerCase();
+  const sourceKey = (source) => source ? JSON.stringify([nameKey(source.name), source.primary]) : null;
+  const signature = (name, geometry) => JSON.stringify([nameKey(name), geometry]);
+  const alignment = { ...old };
+  let changed = false, full = false;
+  if (old.moreProfiles?.length) {
+    Object.assign(alignment, cleanProfileKeys(old, (p) => p, defaultName));
+    delete alignment.moreProfiles;
+    changed = true;
+  } else if (old.profiles) alignment.profiles = [...old.profiles];
+
+  const profiles = [
+    { name: incoming.profName, pvis: incoming.pvis, primary: true },
+    ...(incoming.moreProfiles || []),
+  ].filter((p) => p.pvis?.length >= 2).map((p) => {
+    const source = { name: cleanName(p.name), primary: p.primary === true };
+    return { source, key: sourceKey(source), pvis: p.pvis, geometry: profKey(p.pvis) };
+  });
+  const exactNames = new Set(profiles.map((p) => signature(p.source.name, p.geometry)));
+  for (const { source, key, pvis, geometry } of profiles) {
+    if (source.primary && alignment.pvis.length < 2) {
+      alignment.pvis = pvis;
+      if (incoming.profName) alignment.profName = uniqueName(alignment, source.name, defaultName, activeId(alignment));
+      changed = true;
+      continue;
+    }
+    const others = alignment.profiles || [];
+    const active = { name: alignment.profName, pvis: alignment.pvis, ifcSource: alignment.profIfcSource };
+    const matches = others.filter((p) => sourceKey(p.ifcSource) === key);
+    // A previous active grade can have the source name after a switch. Keep it when the IFC revision itself is active.
+    const canRevise = sourceKey(active.ifcSource) !== key && matches.length <= 1 && profiles.filter((p) => p.key === key).length === 1;
+    const sameNameInFile = profiles.filter((p) => nameKey(p.source.name) === nameKey(source.name));
+    const exact = sameNameInFile.length === 1 && others.find((p) => !p.ifcSource && p.name === source.name);
+    const target = canRevise ? matches[0] || exact : null;
+    // An entire IFC export can explicitly include the revision under its unique display name.
+    if (target && (nameKey(target.name) === nameKey(source.name) || !exactNames.has(signature(target.name, profKey(target.pvis))))) {
+      if (profKey(target.pvis) !== geometry) {
+        others[others.indexOf(target)] = { ...target, pvis, ifcSource: source };
+        changed = true;
+      }
+      continue;
+    }
+    if (source.primary && !alignment.profName && profKey(active.pvis) === geometry) continue;
+    if ([active, ...others].some((p) => (nameKey(p.name) === nameKey(source.name) || sourceKey(p.ifcSource) === key) && profKey(p.pvis) === geometry)) continue;
+    // A legacy project can already have this geometry under a suffixed name with no IFC source to match.
+    if (nameKey(active.name) === nameKey(source.name) && others.some((p) => !p.ifcSource && profKey(p.pvis) === geometry)) continue;
+    if (!addProfile(alignment, { name: source.name, defaultName, base: pvis, maxProfiles: MAX_MIGRATED_ALTERNATES + 1 })) {
+      full = true;
+      continue;
+    }
+    alignment.profiles.at(-1).ifcSource = source;
+    if (sourceKey(alignment.profIfcSource) === key) delete alignment.profIfcSource;
+    changed = true;
+  }
+  return { alignment, changed, full };
 }
 
 export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles = 2_000_000 } = {}) {
@@ -199,8 +265,12 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
       const mp = JSON.parse(typeof c?.MoreProfiles === 'string' ? c.MoreProfiles : '[]');
       return (Array.isArray(mp) ? mp : []).map((x) => ({ name: (typeof x?.name === 'string' ? x.name.trim().slice(0, 120) : '') || t('lx.def.profile'),
         pvis: (Array.isArray(x?.pvis) ? x.pvis : []).filter((q) => Array.isArray(q) && fin(+q[0]) && fin(+q[1])).map(([sta, z, L]) => row([+sta, +z, fin(+L) ? +L : 0])) }))
-        .filter((x) => x.pvis.length >= 2).slice(0, MAX_MORE_PROFILES);
+        .filter((x) => x.pvis.length >= 2);
     } catch { return []; }
+  };
+  const keepProfiles = (a, more) => {
+    if (more.length > MAX_MIGRATED_ALTERNATES) notes.push(t('in.al.full', { names: '"' + a.name + '"', max: MAX_MIGRATED_ALTERNATES }));
+    if (more.length) a.moreProfiles = more.slice(0, MAX_MIGRATED_ALTERNATES);
   };
   const referentAt = (r) => { const lp = g.ref(g.a(r, 'ObjectPlacement')), rp = lp !== null ? g.ref(g.a(lp, 'RelativePlacement')) : null, loc = rp !== null ? g.ref(g.a(rp, 'Location')) : null; return loc !== null ? g.num(g.a(loc, 'DistanceAlong'), null) : null; };
   const civil = (a, id) => {
@@ -208,7 +278,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     if (a.from === 'pset') {
       const more = morePset(c, byK);
       if (a.pvis.length >= 2 && typeof c.ProfileName === 'string' && c.ProfileName.trim()) a.profName = c.ProfileName.trim().slice(0, 120);
-      if (more.length) a.moreProfiles = more;
+      keepProfiles(a, more);
       return;
     }
     if (a.from !== 'layout') return;
@@ -230,13 +300,14 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     const vert = kids.find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL');
     const pn = ((vert !== undefined && g.str(g.a(vert, 'Name'))) || (typeof c?.ProfileName === 'string' ? c.ProfileName.trim() : '')).slice(0, 120);
     if (pn && (vert !== undefined || typeof c?.PVIs === 'string')) a.profName = pn;
-    const own = morePset(c, onMap(start)), more = own.length ? own : [];
-    for (const ch of childrenOf.get(id) || []) {
+    const more = morePset(c, onMap(start));
+    if (!more.length) for (const ch of childrenOf.get(id) || []) {
       const lay = (N.get(ch) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL'), pv = layoutToPvis(vSegsOf(lay), start);
       const name = (g.str(g.a(lay, 'Name')) || g.str(g.a(ch, 'Name')) || t('lx.def.profile')).slice(0, 120);
-      if (!own.length && pv.pvis.length >= 2 && more.length < MAX_MORE_PROFILES) more.push({ name, pvis: pv.pvis });
+      if (pv.pvis.length >= 2) more.push({ name, pvis: pv.pvis });
+      if (more.length > MAX_MIGRATED_ALTERNATES) break;
     }
-    if (more.length) a.moreProfiles = more;
+    keepProfiles(a, more);
   };
   const al = readAlignments(f, { t, frame: fr, hooks: { ...HOOKS, alignment: civil } });
   const children = [...childrenOf.values()].flat(), used = al.used;   // used: products read as alignments or surfaces (not repeated as reference elements)
@@ -307,9 +378,22 @@ export const sameTin = (a, b) => !!a && !!b && tinPrint(a) === tinPrint(b);
 /** The existing ground's triangles (built from the points: its TIN now), or null. */
 export const groundTin = (project) => project.state.surface.tin || project.eg().surface?.toFaces() || null;
 
+export function ifcCoordinateSystem(r) {
+  const crsName = r.georef?.crs?.trim();
+  const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
+  return crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null;
+}
+
 export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = true, keep = surfaces, file = 'file.ifc', label = t('ifc.in.undo'), from = 'ifc' } = {}) {
   const s = project.state, added = [];
   const sourceVertical = cleanTinVerticalSource(r.georef);
+  // Record the basis on the new TINs before the change notifies volume panels. Undo restores the original objects.
+  const generation = project.documentGeneration;
+  const basis = r.lx ? { generation, convertedUnit: footOf(s.units, s.crs, s.foot), coordinateSystem: r.lx.cs } : {
+    generation, mapped: r.georef?.eastings !== undefined && !r.georef.local, convertedUnit: r.units === 'm' ? 'm' : r.foot,
+    geodeticDatum: r.georef?.geodeticDatum, projection: r.georef?.projection, zone: r.georef?.zone, coordinateSystem: ifcCoordinateSystem(r),
+  };
+  const remember = (tin) => (project.tinVolumeSources ||= new WeakMap()).set(tin, basis);
   const tinOf = ({ pts, faces }) => ({ pts, faces, ...(sourceVertical ? { sourceVertical } : {}) });
   // a surface's own fields besides its TIN (LandXML's carry breaklines and a boundary; IFC's only a description)
   const rest = (x) => ({ ...(x.desc ? { desc: x.desc.slice(0, 200) } : {}), ...(x.breaklines?.length ? { breaklines: x.breaklines.map((b) => ({ name: b.name.slice(0, 120), pts: b.pts })) } : {}), ...(x.boundary ? { boundary: x.boundary } : {}) });
@@ -349,6 +433,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
     if (n > MAX_EXTRA_POINTS || pts - u.old.nPts + n > MAX_TOTAL_POINTS) { big.push(u.old.name); updates.splice(updates.indexOf(u), 1); } else pts += n - u.old.nPts;
   }
   // alignments: one whose name the project has is compared, not added twice; changed, it is updated in place
+  const ifcProfiles = !r.lx && from === 'ifc';
   const round = (k, v) => typeof v === 'number' ? Math.round(v * 1000) : v;
   const planKey = (a) => JSON.stringify([a.start, a.pis.map((q) => [q.x, q.y, q.r || 0, q.ls1 || 0, q.ls2 || 0, q.tr || '']), (a.eqs || []).map((q) => [q.internal, q.ahead, q.back ?? null])], round);
   const profKey = (pvis) => JSON.stringify((pvis || []).map((v) => [v.sta, v.z, v.L || 0, v.R || 0]), round);
@@ -359,6 +444,14 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
     if (!old) { alNew.push(a); continue; }
     if (alSeen.has(nm)) continue;   // the file holds two of that name: the first is compared
     alSeen.add(nm);
+    const moved = planKey(a) !== planKey(old) || a.pis.some((q, j) => q.cant !== undefined && round(0, q.cant) !== round(0, old.pis[j].cant));   // the cant the file gives too
+    if (ifcProfiles) {
+      const { alignment, changed, full } = mergeIfcProfiles(old, a, profKey);
+      if (full) alFull.push(nm);
+      if (moved || changed) alChanged.push({ a, old, moved, prof: changed, extra: [], alignment });
+      else if (!full) alSame.push(nm);
+      continue;
+    }
     // An exact alternate name identifies a revision. Native migration disambiguates a clash
     // with the active name, so an already stored grade can now have a different display name.
     const alternates = old.profiles || old.moreProfiles || [];
@@ -367,7 +460,6 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
       const nm = name.slice(0, 120), to = alternates.find((x) => x.name === nm)?.pvis;
       return to ? profKey(to) !== profKey(pvis) : !have.has(profKey(pvis));
     };
-    const moved = planKey(a) !== planKey(old) || a.pis.some((q, j) => q.cant !== undefined && round(0, q.cant) !== round(0, old.pis[j].cant));   // the cant the file gives too
     const prof = a.pvis.length >= 2 && (old.pvis.length < 2 || differs(a.profName || t('cv.lx.design', { name: old.name }), a.pvis));
     const extra = (a.moreProfiles || []).filter((m) => m.pvis?.length >= 2 && differs(m.name || t('cv.lx.design', { name: old.name }), m.pvis));   // the file's other profiles, new or revised
     if (moved || prof || extra.length) alChanged.push({ a, old, moved, prof, extra }); else alSame.push(nm);
@@ -382,6 +474,11 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
         const tin = cleanTin(tinOf(x)), id = project.nextId('sf');
         if (!tin) continue;
         map.delete(old.id); map.set(id, tin);
+        remember(tin);
+        for (const v of st.volSurfaces || []) {
+          if (v.base === old.id) v.base = id;
+          if (v.comp === old.id) v.comp = id;
+        }
         st.surfaces = st.surfaces.map((y) => y.id === old.id ? { id, name: y.name, ...(y.from ? { from: y.from } : {}), show: y.show, nPts: tin.pts.length, nTris: tin.faces.length, ...cleanSurfaceExtras(x) } : y);
         for (const f of st.gradingFamilies || []) if (f.recipe.targetId === old.id) f.recipe = { ...f.recipe, targetId: id };
       }
@@ -389,19 +486,22 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
     }
     if (kept.length) {
       const items = kept.map((x) => ({ name: x.name, pts: x.pts, faces: x.faces, sourceVertical, from, desc: x.desc, breaklines: x.breaklines, boundary: x.boundary }));
-      taken = project.stageExtras(st, items).taken.map((it) => kept[items.indexOf(it)]);
+      const staged = project.stageExtras(st, items);
+      for (const id of staged.ids) remember(project.xtins.get(id));
+      taken = staged.taken.map((it) => kept[items.indexOf(it)]);
     }
     addAlignments(st);
   };
   const addAlignments = (st) => {
-    for (const { a, old, moved, prof, extra } of alChanged) {
-      const i = st.alignments.findIndex((x) => x.id === old.id), b = { ...st.alignments[i] };
+    for (const { a, old, moved, prof, extra, alignment } of alChanged) {
+      const i = st.alignments.findIndex((x) => x.id === old.id), b = alignment || { ...st.alignments[i] };
       if (moved) {   // the plan in place, same id: corridors, sample lines, rail and superelevation stay on it
         b.start = a.start;
         b.pis = a.pis.map((q, j) => b.pis.length === a.pis.length && b.pis[j].cant !== undefined && q.cant === undefined ? { ...q, cant: b.pis[j].cant } : q);
         if (a.eqs?.length) b.eqs = a.eqs; else delete b.eqs;
       }
-      // the file's profiles beside the one designed with; a revision of one imported before (same name) replaces it
+      if (alignment) { st.alignments[i] = b; continue; }
+      // The LandXML merge keeps the fork's existing import behavior.
       const more = [...(b.profiles || b.moreProfiles || [])], put = (name, pvis) => {
         const nm = name.slice(0, 120), j = more.findIndex((x) => x.name === nm);
         if (j >= 0) more[j] = { ...more[j], name: nm, pvis }; else if (more.length < MAX_MORE_PROFILES) more.push({ name: nm, pvis }); else if (!alFull.includes(b.name)) alFull.push(b.name);
@@ -418,14 +518,18 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
     }
     for (const a of alNew) {
       const id = project.nextId('a');
-      st.alignments.push({ id, name: a.name.slice(0, 120), start: a.start, pis: a.pis, pvis: a.pvis, ...(a.design ? { design: a.design } : {}), ...(a.rail ? { rail: a.rail } : {}), ...(a.eqs?.length ? { eqs: a.eqs } : {}),
-        ...(a.profName && a.pvis.length >= 2 ? { profName: a.profName } : {}), ...(a.moreProfiles?.length ? { moreProfiles: a.moreProfiles } : {}) });   // Slice 4
+      const b = { id, name: a.name.slice(0, 120), start: a.start, pis: a.pis, pvis: a.pvis, ...(a.design ? { design: a.design } : {}), ...(a.rail ? { rail: a.rail } : {}), ...(a.eqs?.length ? { eqs: a.eqs } : {}),
+        ...(a.profName && a.pvis.length >= 2 ? { profName: ifcProfiles ? cleanProfileName(a.profName).trimEnd() : a.profName } : {}) };
+      if (ifcProfiles) st.alignments.push(mergeIfcProfiles(b, { ...a, pvis: [] }, profKey).alignment);
+      else st.alignments.push({ ...b, ...(a.moreProfiles?.length ? { moreProfiles: a.moreProfiles } : {}) });
       added.push(id);
     }
     if (!s.alignments.length && !project.points.length && st.name === t('project.untitled')) st.name = file.replace(/\.[^.]+$/, '').slice(0, 120);
   };
   const surf = eg >= 0 ? r.surfaces[eg] : null;
-  if (surf) project.setTin(label, { ...tinOf(surf), ...(from ? { from } : {}) }, (st) => {
+  const newGround = surf && { ...tinOf(surf), ...(from ? { from } : {}) };
+  if (newGround) remember(newGround);
+  if (surf) project.setTin(label, newGround, (st) => {
     st.surface.name = surf.name.slice(0, 120); if (surf.desc) st.surface.desc = surf.desc.slice(0, 200); else delete st.surface.desc;
     if (surf.breaklines) { st.surface.breaklines = rest(surf).breaklines || []; st.surface.boundary = surf.boundary || null; }
     change(st);

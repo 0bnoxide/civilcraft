@@ -8,7 +8,7 @@ import { isRoadway } from './roadway.js';   // 0.13 FX.846
 import { t } from './i18n.js';
 import { el, num, fillDl } from './ui-util.js';
 import { restation } from './restation.js';   // 0.13.2 #2564: a new start station moves the profile and the corridor ranges with it
-import { fixed, volumeText, grouped, parseStation, formatStation, dms, bearing, pct, areaText, FOOT_M, METRES_PER, footOf, footMismatch, footWarning } from './units.js';
+import { fixed, volumeText, grouped, parseStation, formatStation, dms, bearing, pct, areaText, footOf } from './units.js';
 import { earthworkFile, QTY_EXT } from './qtyout.js';
 import { cleanDesign, SPEED_UNITS } from './project.js';
 import { curveWhy, verticalWhy } from './solve-why.js';
@@ -23,77 +23,13 @@ import { junctionProps } from './junction-ui.js';   // 0.12 SU.1937c
 import { bearingBetween, setTangent, copyOf, translate, rotate } from './snap.js';
 import { slopeInput, sidesBlock } from './sides-ui.js';
 import { polyArea, pointInPoly, surfaceFromFaces } from './tin.js';
-import { crsProblem, loadCatalog } from './crs.js';
+import { loadCatalog } from './crs.js';
+import { tinComparisonProblem } from './tin-comparison.js';
 import { compareTinVolumes } from './grading.js';
 import { cleanSides } from './sides.js';
 import { autoInverts } from './pipes.js';
 import { editPoint } from './point-edit.js';
 import { cornerZ, hasCornerZ, setCornerZ, levelPad, edgeGrades, insertCorner, removeCorner, nearestSide } from './pad-edit.js';   // 0.10.1 #1970
-
-/** Use the project basis and declarations available for the two selected TINs. */
-async function tinComparisonProblem(project, tins) {
-  const s = project.state, unit = footOf(s.units, s.crs, s.foot);
-  const problem = (crs) => {
-    const mismatch = footMismatch({ ...s, crs });
-    return crsProblem(crs, s.units) || (mismatch ? footWarning(mismatch) : null);
-  };
-  const issue = problem(s.crs);
-  if (issue) return issue;
-  const basisName = (value) => value?.trim().toLowerCase().replace(/\s+/g, ' ') || '';
-  const [baseDatum, comparisonDatum] = tins.map((tin) => {
-    const source = tin?.sourceVertical;
-    return basisName(source?.verticalDatum || source?.verticalCoordinateSystemName).replace(/\s+height(?:\s.*)?$/, '');
-  });
-  if (baseDatum && comparisonDatum && baseDatum !== comparisonDatum) return t('cv.tin.verticaldatum');
-
-  const bases = tins.map((tin) => project.tinVolumeSources?.get(tin));
-  const sources = new Set(bases.filter((source) => source?.generation === project.documentGeneration));
-  const sameSource = bases[0] === bases[1];
-  let reference = s.crs, unresolved = '';
-  let horizontalDatum = '', horizontalProjection = '', zone = '';
-  for (const source of sources) {
-    const geodetic = basisName(source.geodeticDatum), projection = basisName(source.projection), mapZone = basisName(source.zone);
-    if (projection && horizontalProjection && projection !== horizontalProjection) return t('cv.tin.mixedcrs');
-    if (mapZone && zone && mapZone !== zone) return t('cv.tin.mixedcrs');
-    horizontalProjection ||= projection;
-    zone ||= mapZone;
-    if (horizontalDatum && geodetic && horizontalDatum !== geodetic) return t('cv.tin.geodeticdatum');
-    horizontalDatum ||= geodetic;
-    if (source.linearUnit && METRES_PER[source.linearUnit] !== (unit === 'm' ? 1 : FOOT_M[unit])) {
-      return t('cv.tin.sourceunit', { unit: source.linearUnit });
-    }
-    if (source.convertedUnit && source.convertedUnit !== unit) return t('cv.tin.convertedunit');
-    const local = s.crs?.local;
-    if (source.mapped && local && (local.scale !== 1 || local.rotation !== 0 || local.from.some((n, i) => n !== local.to[i]))) {
-      return t('cv.tin.localcrs');
-    }
-    const cs = source.coordinateSystem;
-    if (!cs) continue;
-    try {
-      const [{ crsFromLandXml }] = await Promise.all([import('./gis-read.js'), loadCatalog()]);
-      const { crs, why } = crsFromLandXml(cs);
-      if (!crs) {
-        if (cs.epsgCode || cs.ogcWktCode) return why;
-        const label = basisName(cs.name);
-        if ((unresolved && unresolved !== label) || (reference && !sameSource && basisName(reference.name) !== label)) {
-          return t('cv.tin.sourcecrs');
-        }
-        unresolved ||= label;
-        continue;
-      }
-      if (unresolved && basisName(crs.name) !== unresolved) return t('cv.tin.sourcecrs');
-      const mismatch = source.convertedUnit ? crsProblem(crs, crs.unit === 'm' ? 'm' : 'ft') : problem(crs);
-      if (mismatch) return mismatch;
-      if (reference && (reference.code && crs.code ? reference.code !== crs.code : reference.proj4 !== crs.proj4)) {
-        return t('cv.tin.mixedcrs');
-      }
-      reference ||= crs;
-    } catch {
-      return t('cv.tin.sourcecrs');
-    }
-  }
-  return null;
-}
 
 export function mountProps(ctx) {
   const { ui, secUi, flUi, drUi, seUi, pcUi, msUi, tvUi, skUi, stUi, swUi, rvUi, wmUi, tpUi, codesUi, ppUi, pprUi, fileStem, download, units, u, eg, graded, findAl, findPad, net, findStruct, findPipe, diaU, refresh, renderProps, numInput, row, gridRow, roRow, propGrid, numberSpan, showProfile, renderProfile, pviPickBtn, slopeCell, command, armPick, say } = ctx;   // ctx.hot(pt | null) rings a vertex on the plan (0.10.1 #1970)
@@ -170,7 +106,10 @@ export function mountProps(ctx) {
       const s = project.state;
       const tinAt = (id) => id === 'eg' ? s.surface.tin : project.xtins.get(id);
       const tins = [tinAt(base.value), tinAt(comparison.value)];
-      const issue = await tinComparisonProblem(project, tins);
+      if (tins.some((tin) => project.tinVolumeSources?.get(tin)?.coordinateSystem)) {
+        try { await loadCatalog(); } catch { /* the shared check reports an unavailable source */ }
+      }
+      const issue = tinComparisonProblem(project, tins);
       if (!current()) return;
       if (issue) return message(t('cv.tin.incompatible', { reason: issue }));
       let r;
@@ -294,7 +233,15 @@ export function mountProps(ctx) {
     const al = ctx.project.alignment(a), U = u(), out = [];
     const alName = (v) => { ctx.project.change(t('cv.undo.al.rename'), () => { findAl(a.id).name = v.trim().slice(0, 120) || t('sec.alignment'); }, { keys: ctx.project.keysOf('alignments', a.id) }); };
     // 0.13.2 #2564: the profile, the corridors' station ranges and the offset alignments that follow it keep their place on the alignment (restation.js); one undo step; the full look (it touches more than this alignment)
-    const alStart = (v) => { const x = parseStation(v, units()); if (x === null || !Number.isFinite(x)) return false; const was = Number(findAl(a.id).start) || 0; if (Math.abs(x - was) < 1e-9) return; ctx.project.change(t('cv.al.start'), (s) => { const al0 = findAl(a.id); al0.start = x; restation(s, a.id, x - was); }); };
+    const alStart = (v) => {
+      const x = parseStation(v, units());
+      if (x === null || !Number.isFinite(x)) return false;
+      const current = findAl(a.id), was = Number(current.start) || 0;
+      if (Math.abs(x - was) < 1e-9) return;
+      // The reference guard restores source geometry, but local sample lines and corridors would stay shifted.
+      if (current.ref) { ctx.project.onRefBlocked?.([current.name]); renderProps(true); return false; }
+      ctx.project.change(t('cv.al.start'), (s) => { current.start = x; restation(s, a.id, x - was); });
+    };
     // 0.5 WL.23: a design minimum radius (empty = none): curves under it are said, with the smallest radius that fits
     const alMinR = (v) => { const x = v.trim() === '' ? 0 : Number(v); if (!(x >= 0)) return false; ctx.project.change(t('why.undo.minr'), () => { findAl(a.id).minR = x; }, { keys: ctx.project.keysOf('alignments', a.id) }); };
     if (window.ccPropGrid) {   // 0.8 PANEL-COMPACT: name, start station, minimum radius and the read-only length/end in the shared grid; design speed/class rows stay below

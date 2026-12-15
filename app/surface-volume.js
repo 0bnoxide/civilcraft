@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * surface-volume.js — Volume between two surfaces (MW.284): cut, fill and net between ANY two surfaces, by two methods, kept as a volume surface.
- * The numbers are this file (bin/test-civilcraft-volume-1209.mjs); the panel is surface-volume-ui.js. No DOM, no strings.
+ * The numbers are this file (bin/test-civilcraft-volume-1209.mjs); the panel is surface-volume-ui.js. No DOM.
  *
  * Words: the BASE surface is what is there, the COMPARISON surface is what it is compared with. d = comparison − base at a place: d > 0 is FILL (the
  * comparison is higher), d < 0 is CUT. net = fill − cut (the sign the Earthwork block already uses). Lengths are project units, volumes units cubed.
@@ -20,6 +20,9 @@
  *   bands(maxAbs) → { step, edges } the depth bands the volume surface is colored by (a tidy step, up to 4 bands each side)
  *   volumeCsv(rec, res, labels) → text; parseCsv(text) → rows
  */
+
+import { t } from './i18n.js';
+import { tinComparisonProblem } from './tin-comparison.js';
 
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 export const MAX_PIECES = 400000;   // plan pieces kept for drawing; the totals are always whole
@@ -416,6 +419,10 @@ export function installSurfaceVolume(Project) {
   P.volCompare = function (rec, { keep = true } = {}) {
     const A = this.volSurfaceOf(rec.base), B = this.volSurfaceOf(rec.comp);
     if (!A || !B) return { ok: false, why: 'nosurface' };
+    // Proposed ground inherits the ground frame. Source declarations can change without rebuilding a mesh.
+    const tins = [rec.base, rec.comp].map((k) => k === 'eg' || k === 'fg' ? this.state.surface.tin : this.xtins.get(k));
+    const reason = tinComparisonProblem(this, tins);
+    if (reason) return { ok: false, why: 'incompatible', message: t('cv.tin.incompatible', { reason }) };
     const out = rec.outline ? this.volOutlines().find((o) => o.key === rec.outline) : null;
     if (rec.outline && !out) return { ok: false, why: 'nooutline' };
     const key = [rec.method, rec.cell || 0, rec.shrink || 0, rec.swell || 0, keep ? 1 : 0, out ? JSON.stringify(out.poly) : ''].join('|');

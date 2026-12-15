@@ -11,6 +11,7 @@
  * Setting another profile active swaps it into a.pvis (the old active one goes to a.profiles). Exactly one is active, always; a single profile
  * is active by itself. Old files have none of the new keys: one profile, active, named the default ("Finished grade").
  *
+ * Imported IFC profiles keep their original name and role in ifcSource (profIfcSource while active) so display names can be unique.
  * Names are unique on an alignment (case ignored, they are LandXML's profile names); colors are keys of PROFILE_COLORS (the layer colors).
  */
 import { t } from './i18n.js';
@@ -18,13 +19,18 @@ import { t } from './i18n.js';
 export const PROFILE_COLORS = ['red', 'blue', 'green', 'orange', 'violet', 'cyan', 'magenta', 'ochre'];
 export const MAX_PROFILES = 12;
 const MAX_LEGACY_ALTERNATES = 20;
-const MAX_MIGRATED_ALTERNATES = MAX_PROFILES - 1 + MAX_LEGACY_ALTERNATES;
+export const MAX_MIGRATED_ALTERNATES = MAX_PROFILES - 1 + MAX_LEGACY_ALTERNATES;
 export const NAME_MAX = 120;
 
 const num = (id) => Number(String(id).slice(1));
 const isId = (id) => typeof id === 'string' && /^p\d{1,4}$/.test(id);
 const clone = (pvis) => (pvis || []).map((v) => ({ ...v }));
 const cleanName = (s) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX) : '');
+export { cleanName as cleanProfileName };
+function cleanIfcSource(source) {
+  const name = cleanName(source?.name).trimEnd();
+  return name && typeof source.primary === 'boolean' ? { name, primary: source.primary } : null;
+}
 export const colorKey = (c) => (PROFILE_COLORS.includes(c) ? c : null);
 
 export const activeId = (a) => (isId(a?.profId) ? a.profId : 'p1');
@@ -46,15 +52,21 @@ export function uniqueName(a, base, defaultName, except = null) {
   const used = new Set(profilesOf(a, defaultName).filter((p) => p.id !== except).map((p) => exportName(p.name).toLowerCase()));
   return availableProfileName(exportName(base) || defaultName, used);
 }
-const nextId = (a, defaultName) => 'p' + (Math.max(0, ...profilesOf(a, defaultName).map((p) => num(p.id))) + 1);
+function nextId(a, defaultName) {
+  const used = new Set(profilesOf(a, defaultName).map((p) => num(p.id)));
+  let n = Math.max(...used);
+  do { n = n % 9999 + 1; } while (used.has(n));
+  return 'p' + n;
+}
 const freeColor = (a, defaultName) => { const used = new Set(profilesOf(a, defaultName).map((p) => p.color)); return PROFILE_COLORS.find((c) => !used.has(c)) || PROFILE_COLORS[profilesOf(a, defaultName).length % PROFILE_COLORS.length]; };
 
 /** Add a profile: a copy of the active profile's PVIs (a ditch or a wall's bottom starts from the finished grade), its own name and color. It does not become active. → its id, or null at the limit. */
-export function addProfile(a, { name = '', defaultName, base = null } = {}) {
-  if (countOf(a) >= MAX_PROFILES) return null;
+export function addProfile(a, { name = '', defaultName, base = null, maxProfiles = MAX_PROFILES } = {}) {
+  if (countOf(a) >= maxProfiles) return null;
   const id = nextId(a, defaultName), color = freeColor(a, defaultName);
   const nm = uniqueName(a, name, defaultName);
   (a.profiles ||= []).push({ id, name: nm, color, pvis: clone(base || a.pvis) });
+  if (countOf(a) > MAX_PROFILES) a.migratedProfileOverflow = true;
   return id;
 }
 
@@ -83,6 +95,8 @@ export function setActive(a, id, defaultName) {
   if (i < 0) return false;
   const next = a.profiles[i], old = { id: activeId(a), name: activeName(a, defaultName), color: activeColor(a), pvis: a.pvis || [] };
   a.profiles.splice(i, 1, old);
+  if (a.profIfcSource) old.ifcSource = a.profIfcSource;
+  if (next.ifcSource) a.profIfcSource = next.ifcSource; else delete a.profIfcSource;
   a.pvis = next.pvis; a.profId = next.id; a.profName = next.name;
   if (next.color === 'red') delete a.profColor; else a.profColor = next.color;
   if (a.profId === 'p1') delete a.profId;
@@ -125,6 +139,8 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
   const col = colorKey(raw?.profColor);
   if (pid !== 'p1') out.profId = pid;
   if (col && col !== 'red') out.profColor = col;
+  const activeSource = cleanIfcSource(raw?.profIfcSource);
+  if (activeSource) out.profIfcSource = activeSource;
   const current = Array.isArray(raw?.profiles) ? raw.profiles : [];
   const legacy = Array.isArray(raw?.moreProfiles) ? raw.moreProfiles : [];
   const merging = legacy.length > 0;
@@ -148,7 +164,8 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
     seen?.add(key(nm, pvis));
     if (names.has(nm.toLowerCase())) { let n = 2; while (names.has((nm + ' ' + n).toLowerCase())) n++; nm = nm + ' ' + n; }
     names.add(nm.toLowerCase());
-    list.push({ id, name: nm, color: colorKey(p.color) || PROFILE_COLORS[(list.length + 1) % PROFILE_COLORS.length], pvis });
+    const ifcSource = cleanIfcSource(p.ifcSource);
+    list.push({ id, name: nm, color: colorKey(p.color) || PROFILE_COLORS[(list.length + 1) % PROFILE_COLORS.length], pvis, ...(ifcSource ? { ifcSource } : {}) });
   }
   if (merging) {
     let nameUnnamedActive = false;

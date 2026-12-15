@@ -14,6 +14,7 @@
 import { t } from './i18n.js';
 import { fixed, volumeText, areaText, unitOf, readLength } from './units.js';
 import { floatPanel } from './float-panel.js';
+import { refreshTinCatalog } from './tin-comparison.js';
 import * as SV from './surface-volume.js';
 
 const SANS = 'Helvetica, Arial, sans-serif';   // i18n-ignore: a CSS font stack
@@ -50,6 +51,7 @@ export function createSurfaceVolume(ctx) {
     if (!rec.comp || !rec.base) res = { ok: false, why: 'pick' };
     else if (rec.base === rec.comp) res = { ok: false, why: 'same' };
     else res = P().volCompare(rec);
+    if (res.why === 'incompatible') refreshTinCatalog(P());
   }
 
   // ------------------------------------------------------------------ the table
@@ -93,7 +95,7 @@ export function createSurfaceVolume(ctx) {
     const u = U(), kids = [];
     const { bad } = recOf();
     if (!res || !res.ok) {
-      kids.push(el('p', { className: 'cv-note', 'data-sv-why': res?.why || '' }, t('sv.err.' + (res?.why || 'pick'))));
+      kids.push(el('p', { className: 'cv-note', 'data-sv-why': res?.why || '' }, res?.message || t('sv.err.' + (res?.why || 'pick'))));
     } else {
       const net = res.fill - res.cut;
       const dd = (cls, text) => el('dd', { [cls]: '' }, text);
@@ -142,7 +144,10 @@ export function createSurfaceVolume(ctx) {
     if (!dlg) return;
     const body = dlg.querySelector('[data-sv-body]');
     const ch = choices(), outs = outlines();
-    for (const k of ['base', 'comp']) if (form[k] && !ch.some((c) => c.key === form[k])) form[k] = k === 'base' ? 'eg' : '';
+    const saved = editId && P().volSurfaces().find((v) => v.id === editId);
+    for (const k of ['base', 'comp']) if (form[k] && !ch.some((c) => c.key === form[k])) {
+      form[k] = saved && ch.some((c) => c.key === saved[k]) ? saved[k] : k === 'base' ? 'eg' : '';
+    }
     if (form.outline && !outs.some((o) => o.key === form.outline)) form.outline = '';
     const sOpts = ch.map((c) => [c.key, c.name]);
     const compOpts = [['', t('sv.pick')], ...sOpts];
@@ -190,7 +195,14 @@ export function createSurfaceVolume(ctx) {
   function hear() {
     off?.();
     heard = P();
-    off = heard.on?.(() => { if (heard !== P()) hear(); const ae = dlg?.ownerDocument.activeElement; if (dlg && (!dlg.contains(ae) || !ae.matches('input, select'))) { if (editId && !P().volSurfaces().some((x) => x.id === editId)) editId = null; render(); } }) || null;
+    off = heard.on?.(() => {
+      if (heard !== P()) hear();
+      if (!dlg) return;
+      if (editId && !P().volSurfaces().some((x) => x.id === editId)) editId = null;
+      const ae = dlg.ownerDocument.activeElement;
+      if (dlg.contains(ae) && ae.matches('input, select') && P().volSurfaceOf(form.base) && P().volSurfaceOf(form.comp)) refreshResult();
+      else render();
+    }) || null;
   }
   function shut() { if (!dlg) return; fp?.destroy(); fp = null; off?.(); off = null; heard = null; dlg.remove(); dlg = null; resBox = null; editId = null; res = null; ctx.refocus?.(); ctx.redraw(); }
   function command(c) {

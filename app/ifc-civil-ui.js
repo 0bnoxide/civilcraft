@@ -16,11 +16,12 @@
 
 import { civilIfcModel, modelEmpty } from './ifc-civil-model.js';
 import { writeCivilIfc, fileOrigin, SCHEMAS, SCHEMA_INFO } from './ifc-civil.js';
-import { readCivilIfc, applyIfcImport, sameTin, groundTin } from './ifc-civil-read.js';
+import { readCivilIfc, applyIfcImport, sameTin, groundTin, ifcCoordinateSystem } from './ifc-civil-read.js';
 import { footOf, footMismatch, footWarning } from './units.js';
 import { Project, cleanGroundSurfaceName, MAX_MORE_PROFILES } from './project.js';
 import { MAX_EXTRA } from './extra-surfaces.js';
 import { t } from './i18n.js';
+import { MAX_MIGRATED_ALTERNATES } from './profiles.js';
 
 const KEY = 'civilcraft.ifcSchema';
 const quoted = (names) => names.map((n) => `"${n}"`).join(', ');
@@ -137,23 +138,8 @@ export function installIfc(ctx) {
       ctx.setProject(np);
     }
     const p = ctx.project();
-    const previousTins = new Set([p.state.surface.tin, ...p.xtins.values()]);
     const res = applyIfcImport(p, r, { eg: Number($(inDlg, '[data-ifc-in-eg]').value), refs: !r.lx && $(inDlg, '[data-ifc-in-refs]').checked, file, ...(r.lx ? { label: t('lx.in.undo', { file }), from: null } : {}) });
-    const crsName = r.georef?.crs?.trim();
-    const epsg = crsName?.match(/^(?:EPSG\s*:\s*|urn:(?:x-)?ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]*\/)?(\d{3,6})(?=$|[\s(])/i);
-    if (res.kept || res.eg || res.updated.length) {
-      // mapped: a map conversion placed the file (not a CivilCraft file read back in its ground coordinates); IFC2x3's name-only georef is
-      // placed by CadCraft_Site; a LandXML file's lengths were
-      // converted to the project's unit (files-ui.js), so its basis is that unit, not the file's
-      const basis = r.lx ? { generation: p.documentGeneration, convertedUnit: footOf(p.state.units, p.state.crs, p.state.foot), coordinateSystem: r.lx.cs } : {
-        generation: p.documentGeneration, mapped: r.georef?.eastings !== undefined && !r.georef.local, convertedUnit: r.units === 'm' ? 'm' : r.foot,
-        geodeticDatum: r.georef?.geodeticDatum,
-        projection: r.georef?.projection, zone: r.georef?.zone,
-        coordinateSystem: crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null,
-      };
-      const sources = (p.tinVolumeSources ||= new WeakMap());
-      for (const tin of [p.state.surface.tin, ...p.xtins.values()]) if (tin && !previousTins.has(tin)) sources.set(tin, basis);
-    }
+    const cs = ifcCoordinateSystem(r);
     if (r.fresh) { p.undoStack = []; p.saved = p.version; }
     ctx.refresh(); ctx.fitAll();
     ctx.say((r.lx ? t('lx.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '' }) : t('ifc.in.done', { file, al: res.alignments.length, eg: res.eg ? t('ifc.in.done.eg') : '', refs: res.refs }))
@@ -163,10 +149,10 @@ export function installIfc(ctx) {
       + (res.same.length ? ' ' + t('ifc.in.same', { names: quoted(res.same) }) : '') + (res.egDiff ? ' ' + t('ifc.in.egdiff', { name: res.egDiff }) : '')
       + (res.graded.length ? ' ' + t('ifc.in.graded', { names: quoted(res.graded) }) : '') + (res.live.length ? ' ' + t('ifc.in.live', { names: quoted(res.live) }) : '') + (res.big?.length ? ' ' + t('ifc.in.big', { names: quoted(res.big) }) : '')
       + (res.alMoved.length ? ' ' + t('in.al.moved', { names: quoted(res.alMoved) }) : '') + (res.alProfiles.length ? ' ' + t('in.al.profile', { names: quoted(res.alProfiles) }) : '')   // option B: same-name alignments
-      + (res.alFull.length ? ' ' + t('in.al.full', { names: quoted(res.alFull), max: MAX_MORE_PROFILES }) : '') + (res.alSame.length ? ' ' + t('in.al.same', { names: quoted(res.alSame) }) : '')
+      + (res.alFull.length ? ' ' + t('in.al.full', { names: quoted(res.alFull), max: r.lx ? MAX_MORE_PROFILES : MAX_MIGRATED_ALTERNATES }) : '') + (res.alSame.length ? ' ' + t('in.al.same', { names: quoted(res.alSame) }) : '')
       + (r.georef?.crs ? ' ' + t('ifc.in.crs', { crs: r.georef.crs }) : ''));
     // the file's coordinate system is offered for the project, as LandXML open does
-    if (crsName) ctx.crsOffer?.({ name: crsName, epsgCode: epsg ? Number(epsg[1]) : null, ogcWktCode: null, desc: '', local: r.georef.local || null }, file, p);   // local: its ground system
+    if (cs) ctx.crsOffer?.({ ...cs, ogcWktCode: null, desc: '', local: r.georef.local || null }, file, p);   // local: its ground system
     else if (r.lx?.cs) ctx.crsOffer?.(r.lx.cs, file, p);   // only asks when the project has no system: another was refused (files-ui.js)
     pending = null;
   }

@@ -7,6 +7,7 @@
  */
 import { t } from './i18n.js';
 import { volumeText } from './units.js';
+import { refreshTinCatalog } from './tin-comparison.js';
 
 export function renderExtraSurfaces(host, project, say, openVolume = null, units = 'ft') {
   const list = project.extraList(), doc = host.ownerDocument, vols = project.volSurfaces?.() || [];   // MW.284: the volume surfaces are listed here too
@@ -32,10 +33,11 @@ export function renderExtraSurfaces(host, project, say, openVolume = null, units
     }),
     ...vols.map((m) => {   // MW.284: a volume surface = two surfaces compared; its numbers are worked out again whenever either changes
       const r = project.volCompare(m), show = el('input', { type: 'checkbox', checked: m.show !== false, onchange: () => project.setVolSurface(t('sv.undo.show'), m.id, { show: show.checked }) });
+      if (r?.why === 'incompatible') refreshTinCatalog(project);
       const row = el('div', { className: 'cv-xs-row' });
       row.setAttribute('data-xs', m.id); row.setAttribute('data-sv-surface', m.id);
       row.append(
-        el('div', {}, el('strong', {}, m.name), el('div', { className: 'cv-unit' }, r?.ok ? t('sv.row.info', { cut: volumeText(r.cut, units, 1), fill: volumeText(r.fill, units, 1) }) : t('sv.row.gone'))),
+        el('div', {}, el('strong', {}, m.name), el('div', { className: 'cv-unit' }, r?.ok ? t('sv.row.info', { cut: volumeText(r.cut, units, 1), fill: volumeText(r.fill, units, 1) }) : r?.message || t('sv.row.gone'))),
         el('label', { className: 'cv-check' }, show, ' ', t('sv.row.show')),
         el('div', { className: 'cv-links' },
           link(t('sv.row.open'), () => openVolume?.(m.id)),
