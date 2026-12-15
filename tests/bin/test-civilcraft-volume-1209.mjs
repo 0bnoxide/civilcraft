@@ -142,6 +142,7 @@ section('Grid traversal limits');
     [[0, 0.3701, 11000, 0.41 - 0.3701], 1100000],
     [[-0.41, 0, 0.41 - 0.3701, 11000], 1100000],
     [[0, 0.3901, 21000, 0.41 - 0.3901], 1050000],
+    [[0.0025, 0.009, 15000, 0.0201], 750000],
   ]) {
     const raised = grid(...box, 0.01), direct = grid(...box, 0.02);
     ok(raised.ok && raised.raised && raised.cell === direct.cell && !direct.raised && direct.cells === cells
@@ -151,10 +152,11 @@ section('Grid traversal limits');
   ok(aligned.ok && !aligned.raised && aligned.cells === 4000000 && near(aligned.fill, 400), 'an aligned one-row grid exactly at the limit retains its volume');
   for (const box of [
     [0.0025, 0, 40000, 0.01], [0, 0.0025, 0.01, 40000], [0.0025, 500000, 40000, 0.01],
+    [0.0025, 0.01, 15000, 0.0201], [0.01, 0.0025, 0.0201, 15000],
     [0.0025, 0, 40000, 0.0101], [0.0025, 0.0049, 40000, 0.0102], [0.0025, 0.006, 30000, 0.016],
   ]) {
     const r = grid(...box, 0.01);
-    ok(!r.ok && r.raised && r.why === 'narrow' && r.message.includes('Triangle prisms'), 'do not double the volume of a single row to meet the grid limit', [r.cell, r.cells, r.fill]);
+    ok(!r.ok && r.raised && r.why === 'narrow' && r.message.includes('Triangle prisms'), 'do not double the volume of a narrow strip to meet the grid limit', [r.cell, r.cells, r.fill]);
   }
   const missed = grid(0, 0.012, 21000, 0.015, 0.01);
   ok(!missed.ok && missed.raised && missed.why === 'empty' && missed.cells === 0, 'an enlarged grid that misses the strip cannot export zero');

@@ -286,12 +286,13 @@ function gridMethod(base, comp, region, cellIn, keep) {
     c *= 2; raised = true;
   }
   if (raised) {
-    // A single coarser row must represent two finer rows, both by width and by their actual centers.
-    const half = c / 2;
+    // On a narrow strip even both edges can land on cell centers. Each raised row must replace
+    // two finer rows, by width and center count. Include the same edge tolerance as Surface.locate.
     const tooNarrow = (lo, hi) => {
-      if (lo + c <= hi) return false;
-      const first = Math.ceil(lo / half - 0.5);
-      return Math.round((hi - lo) / half) < 2 || (first + 1.5) * half > hi;
+      if (hi - lo >= 2 * c) return false;
+      const rows = step => Math.floor((hi + 1e-9) / step + 0.5) - Math.ceil((lo - 1e-9) / step - 0.5);
+      const needed = 2 * Math.max(1, rows(c));
+      return Math.round((hi - lo) / (c / 2)) < needed || rows(c / 2) < needed;
     };
     if (tooNarrow(b.minX, b.maxX) || tooNarrow(b.minY, b.maxY)) {
       return { ok: false, why: 'narrow', cell: c, cells: 0, raised, message: t('sv.err.narrow') };
