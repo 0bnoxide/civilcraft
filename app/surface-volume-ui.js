@@ -25,7 +25,7 @@ export function createSurfaceVolume(ctx) {
   const P = () => ctx.project();
   const U = () => ctx.units();
   let dlg = null, fp = null, off = null, heard = null, editId = null, res = null, resBox = null;
-  let form = null;
+  let form = null, editTimer;
   const words = () => ({ eg: t('sv.eg'), fg: t('sv.fg') });
   const choices = () => P().volChoices(words());
   const nameOf = (key) => choices().find((c) => c.key === key)?.name || key;
@@ -46,9 +46,11 @@ export function createSurfaceVolume(ctx) {
     const shrink = pc(form.shrink, 99, 'shrink'), swell = pc(form.swell, 500, 'swell');
     return { rec: { base: form.base, comp: form.comp, ...(form.outline ? { outline: form.outline } : {}), method: form.method, ...(cell ? { cell } : {}), ...(shrink ? { shrink } : {}), ...(swell ? { swell } : {}) }, bad };
   }
-  function compute() {
+  function compute(editing = false) {
+    clearTimeout(editTimer);
     const { rec, bad } = recOf();
     if (bad.length) res = { ok: false, why: 'input', bad };
+    else if (editing) res = { ok: false, why: 'editing' };
     else if (!rec.comp || !rec.base) res = { ok: false, why: 'pick' };
     else if (rec.base === rec.comp) res = { ok: false, why: 'same' };
     else res = P().volCompare(rec);
@@ -88,13 +90,23 @@ export function createSurfaceVolume(ctx) {
   function field(id, key, ph) {
     const i = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', className: 'cv-input', id, ['data-sv-' + key]: '', placeholder: ph || '', 'aria-label': t('sv.f.' + key), style: 'width:7rem', value: form[key] });
     i.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); i.blur(); ctx.refocus?.(); } });
-    const sync = () => {
-      if (form[key] === i.value) return;
+    const owner = form;
+    const current = () => owner === form && heard === P() && dlg?.contains(i);
+    const commit = () => {
+      if (!current() || (form[key] === i.value && res?.why !== 'editing')) return;
       form[key] = i.value;
       refreshResult();
     };
-    i.addEventListener('input', sync);
-    i.addEventListener('change', sync);
+    i.addEventListener('input', () => {
+      if (!current()) return;
+      form[key] = i.value;
+      refreshResult(true);
+      // Only a committed blank requests automatic sizing. A replacement can pause between clearing and typing.
+      const draft = res;
+      if (draft.why === 'editing' && i.value.trim()) editTimer = setTimeout(() => { if (res === draft) commit(); }, 250);
+    });
+    i.addEventListener('change', commit);
+    i.addEventListener('blur', commit);   // change can be skipped after retyping the original value
     return i;
   }
   function renderResult() {
@@ -103,7 +115,7 @@ export function createSurfaceVolume(ctx) {
     if (res?.bad) {
       kids.push(el('p', { className: 'cv-note', 'data-sv-bad': res.bad.join(' ') }, t('sv.bad.' + res.bad[0])));
     } else if (!res || !res.ok) {
-      kids.push(el('p', { className: 'cv-note', 'data-sv-why': res?.why || '' }, res?.message || t('sv.err.' + (res?.why || 'pick'))));
+      if (res?.why !== 'editing') kids.push(el('p', { className: 'cv-note', 'data-sv-why': res?.why || '' }, res?.message || t('sv.err.' + (res?.why || 'pick'))));
     } else {
       const net = res.fill - res.cut;
       const dd = (cls, text) => el('dd', { [cls]: '' }, text);
@@ -128,7 +140,7 @@ export function createSurfaceVolume(ctx) {
     const keepBtn = dlg?.querySelector('[data-sv-keep]'), csvBtn = dlg?.querySelector('[data-sv-csv]'), upd = dlg?.querySelector('[data-sv-update]');
     for (const b of [keepBtn, csvBtn, upd]) if (b) b.disabled = !res?.ok;
   }
-  function refreshResult() { compute(); renderResult(); ctx.redraw(); }
+  function refreshResult(editing = false) { compute(editing); renderResult(); ctx.redraw(); }
   function keep() {
     if (!res?.ok) return;
     const { rec } = recOf();
@@ -209,12 +221,18 @@ export function createSurfaceVolume(ctx) {
       if (heard !== P()) hear();
       if (!dlg) return;
       if (editId && !P().volSurfaces().some((x) => x.id === editId)) editId = null;
+      if (res?.why === 'editing') return;   // the pending comparison will read the latest surfaces
       const ae = dlg.ownerDocument.activeElement;
       if (dlg.contains(ae) && ae.matches('input, select') && P().volSurfaceOf(form.base) && P().volSurfaceOf(form.comp)) refreshResult();
       else render();
     }) || null;
   }
-  function shut() { if (!dlg) return; fp?.destroy(); fp = null; off?.(); off = null; heard = null; dlg.remove(); dlg = null; resBox = null; editId = null; res = null; ctx.refocus?.(); ctx.redraw(); }
+  function shut() {
+    if (!dlg) return;
+    clearTimeout(editTimer);
+    if (res?.why === 'editing') form = null;   // reopening must not commit an interrupted edit
+    fp?.destroy(); fp = null; off?.(); off = null; heard = null; dlg.remove(); dlg = null; resBox = null; editId = null; res = null; ctx.refocus?.(); ctx.redraw();
+  }
   function command(c) {
     if (c !== 'surface-volume') return false;
     open();

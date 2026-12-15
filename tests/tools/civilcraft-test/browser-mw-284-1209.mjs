@@ -133,6 +133,20 @@ try {
     await page.fill(sel, valid); await page.press(sel, 'Enter');
     ok(await page.isEnabled('[data-sv-update]') && await page.isEnabled('[data-sv-csv]'), key + ' correction restores actions');
   }
+  const gridCell = '[data-sv-cell]';
+  await page.fill(gridCell, '0.5'); await page.press(gridCell, 'Enter');
+  await page.press(gridCell, 'Control+a'); await page.keyboard.press('Backspace');
+  const pending = () => E(() => {
+    const v = window.civilcraft.surfaceVolume;
+    return !v.result()?.ok && !v.csvText() && !document.querySelector('[data-sv-result]')
+      && ['keep', 'update', 'csv'].every((k) => document.querySelector('[data-sv-' + k + ']')?.disabled);
+  });
+  ok(await pending(), 'clearing the grid cell immediately withdraws the previous report');
+  await page.waitForTimeout(500);
+  ok(await pending(), 'a focused blank stays pending instead of drawing an automatic grid');
+  await page.keyboard.press('1');
+  await page.waitForFunction(() => window.civilcraft.surfaceVolume.result()?.cell === 1);
+  ok(await page.isEnabled('[data-sv-update]') && await page.isEnabled('[data-sv-csv]'), 'a stable cell size restores the comparison before blur');
   await pick('[data-sv-method]', 'prism');
   ok(await steps() === s0 + 1 && JSON.stringify(await state((p) => p.volSurfaces())) === JSON.stringify(vs), 'editing fields leaves the saved comparison and undo history intact');
 
@@ -154,7 +168,12 @@ try {
   console.log('\nSave and reopen, undo, a change in a surface');
   const saved = await state((p) => JSON.stringify(p.toJSON()));
   ok(/"volSurfaces"/.test(saved) && !/"vs1"[^}]*pieces/.test(saved), 'the file holds the definition');
+  await pick('[data-sv-method]', 'grid');
+  await page.fill(gridCell, '');
   await open(saved, 'mw284-b.civilcraft.json');
+  await E(() => window.civilcraft.surfaceVolume.open());
+  ok(await page.inputValue('[data-sv-method]') === 'prism', 'opening another project discards the interrupted grid edit');
+  await E(() => window.civilcraft.surfaceVolume.close());
   ok(await state((p) => p.volSurfaces().length) === 1, 'the volume surface is there after reopening');
   ok(await page.locator('[data-sv-surface]').count() === 1, 'and listed');
   const again = await state((p) => { const r = p.volResult(p.volSurfaces()[0].id); return [r.cut, r.fill]; });
