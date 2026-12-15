@@ -139,6 +139,21 @@ section('Tangencies at survey coordinates');
       ok(cross.ok && cross.points.length === 2 && cross.points[0].a < cross.points[1].a, 'a larger radius gives two answers at AZ ' + az, cross);
     }
   }
+  // The decimal displacements differ by -0.10 and +0.40. Projecting onto the diagonal halves each difference.
+  for (const [az, sign] of [[45, 1], [225, 1], [135, -1], [315, -1]]) {
+    for (const [y, radius, footX, footY] of [
+      [5500000.06, 0.07071067811865475, 5000000.10, 5500000.11],
+      [5500000.56, 0.282842712474619, 5000000.35, 5500000.36],
+    ]) {
+      const from = { x: 500000.01, y: sign * 1000000.02 }, centre = { x: 5000000.15, y: sign * y }, theta = parseBearing('AZ ' + az);
+      const solve = (r) => PC.bearingDistance(from, theta, centre, r);
+      const touch = solve(radius), cross = solve(radius + 2e-9);
+      ok(touch.ok && touch.tangent && touch.points.length === 1 && near(touch.points[0].x, footX) && near(touch.points[0].y, sign * footY), 'decimal tangent at AZ ' + az, touch);
+      const swapped = PC.bearingDistance(centre, theta, from, radius);
+      ok(swapped.ok && swapped.tangent && swapped.points.length === 1, 'swapping the two controls preserves tangency at AZ ' + az, swapped);
+      ok(solve(radius - 2e-9).why === 'miss' && cross.ok && cross.points.length === 2, 'nearby radii stay distinct at AZ ' + az, cross);
+    }
+  }
   const small = PC.bearingDistance({ x: 0, y: 5e8 }, parseBearing('AZ 180'), { x: 0, y: 1 }, 1e-8);
   ok(small.ok && small.points.length === 2 && near(small.points[0].y, 1.00000001) && near(small.points[1].y, 0.99999999), 'long southing keeps a short chord', small);
   const local = PC.bearingDistance({ x: 1, y: 5e8 }, 0, { x: 2, y: 5e8 }, 1e-8);

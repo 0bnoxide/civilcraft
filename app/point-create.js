@@ -70,8 +70,16 @@ export function bearingDistance(p1, t1, p2, r2) {
   // Exact multiples of 45° use integer direction ratios. Subtract before scaling to avoid cancellation.
   const octant = t1 % (Math.PI / 4) === 0;
   if (octant) { d.x = Math.round(d.x); d.y = Math.round(d.y); }
-  const scale = octant && d.x && d.y ? Math.SQRT1_2 : 1;
-  const along = (u.x * d.x + u.y * d.y) * scale, normal = (u.y * d.x - u.x * d.y) * scale;
+  const diagonal = octant && d.x !== 0 && d.y !== 0;
+  const scale = diagonal ? Math.SQRT1_2 : 1;
+  const along = (u.x * d.x + u.y * d.y) * scale;
+  let normal = u.y * d.x - u.x * d.y;
+  if (diagonal) {
+    // FastTwoSum(a, -b) restores the low bits of each displacement exposed by cancellation.
+    const tail = (a, b, diff) => Math.abs(a) >= Math.abs(b) ? (a - diff) - b : a - (diff + b);
+    normal += tail(p2.y, p1.y, u.y) * d.x - tail(p2.x, p1.x, u.x) * d.y;
+    normal *= scale;
+  }
   d.x *= scale; d.y *= scale;
   const perp = Math.abs(normal), gap = r2 - perp;
   // Project half an epsilon per coordinate onto the normal. Bearing conversion and wrapping each round by up to half an epsilon of a turn.
