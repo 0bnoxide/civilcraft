@@ -1,0 +1,311 @@
+#!/usr/bin/env node
+/* SPDX-License-Identifier: Apache-2.0 */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const root = path.resolve(import.meta.dirname, '../public_html');
+const app = path.join(root, 'assets/apps/civilcraft/dev');
+const json = (file) => JSON.parse(fs.readFileSync(path.join(app, file), 'utf8'));
+const { imports } = json('manifest.json');
+registerHooks({ resolve(spec, ctx, next) {
+  return imports[spec] ? { url: pathToFileURL(path.join(root, imports[spec])).href, shortCircuit: true } : next(spec, ctx);
+} });
+const mod = (file) => import(pathToFileURL(path.join(app, file)).href);
+const { parseCheckpointCsv, runRtkCheckpoints } = await mod('rtk-checkpoints.js');
+
+const header = 'Point,Easting,Northing,Elevation,Description';
+const reference = { horizontalCrs: 'EPSG:26912', xyUnit: 'm', zUnit: 'm', verticalDatum: 'level-A' };
+const directives = '# EPSG: 26912\n# xyUnit: m\n# zUnit: m\n# verticalDatum: level-A\n';
+
+test('literal axes, leading zeroes, quoted commas and physical line numbers survive', () => {
+  const r = parseCheckpointCsv('\uFEFF' + directives + '# noData: -9999\n' + header + '\r\n001,1,2,0,"two, ""words"""\r\n\n"A,B",0,-1,,check\r\n');
+  assert.deepEqual(r.diagnostics, []);
+  assert.deepEqual(r.reference, reference);
+  assert.equal(r.noData, -9999);
+  assert.deepEqual(r.rows.map(q => [q.id, q.easting, q.northing, q.observedZ, q.sourceLine]), [['001', 1, 2, 0, 7], ['A,B', 0, -1, null, 9]]);
+  for (const input of ['ID,Northing,Easting,Z\nA,2,1,0', 'Point,N,E,Z,D\nA,2,1,0,ok']) {
+    const q = parseCheckpointCsv(input).rows[0];
+    assert.deepEqual([q.easting, q.northing], [1, 2]);
+  }
+  assert.equal(parseCheckpointCsv('A,2,1,0,ok', 'PNEZD').rows[0].easting, 1);
+  assert.equal(parseCheckpointCsv('A,1,2,0,ok', 'PENZD').rows[0].easting, 1);
+});
+
+test('never guess, override headers or silently skip bad rows', () => {
+  for (const [input, code, line, format] of [
+    ['A,1,2,0,desc', 'header', 1],
+    ['bad,row\nA,2,1,0,ok', 'header', 1],
+    [header + '\nA,1,2,0,a', 'header', 1, 'PNEZD'],
+    ['Point,Easting (m),Northing (m),Elevation (m),Description\nA,1,2,3,cp', 'header', 1],
+    ['Point,Longitude,Latitude,Elevation,Description,Quality\nA,100,40,0,cp,FIX', 'header', 1],
+    ['Point,N,E,Z,N\nA,2,1,0,ok', 'header', 1],
+    ['# units: m\n# units: ft\n' + header, 'metadata', 2],
+    ['# unknown: m\n' + header, 'metadata', 1],
+    [header + '\nA,2,1,0,ok\n A ,2,1,0,ok', 'duplicate', 3],
+    [header + '\n ,2,1,0,ok', 'id', 2],
+    [header + '\nA,1,2,0', 'columns', 2],
+    [header + '\nA,1,2,0,ok,extra', 'columns', 2],
+    [header + '\nA,1,2,0,"oops', 'quoting', 2],
+    [header + '\nA,1,2,0,"ok"tail', 'quoting', 2],
+    [header + '\nA,1,2,0,b"ad', 'quoting', 2],
+    [header + '\nA,1,2,0,ok\n# units: m', 'metadata', 3],
+    ...['1e999', 'NaN', 'Infinity', '0x20', '1.2m'].map(z => [header + '\nA,1,2,' + z + ',ok', 'number', 2]),
+    [header + '\nA,,2,0,ok', 'number', 2],
+    [header + '\nA,1,Infinity,0,ok', 'number', 2],
+  ]) {
+    const r = parseCheckpointCsv(input, format);
+    assert.deepEqual(r.rows, [], input);
+    assert.equal(r.diagnostics[0]?.code, code, input);
+    assert.equal(r.diagnostics[0]?.sourceLine, line, input);
+  }
+});
+
+(await mod('i18n.js')).init({ strings: json('lang/en.json') });
+const { Project } = await mod('project.js');
+const { gridTin } = await mod('terrain.js');
+const { byCode, setCatalog, crsFromEntry } = await mod('crs.js');
+setCatalog(json('crs-db.json'));
+const crs = code => crsFromEntry(byCode(code));
+const flat = z => ({ pts: [[0, 0], [4, 0], [0, 4]].map(([x, y]) => ({ x, y, z })), faces: [[0, 1, 2]] });
+
+function site() {
+  const p = new Project();
+  const corners = [[0, -4, 1], [4, 0, -1], [0, 4, 1], [-4, 0, -1]].map(([x, y, z]) => ({ x, y, z }));
+  p.change('Synthetic ridge', s => {
+    s.units = 'm';
+    s.crs = crs(26912);
+    s.features = [
+      { id: 'f1', name: 'Diamond', closed: true, pts: corners, use: 'off', stroke: 0 },
+      { id: 'f2', name: 'Crest', closed: false, pts: [corners[0], corners[2]], use: 'off', stroke: 0 },
+    ];
+    s.terrains = [{ id: 'tn1', name: 'RTK ridge', on: false, features: ['f2'], boundary: 'f1', holes: [], points: [] }];
+  });
+  p.setTin('Different ground', { ...flat(9), sourceVertical: { verticalDatum: 'level-A' } });
+  return p;
+}
+
+const opts = { surfaceId: 'tn1', independenceConfirmed: true, checkpointReference: reference,
+  surfaceReference: { verticalDatum: 'level-A' }, csv: header + '\nA,0,0,0,ok' };
+const run = (p, patch = {}) => runRtkCheckpoints(p, { ...opts, ...patch });
+const blocked = (result, code) => {
+  assert.equal(result.report, null);
+  assert.equal(result.diagnostics[0]?.code, code);
+};
+const snapshot = p => {
+  const { saved, ...data } = p.toJSON();
+  return structuredClone([data, p.version, p.pointsVersion, p.dirty, p.undoStack.length, p.redoStack.length]);
+};
+
+// Synthetic acceptance site. Both sides of the crest obey z = 1 - |x| / 2 for |x| + |y| <= 4.
+const checks = ['A,-2,0,0,check', 'B,1,1,0.625,check', 'C,-1,1,0.25,check', 'D,3,0,0,check',
+  'OUT,3,2,0,check', 'BLANK,0,1,,check', 'MASK,0,-1,-9999,check'];
+const mixed = [header + ',Origin', ...checks.map(row => row + ',rtk'), 'DEM,1,0,8,check,raster', 'SELF,0,0,1,check,calculated'];
+
+test('four independent pairs out of nine on the named ridge, with no project, geometry or history changes', () => {
+  const p = site(), before = snapshot(p);
+  const input = { csv: mixed.join('\n'), noData: -9999, uncertainty: 15, uncertaintyUnit: 'mm', sourceResolution: 0.25, sourceResolutionUnit: 'm' };
+  const { report: r, diagnostics } = run(p, input);
+  assert.deepEqual(diagnostics, []);
+  assert.deepEqual(r.surface, { id: 'tn1', name: 'RTK ridge', sourceResolution: 0.25, sourceResolutionUnit: 'm' });
+  assert.deepEqual(r.reference, reference);
+  assert.deepEqual(r.rtk, { independenceConfirmed: true, uncertainty: 15, uncertaintyUnit: 'mm' });
+  assert.deepEqual(r.summary, { inputCount: 9, pairedCount: 4, bias: -3 / 32, rmse: Math.sqrt(21) / 16,
+    maxAbsError: 0.5, maxAbsErrorId: 'D', sampleStdDev: 0.3125 });
+  assert.deepEqual(r.rows.map(q => q.residual), [0, -0.125, 0.25, -0.5, null, null, null, null, null]);
+  assert.deepEqual(r.rows.map(q => q.status), ['paired', 'paired', 'paired', 'paired', 'outside', 'missing-z', 'no-data', 'not-independent', 'not-independent']);
+  assert.deepEqual(r.rows[0], { id: 'A', easting: -2, northing: 0, observedZ: 0, surfaceZ: 0, residual: 0, status: 'paired', sourceLine: 2 });
+  assert.equal(run(p, { surfaceId: 'eg' }).report.rows[0].surfaceZ, 9);
+  assert.equal(run(p).report.rows[0].surfaceZ, 1);
+  assert.deepEqual(snapshot(p), before);
+});
+
+test('masked hole, adjacent face and same-name extra surface are resolved from their IDs', () => {
+  const p = site(), grid = { c0: 0, r0: 0, step: 1, nx: 5, ny: 5, z: new Float64Array(25).fill(8) };
+  grid.z[12] = NaN;
+  const tin = gridTin(grid, { gt: [-2.5, 1, 0, 2.5, 0, -1] }, { fn: (x, y) => [x, y] });
+  const [surfaceId] = p.addExtraSurfaces('Grid', [{ name: 'RTK ridge', from: 'grid', ...tin }]);
+  const before = snapshot(p);
+  const r = run(p, { surfaceId, csv: header + '\nGAP,0.25,0.125,8,c\nIN,1.25,0.25,8,c' }).report;
+  assert.deepEqual(r.rows.map(q => [q.status, q.surfaceZ]), [['outside', null], ['paired', 8]]);
+  assert.equal(r.summary.pairedCount, 1);
+  assert.equal(r.summary.sampleStdDev, null);
+  assert.equal(r.summary.maxAbsError, 0);
+  assert.equal(r.summary.maxAbsErrorId, 'IN');
+  assert.deepEqual(snapshot(p), before);
+});
+
+test('no pairs leave statistics unavailable, and opposite errors cancel only in the mean', () => {
+  const p = site();
+  for (const csv of ['', header, [mixed[0], ...mixed.slice(5)].join('\n')]) {
+    const r = run(p, { csv, noData: -9999 }).report;
+    assert.deepEqual(r.summary, { inputCount: csv.includes('OUT') ? 5 : 0, pairedCount: 0, bias: null, rmse: null,
+      maxAbsError: null, maxAbsErrorId: null, sampleStdDev: null });
+  }
+  const control = run(p, { csv: header + '\nW,-1,0,0.5,c\nE,1,0,0.5,c' }).report;
+  assert.equal(control.summary.rmse, 0);
+  const shifted = run(p, { csv: header + '\nW,-0.75,0,0.5,c\nE,1.25,0,0.5,c' }).report;
+  assert.deepEqual(shifted.rows.map(r => r.residual), [0.125, -0.125]);
+  assert.deepEqual([shifted.summary.bias, shifted.summary.rmse, shifted.summary.maxAbsErrorId], [0, 0.125, 'W']);
+  assert.equal(run(p, { csv: header + '\nZ,0,0,-9999,c' }).report.summary.bias, 10000);
+});
+
+test('file and TIN declarations cannot be overridden, missing declarations are separately labeled', () => {
+  const p = site(), csv = directives + opts.csv;
+  const known = run(p, { surfaceId: 'eg', csv, checkpointReference: {}, surfaceReference: {} }).report;
+  assert.deepEqual(known.operatorDeclared, []);
+  assert.deepEqual(run(p, { csv, checkpointReference: {} }).report.operatorDeclared, ['surface.verticalDatum']);
+  assert.equal(run(p).report.operatorDeclared.includes('checkpoint.xyUnit'), true);
+  blocked(run(p, { surfaceId: 'eg', surfaceReference: { verticalDatum: 'ellipsoid-B' } }), 'conflict');
+  blocked(run(p, { csv: csv.replace('26912', '26913') }), 'conflict');
+  blocked(run(p, { csv: '# noData: -9999\n' + csv, noData: -1 }), 'conflict');
+  blocked(run(p, { checkpointReference: {}, csv: opts.csv }), 'missing');
+  blocked(run(p, { surfaceReference: {} }), 'missing');
+  blocked(run(p, { surfaceReference: { verticalDatum: 'unknown' } }), 'invalid');
+  blocked(run(p, { csv: header + '\nA,0,0,bad,z' }), 'number');
+  blocked(run(p, { uncertainty: 1 }), 'invalid');
+  blocked(run(p, { sourceResolution: -1, sourceResolutionUnit: 'm' }), 'invalid');
+});
+
+test('unconfirmed independence, mismatched spatial basis, unknown CRS and local transforms block before sampling', () => {
+  const p = site();
+  p.terrainBuilt = () => assert.fail('built an incompatible target');
+  for (const independenceConfirmed of [false, 'true', undefined]) blocked(run(p, { independenceConfirmed }), 'independence');
+  for (const [key, value] of Object.entries({ horizontalCrs: 'EPSG:26913', xyUnit: 'ft', zUnit: 'ftUS', verticalDatum: 'ellipsoid-B' })) {
+    blocked(run(p, { checkpointReference: { ...reference, [key]: value } }), 'conflict');
+  }
+  for (const patch of [{ local: true }, { frame: 'local-B' }, { axes: 'ws' }]) {
+    blocked(run(p, { checkpointReference: { ...reference, ...patch } }), 'frame');
+  }
+  p.state.crs = { ...crs(26912), local: { scale: 1, rotation: 0, from: [0, 0], to: [10, 10] } };
+  blocked(run(p), 'frame');
+  p.state.crs = { ...crs(26912), proj4: crs(26913).proj4 };
+  blocked(run(p), 'frame');
+  p.state.crs = null;
+  blocked(run(p), 'missing');
+  for (const horizontalCrs of ['EPSG:4326', 'EPSG:999999']) {
+    const both = { ...reference, horizontalCrs };
+    blocked(run(p, { checkpointReference: both, surfaceReference: both }), 'frame');
+  }
+});
+
+test('both foot definitions and both axes require exact matches, even when the numeric coordinates agree', () => {
+  for (const [code, unit, other] of [[2256, 'ft', 'ftUS'], [2227, 'ftUS', 'ft']]) {
+    const p = site();
+    Object.assign(p.state, { units: 'ft', foot: unit, crs: crs(code) });
+    const ref = { ...reference, horizontalCrs: 'EPSG:' + code, xyUnit: unit, zUnit: unit };
+    assert.equal(run(p, { checkpointReference: ref }).report.summary.bias, 1);
+    for (const key of ['xyUnit', 'zUnit']) blocked(run(p, { checkpointReference: { ...ref, [key]: other } }), 'conflict');
+    p.state.foot = other;
+    blocked(run(p, { checkpointReference: ref }), 'frame');
+  }
+});
+
+test('stale, rebuilding and unavailable targets never fall back to another surface', () => {
+  const p = site();
+  blocked(run(p, { surfaceId: 'sf404' }), 'unavailable');
+  blocked(run(p, { isCurrent: () => false }), 'stale');
+  const t = p.terrainBuilt(p.state.terrains[0]);
+  p.terrainBuilt = () => ({ ...t, rebuilding: true });
+  blocked(run(p), 'unavailable');
+  p.terrainBuilt = () => { p.version++; return t; };
+  blocked(run(p), 'stale');
+});
+
+test('import-time evidence from this document also constrains the selected TIN', () => {
+  const p = site(), tin = p.state.surface.tin;
+  for (const conflict of [{ linearUnit: 'USSurveyFoot' }, { convertedUnit: 'ft' },
+    { coordinateSystem: { epsgCode: 26913 } }, { coordinateSystem: { ground: true, epsgCode: 26912 } },
+    { coordinateSystem: { epsgCode: 26912, ogcWktCode: 'invalid' } }]) {
+    p.tinVolumeSources = new WeakMap([[tin, { generation: p.documentGeneration, ...conflict }]]);
+    blocked(run(p, { surfaceId: 'eg' }), 'frame');
+  }
+});
+
+const mesh = (p, pts, faces) => {
+  p.setTin('Synthetic mesh', { pts: pts.map(([x, y, z]) => ({ x, y, z })), faces });
+  return run(p, { surfaceId: 'eg', csv: header + '\nV,0,0,0,c\nMID,2,0,1,c\nEDGE,2,2,0,c' });
+};
+const tri = [[0, 0, 0], [4, 0, 2], [0, 4, 0]];
+const two = [[0, 1, 2], [3, 4, 5]];
+
+test('legal shared edges, vertices and a matching T-junction are covered', () => {
+  const p = site();
+  for (const result of [
+    mesh(p, [...tri, [4, 4, 2]], [[0, 1, 2], [3, 2, 1]]),
+    mesh(p, [...tri, [0, 0, 0], [4, 0, 2], [2, -2, 4]], two),
+    mesh(p, [...tri, [2, 0, 1], [3, -1, 2], [1, -1, 0]], two),
+  ]) {
+    assert.deepEqual(result.diagnostics, []);
+    assert.deepEqual(result.report.rows.map(row => row.surfaceZ), [0, 1, 1]);
+  }
+});
+
+test('refuse duplicate, contained and crossing triangles and conflicting seam heights in either order', () => {
+  for (const vertices of [
+    tri, [[0, 0, 1], [4, 0, 1], [0, 4, 1]], [[1, 1, 0], [2, 1, 0], [1, 2, 0]],
+    [[-1, 1, 0], [5, 1, 0], [2, 5, 0]], [[0, 0, 1], [4, 0, 2], [2, -2, 0]],
+    [[2, 0, 0], [3, -1, 0], [1, -1, 0]], [[0, 0, 1], [-1, 0, 0], [0, -1, 0]],
+  ]) {
+    for (const faces of [two, [...two].reverse()]) blocked(mesh(site(), [...tri, ...vertices], faces), 'mesh');
+  }
+});
+
+test('reject damaged faces and invalid source heights before coercion can turn them into zero', () => {
+  for (const face of [[0, 1, 1], [0, 1, 99], [0, 1, 3], [0, 1], [0, 1, 2, 3]]) {
+    blocked(mesh(site(), [...tri, [1, 0, 1]], [[0, 1, 2], face]), 'mesh');
+  }
+  for (const z of [NaN, Infinity, null, '0']) blocked(mesh(site(), [[0, 0, z], tri[1], tri[2]], [two[0]]), 'mesh');
+});
+
+test('non-finite samples and declared NoData stay excluded even if they coincide with a checkpoint', () => {
+  for (const value of [Infinity, -Infinity, NaN, -9999]) {
+    const p = site();
+    p.eg().surface.elevationAt = () => value;
+    const r = run(p, { surfaceId: 'eg', noData: -9999 }).report;
+    assert.equal(r.summary.pairedCount, 0);
+    assert.deepEqual([r.rows[0].status, r.rows[0].surfaceZ, r.rows[0].residual], ['no-surface', null, null]);
+  }
+});
+
+test('reopened ground coordinates cannot be treated as grid just by assigning an EPSG code', () => {
+  const p = site();
+  p.state.landXmlSource = { ground: { coordinateSystem: null, linearUnit: 'meter', fingerprint: null } };
+  const before = snapshot(p);
+  blocked(run(p, { surfaceId: 'eg' }), 'frame');
+  assert.deepEqual(snapshot(p), before);
+});
+
+test('unresolved rings and a rebuilding ground dependency cannot supply a terrain height', () => {
+  const p = site(), tn = p.state.terrains[0];
+  tn.holes.push('f404');
+  blocked(run(p), 'mesh');
+  tn.holes = [];
+  const built = p.terrainBuilt(tn);
+  tn.objects = [{ id: 'p1', kind: 'pad' }];
+  p.eg = () => ({ surface: built.surface, rebuilding: true });
+  p.terrainBuilt = () => assert.fail('used a stale derived terrain');
+  blocked(run(p), 'unavailable');
+});
+
+test('CSV NoData applies only to the observations, preserving a genuine zero on the ridge', () => {
+  const r = run(site(), { csv: '# noData: 0\n' + header + '\nA,-2,0,0.5,c\nB,1,1,0,c' }).report;
+  assert.deepEqual(r.rows.map(q => [q.status, q.residual]), [['paired', -0.5], ['no-data', null]]);
+});
+
+test('a nonzero value below floating point range cannot become a measured zero', () => {
+  blocked(run(site(), { csv: header + '\nA,0,0,-1e-999,c' }), 'number');
+  const valid = run(site(), { csv: header + '\nA,0e-999,0,0.0e2,  "a, b"' });
+  assert.equal(valid.report.summary.bias, 1);
+});
+
+test('a per-run projected grid may fill an absent CRS, without assigning it to the project', () => {
+  const p = site();
+  p.state.crs = null;
+  const r = run(p, { surfaceReference: reference }).report;
+  assert.ok(r.operatorDeclared.includes('surface.horizontalCrs'));
+  assert.equal(p.state.crs, null);
+});
