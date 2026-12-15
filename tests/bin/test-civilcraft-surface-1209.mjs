@@ -186,6 +186,71 @@ section('Untrusted data');
   ok(q.state.surface.edits.length === 1, 'a file with a bad edit opens, the bad one dropped');
 }
 
+section('Edited ground under a proposed surface');
+{
+  const p = new Project(), points = [];
+  for (let x = 0; x <= 120; x += 10) for (let y = 0; y <= 120; y += 10) {
+    points.push({ n: String(points.length + 1), x, y, z: x === 90 && y === 90 ? 140 : 100, d: 'GND' });
+  }
+  p.setPoints(points, 'survey');
+  const box = (a, b, c, d) => [{ x: a, y: b }, { x: c, y: b }, { x: c, y: d }, { x: a, y: d }];
+  p.change('Pad', (s) => {
+    s.surface.boundary = box(5, 5, 115, 115);
+    s.surface.breaklines.push({ name: 'Ridge', pts: [{ x: 80, y: 65, z: 106 }, { x: 110, y: 65, z: 106 }] });
+    s.pads.push({ id: 'pd1', name: 'Pad', pts: box(25, 25, 45, 45), z: 103, cut: 2, fill: 2 });
+    (s.parcels ||= []).push({ id: 'r1', name: 'Away from pad', pts: box(80, 80, 110, 110) });
+  });
+  const check = (q, what) => {
+    const eg = q.eg().surface, fg = q.graded().surface;
+    for (const [x, y, z] of [[105, 95, 115], [90, 90, 100], [95, 65, 106]]) {
+      const pair = [eg.elevationAt(x, y), fg?.elevationAt(x, y)];
+      ok(pair.every((h) => near(h, z)), what + ': both surfaces at ' + x + ',' + y + ' are ' + z, pair);
+    }
+    ok(fg && fg.elevationAt(2, 2) === null && fg.elevationAt(106, 14) === null, what + ': boundary and deleted area survive');
+    ok(near(eg.elevationAt(35, 35), 101) && near(fg?.elevationAt(35, 35), 103), what + ': the design replaces the edit inside it');
+    ok(q.eg().report.edits?.every((e) => e.state === 'applied'), what + ': the ground still reports the edits');
+    const v = q.volCompare({ base: 'eg', comp: 'fg', method: 'prism', outline: 'pcr1' });
+    ok(v.ok && near(v.cut, 0) && near(v.fill, 0), what + ': no false cut or fill outside the design', [v.cut, v.fill]);
+  };
+  const before = p.graded().surface;
+  p.change('Edit ground', (s) => {
+    s.surface.edits = [{ k: 'add', x: 105, y: 95, z: 115 }, { k: 'rm', x: 90, y: 90 },
+      { k: 'add', x: 35, y: 35, z: 101 }, { k: 'tri', pts: [{ x: 80, y: 10 }, { x: 110, y: 10 }, { x: 110, y: 40 }] }];
+  });
+  const groundData = ({ edits, boundary, breaklines, maxEdge }) => JSON.stringify([edits, boundary, breaklines, maxEdge]);
+  const authored = groundData(p.state.surface);
+  check(p, 'edit');
+  p.undo();
+  ok(near(before.elevationAt(90, 90), 140) && near(p.graded().surface.elevationAt(90, 90), 140), 'undo restores the original high survey point');
+  p.redo();
+  check(p, 'redo');
+  const first = p.volCompare({ base: 'eg', comp: 'fg' });
+  p.change('Lift pad', (s) => { s.pads[0].z = 105; });
+  const lifted = p.volCompare({ base: 'eg', comp: 'fg' });
+  ok(near(p.graded().surface.elevationAt(35, 35), 105) && lifted.fill > first.fill, 'a changed pad updates the proposal and comparison');
+  p.change('Invalid slope', (s) => { s.pads[0].fill = 0; });
+  ok(!p.graded().surface && p.volCompare({ base: 'eg', comp: 'fg' }).why === 'nosurface' && near(p.eg().surface.elevationAt(105, 95), 115),
+    'a failed rebuild leaves edited ground and no stale proposal or comparison');
+  p.undo(); p.undo();
+  p.change('Existing terrain', (s) => {
+    s.features.push({ id: 'f1', name: 'Platform', use: 'off', closed: true, pts: box(65, 25, 85, 45).map((pt) => ({ ...pt, z: 108 })) });
+    (s.terrains ||= []).push({ id: 'tn1', name: 'Existing', on: true, use: 'existing', features: ['f1'], boundary: 'f1', points: [], holes: [], objects: [] });
+  });
+  check(p, 'existing terrain');
+  ok(near(p.eg().surface.elevationAt(75, 35), 108) && near(p.graded().surface.elevationAt(75, 35), 108), 'the existing terrain still updates both surfaces');
+  check(reopen(p), 'reopen');
+  p.undo();
+  p.change('Corridor instead of pad', (s) => {
+    s.pads = [];
+    s.alignments.push({ id: 'a1', name: 'Road', start: 0, pis: [{ x: 25, y: 35, r: 0 }, { x: 65, y: 35, r: 0 }],
+      pvis: [{ sta: 0, z: 103, L: 0 }, { sta: 40, z: 103, L: 0 }],
+      corridor: { on: true, lane: 6, laneSlope: 0.02, shoulder: 2, shoulderSlope: 0.04, cut: 2, fill: 3, step: 5 } });
+  });
+  check(p, 'corridor');
+  ok(groundData(p.state.surface) === authored && p.points.length === points.length && p.points.some((q) => q.x === 90 && q.y === 90 && q.z === 140),
+    'rebuilds do not change the authored ground or survey');
+}
+
 // ------------------------------------------------------------------------------------------------ station and offset
 section('Station and offset input');
 if (!SO) ok(false, 'station-offset.js not found');

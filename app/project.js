@@ -61,7 +61,7 @@ import { cleanText, pointRow as readPointRow } from './project-rows.js';   // 0.
 import { buildSurface, surfaceFromFaces, pointInPoly } from './tin.js';
 import { gridSurface, METHODS as GRID_METHODS } from './gridding.js';   // 0.9 D9.6: choose the contouring method
 import { smoothContours, LEVELS as SMOOTH_LEVELS } from './contour-smooth.js';   // 0.9.1: contour smoothing (display.smooth 'light' | 'strong'; absent = none)
-import { buildEdited, cleanEdits, editTin } from './surface-edit.js';   // 0.13.1 s-2582: boundary and TIN edits kept in surface.edits
+import { buildEdited, cleanEdits, editedPoints, editTin } from './surface-edit.js';   // 0.13.1 s-2582: boundary and TIN edits kept in surface.edits
 import { buildGround } from './ground-surface.js';   // 0.8 SU.911: contour terrain (flat triangles fixed when surface.flatFix > 0)
 import { buildAlignment, TRANSITIONS, cleanEquations } from './alignment.js';
 import { buildProfile, sampleSurface } from './profile.js';
@@ -843,15 +843,26 @@ export class Project {
     })()));
   }
   /** 0.13 FX.845: the ground base the proposed surface is graded into: its points and breaklines and the triangulation (a ground that is a TIN, or brought from another file, is graded as its triangles' points). */
-  groundBase(eg) {
-    const s = this.state.surface, asTin = !!s.tin || (!this.egHasOwn() && !!this.refGroundId());   // 0.13 FX.803: a ground brought from another file is a TIN, like a LandXML ground
-    const build = (input) => buildSurface({ ...input, boundary: asTin ? null : s.boundary, maxEdge: asTin ? 0 : Number(s.maxEdge) || 0 });
-    return asTin ? { basePts: eg.toFaces().pts, baseBl: [], build } : { basePts: this.egPoints(), baseBl: this.egBreaklines(), build };
+  groundBase({ surface, report, layerPts, layerBl }) {
+    const s = this.state.surface, asTin = surface && (s.tin || (!this.egHasOwn() && this.refGroundId()));
+    // Grid methods keep edits in the file without applying them. Only replay active face edits on a new triangulation.
+    const edits = report?.edits && s.edits;
+    const faces = edits?.filter((e, i) => e.k !== 'add' && e.k !== 'rm' && report.edits[i].state === 'applied');
+    const build = (input) => {
+      const r = buildSurface({ ...input, boundary: asTin ? null : s.boundary, maxEdge: asTin ? 0 : Number(s.maxEdge) || 0 });
+      return faces?.length ? editTin(r, faces) : r;
+    };
+    if (layerPts) return { basePts: layerPts, baseBl: layerBl, build };
+    if (asTin) return { basePts: surface.toFaces().pts, baseBl: [], build };
+    const points = this.egPoints();
+    return { basePts: edits ? editedPoints(points, edits) : points, baseBl: this.egBreaklines(), build };
   }
   withExistingTerrains(r) {
     if (!this.existingTerrains().length) return r;
-    const base = r.surface ? this.groundBase(r.surface) : { basePts: this.egPoints(), baseBl: this.egBreaklines(), build: (input) => buildSurface({ ...input, boundary: this.state.surface.boundary, maxEdge: Number(this.state.surface.maxEdge) || 0 }) };
-    return this.layExistingTerrains(r, base.basePts, base.baseBl, base.build);
+    const { basePts, baseBl, build } = this.groundBase(r);
+    const layered = this.layExistingTerrains(r, basePts, baseBl, build);
+    if (r.report?.edits) layered.report.edits = r.report.edits;
+    return layered;
   }
   contours(surface = this.eg().surface, tag = 'eg') {
     const d = this.state.display;
@@ -1183,8 +1194,7 @@ export class Project {
     return this.memo('graded', this.surfaceDeps() + '|' + this.gradeDeps(), () => {
       const egR = this.eg(), eg = egR.surface, items = this.gradeItems();
       if (!eg || !items.length) return { surface: null, report: { notes: [], errors: [], items: [] }, regions: [], items: [] };
-      const gb = this.groundBase(eg), build = gb.build;
-      const basePts = egR.layerPts || gb.basePts, baseBl = egR.layerBl || gb.baseBl;   // 0.13 FX.845: with terrains added to the existing ground, graded against what that surface was built from
+      const { basePts, baseBl, build } = this.groundBase(egR);
       const r = gradedSurface(eg, basePts, baseBl, items, build);
       return markShown({ ...r, items: r.items.map((d, i) => ({ id: items[i].id, kind: items[i].kind, name: items[i].name, ...(items[i].alignment ? { alignment: items[i].alignment } : {}), problems: r.report.items[i].problems, region: r.regions[i], ...d })) });   // markShown: 0.12 #2167
     });

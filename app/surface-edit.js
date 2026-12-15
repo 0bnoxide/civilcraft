@@ -291,19 +291,25 @@ export function flipAt(S, x, y) {
 // ---------------------------------------------------------------------------------------------------- building
 const near = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) <= TOL;
 
-/** tin.js buildSurface with the edits applied (see the header for the order). */
-export function buildEdited(input, edits) {
-  const E = Array.isArray(edits) ? edits : [];
-  const state = E.map(() => ({ state: 'dormant', n: 0 }));
-  const points = (input.points || []).slice();
+/** Apply survey point edits before grading cuts out the points under each design. */
+export function editedPoints(input, E, state) {
+  const points = input.slice();
   // points taken out, points put in
   E.forEach((e, i) => {
     if (e.k !== 'rm') return;
     let n = 0;
-    for (let j = points.length - 1; j >= 0; j--) if (Math.hypot(points[j].x - e.x, points[j].y - e.y) <= TOL) { points.splice(j, 1); n++; }
-    if (n) state[i] = { state: 'applied', n };
+    for (let j = points.length - 1; j >= 0; j--) if (near(points[j], e)) { points.splice(j, 1); n++; }
+    if (n && state) state[i] = { state: 'applied', n };
   });
   E.forEach((e) => { if (e.k === 'add') points.push({ x: e.x, y: e.y, z: e.z }); });
+  return points;
+}
+
+/** tin.js buildSurface with the edits applied (see the header for the order). */
+export function buildEdited(input, edits) {
+  const E = Array.isArray(edits) ? edits : [];
+  const state = E.map(() => ({ state: 'dormant', n: 0 }));
+  const points = editedPoints(input.points || [], E, state);
   const r = buildSurface({ ...input, points });
   r.report.edits = state;
   if (!r.surface) return r;
