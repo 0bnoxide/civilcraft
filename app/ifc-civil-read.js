@@ -128,7 +128,6 @@ function mergeIfcProfiles(old, incoming, geometryKey) {
   const cleanName = (name) => cleanProfileName(name).trimEnd() || fallback;
   const nameKey = (name) => cleanName(name).toLowerCase();
   const sourceKey = (source) => source ? JSON.stringify([nameKey(source.name), source.primary]) : null;
-  const signature = (name, geometry) => JSON.stringify([nameKey(name), geometry]);
   const alignment = { ...old };
   let changed = false, full = false;
   if (old.moreProfiles?.length) {
@@ -144,8 +143,15 @@ function mergeIfcProfiles(old, incoming, geometryKey) {
     const source = { name: cleanName(p.name), primary: p.primary === true };
     return { source, key: sourceKey(source), pvis: p.pvis, geometry: profKey(p.pvis) };
   });
-  const exactNames = new Set(profiles.map((p) => signature(p.source.name, p.geometry)));
-  for (const { source, key, pvis, geometry } of profiles) {
+  const uniqueInFile = (name) => profiles.filter((p) => nameKey(p.source.name) === nameKey(name)).length === 1;
+  const namedAlternates = new Map(profiles.filter((p) => !p.source.primary && uniqueInFile(p.source.name)).map((p) => [p.source.name, p]));
+  // Reserve exact displayed names for the alternate rows that explicitly name them, even when their grades changed.
+  const reserved = new Map();
+  for (const p of alignment.profiles || []) {
+    if (namedAlternates.has(p.name)) reserved.set(p.id, namedAlternates.get(p.name));
+  }
+  for (const input of profiles) {
+    const { source, key, pvis, geometry } = input;
     if (source.primary && alignment.pvis.length < 2) {
       alignment.pvis = pvis;
       if (incoming.profName) alignment.profName = uniqueName(alignment, source.name, defaultName, activeId(alignment));
@@ -154,27 +160,38 @@ function mergeIfcProfiles(old, incoming, geometryKey) {
     }
     const others = alignment.profiles || [];
     const active = { name: alignment.profName, pvis: alignment.pvis, ifcSource: alignment.profIfcSource };
-    const matches = others.filter((p) => sourceKey(p.ifcSource) === key);
+    const named = others.find((p) => reserved.get(p.id) === input);
+    const available = others.filter((p) => !reserved.has(p.id));
+    const matches = available.filter((p) => sourceKey(p.ifcSource) === key);
+    const singleSource = profiles.filter((p) => p.key === key).length === 1;
     // A previous active grade can have the source name after a switch. Keep it when the IFC revision itself is active.
-    const canRevise = sourceKey(active.ifcSource) !== key && matches.length <= 1 && profiles.filter((p) => p.key === key).length === 1;
-    const sameNameInFile = profiles.filter((p) => nameKey(p.source.name) === nameKey(source.name));
-    const exact = sameNameInFile.length === 1 && others.find((p) => !p.ifcSource && p.name === source.name);
-    const target = canRevise ? matches[0] || exact : null;
-    // An entire IFC export can explicitly include the revision under its unique display name.
-    if (target && (nameKey(target.name) === nameKey(source.name) || !exactNames.has(signature(target.name, profKey(target.pvis))))) {
+    const canRevise = sourceKey(active.ifcSource) !== key && matches.length <= 1 && singleSource;
+    const legacy = uniqueInFile(source.name) && available.find((p) => !p.ifcSource && p.name === source.name);
+    const target = named || (canRevise ? matches[0] || legacy : null);
+    if (target) {
       if (profKey(target.pvis) !== geometry) {
-        others[others.indexOf(target)] = { ...target, pvis, ifcSource: source };
+        others[others.indexOf(target)] = { ...target, pvis, ifcSource: named?.ifcSource || source };
         changed = true;
       }
       continue;
     }
     if (source.primary && !alignment.profName && profKey(active.pvis) === geometry) continue;
-    if ([active, ...others].some((p) => (nameKey(p.name) === nameKey(source.name) || sourceKey(p.ifcSource) === key) && profKey(p.pvis) === geometry)) continue;
+    if ([active, ...available].some((p) => (nameKey(p.name) === nameKey(source.name) || sourceKey(p.ifcSource) === key) && profKey(p.pvis) === geometry)) continue;
     // A legacy project can already have this geometry under a suffixed name with no IFC source to match.
-    if (nameKey(active.name) === nameKey(source.name) && others.some((p) => !p.ifcSource && profKey(p.pvis) === geometry)) continue;
+    if (nameKey(active.name) === nameKey(source.name) && available.some((p) => !p.ifcSource && profKey(p.pvis) === geometry)) continue;
     if (!addProfile(alignment, { name: source.name, defaultName, base: pvis, maxProfiles: MAX_MIGRATED_ALTERNATES + 1 })) {
       full = true;
       continue;
+    }
+    // Transfer the source only after the new profile fits, preserving prior grades and their IDs.
+    if (singleSource) for (const [i, p] of others.entries()) {
+      if (sourceKey(p.ifcSource) !== key) continue;
+      const explicit = reserved.get(p.id);
+      if (!explicit && !source.primary) continue;
+      const previous = { ...p };
+      if (explicit) previous.ifcSource = explicit.source;
+      else delete previous.ifcSource;
+      others[i] = previous;
     }
     alignment.profiles.at(-1).ifcSource = source;
     if (sourceKey(alignment.profIfcSource) === key) delete alignment.profIfcSource;

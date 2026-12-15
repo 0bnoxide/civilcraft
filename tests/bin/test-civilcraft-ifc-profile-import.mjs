@@ -108,6 +108,89 @@ for (const schema of SCHEMAS) {
     assert.equal(align(p).profiles.filter((q) => q.pvis[0].z === 108).length, 1);
   });
 
+  const withRevision = () => {
+    const p = road('Grade', 101);
+    apply(p, exchange(road('Grade', 102), schema));
+    setColor(align(p), align(p).profiles[0].id, 'violet', def);
+    return reopen(p);
+  };
+  for (const capacity of [1, 31]) {
+    await test(schema + ' edits a displayed alternate in place with ' + capacity + ' saved alternates', () => {
+      let p = withRevision();
+      for (let i = 1; i < capacity; i++) {
+        addProfile(align(p), { name: 'Spare ' + i, base: pvis(200 + i), defaultName: def, maxProfiles: 32 });
+      }
+      p = reopen(p);
+      const before = structuredClone(align(p));
+      const source = reopen(p);
+      align(source).profiles[0].pvis = pvis(103);
+      const edited = exchange(source, schema);
+      assert.deepEqual(edited.alignments[0].pvis, pvis(101));
+      assert.deepEqual(edited.alignments[0].moreProfiles[0], { name: 'Grade 2', pvis: pvis(103) });
+      const result = apply(p, edited);
+      const after = structuredClone(before);
+      after.profiles[0].pvis = pvis(103);
+      assert.deepEqual(align(p), after);
+      assert.deepEqual(result.alFull, []);
+      assert.deepEqual(result.alProfiles, ['Test road']);
+      assert.equal(p.undoStack.length, 1);
+      p.undo(); assert.deepEqual(align(p), before);
+      p.redo(); assert.deepEqual(align(p), after);
+      assert.deepEqual(apply(p, edited).alSame, ['Test road']);
+      assert.equal(p.undoStack.length, 1);
+      if (capacity === 31) {
+        align(source).pvis = pvis(104);
+        const full = apply(p, exchange(source, schema));
+        assert.deepEqual(full.alFull, ['Test road']);
+        assert.deepEqual(align(p), after, 'a refused new primary leaves the display edit and its source intact');
+        assert.equal(p.undoStack.length, 1);
+      }
+
+      // The alternate still owns the original single-primary revision once it is the only grade in the file.
+      p = reopen(p);
+      assert.deepEqual(apply(p, exchange(road('Grade', 101), schema)).alProfiles, ['Test road']);
+      after.profiles[0].pvis = pvis(101);
+      assert.deepEqual(align(p), after);
+    });
+  }
+
+  await test(schema + ' separates an explicitly named alternate from the continuing primary revision', () => {
+    let p = withRevision();
+    const source = reopen(p);
+    const before = structuredClone(align(p));
+    const namedId = before.profiles[0].id;
+    let revisionId;
+    const seen = [];
+    for (const z of [103, 104, 105]) {
+      align(source).pvis = pvis(z);
+      const previous = structuredClone(align(p));
+      assert.deepEqual(apply(p, exchange(source, schema)).alProfiles, ['Test road']);
+      const after = structuredClone(align(p));
+      assert.deepEqual(after.pvis, pvis(101));
+      revisionId ||= after.profiles[1]?.id;
+      seen.push(after.profiles.map((q) => [q.id, q.name, q.pvis[0].z]));
+      assert.equal(p.undoStack.length, 1);
+      p.undo(); assert.deepEqual(align(p), previous);
+      p.redo(); assert.deepEqual(align(p), after);
+      p = reopen(p);
+    }
+    assert.ok(revisionId && revisionId !== namedId);
+    assert.deepEqual(seen, [103, 104, 105].map((z) => [[namedId, 'Grade 2', 102], [revisionId, 'Grade 3', z]]));
+    assert.equal(align(p).profiles[0].color, 'violet');
+    assert.equal(align(p).profiles.filter((q) => q.ifcSource?.primary && q.ifcSource?.name === 'Grade').length, 1);
+    assert.deepEqual(apply(p, exchange(p, schema)).alSame, ['Test road']);
+    assert.deepEqual(apply(p, exchange(road('Grade', 101), schema)).alProfiles, ['Test road']);
+    assert.deepEqual(align(p).profiles.map((q) => [q.id, q.pvis[0].z]), [[namedId, 102], [revisionId, 101]]);
+  });
+
+  await test(schema + ' a different single-primary identity cannot claim a displayed alternate', () => {
+    const p = withRevision();
+    const named = structuredClone(align(p).profiles[0]);
+    assert.deepEqual(apply(p, exchange(road('Grade 2', 107), schema)).alProfiles, ['Test road']);
+    assert.deepEqual(align(p).profiles[0], named);
+    assert.deepEqual(align(p).profiles.slice(1).map((q) => [q.name, q.pvis[0].z]), [['Grade 2 2', 107]]);
+  });
+
   await test(schema + ' 31 alternates round trip and remain editable at capacity', () => {
     const saved = road('Base', 100);
     align(saved).moreProfiles = Array.from({ length: 20 }, (_, i) => ({ name: 'Legacy ' + i, pvis: pvis(200 + i) }));
@@ -141,6 +224,27 @@ for (const schema of SCHEMAS) {
     assert.ok(overflow.notes.some((note) => note.includes('31') && note.includes('Test road')));
   });
 }
+
+await test('an older duplicate primary source keeps its saved grades and gains a single new owner', () => {
+  const schema = 'IFC4X3_ADD2';
+  const p = road('Grade', 101);
+  const source = { name: 'Grade', primary: true };
+  for (const [name, z] of [['Grade 2', 102], ['Grade 3', 103], ['Grade 4', 104]]) {
+    add(align(p), name, z);
+    align(p).profiles.at(-1).ifcSource = { ...source };
+  }
+  const before = align(p).profiles.map((q) => [q.id, q.pvis]);
+  const file = road('Grade', 105);
+  add(align(file), 'Grade 2', 102);
+  const saved = reopen(p);
+  assert.deepEqual(apply(saved, exchange(file, schema)).alProfiles, ['Test road']);
+  const owner = align(saved).profiles.at(-1);
+  assert.deepEqual(align(saved).profiles.filter((q) => q.ifcSource?.primary), [owner]);
+  align(file).pvis = pvis(106);
+  assert.deepEqual(apply(saved, exchange(file, schema)).alProfiles, ['Test road']);
+  assert.deepEqual(align(saved).profiles.slice(0, -1).map((q) => [q.id, q.pvis]), before);
+  assert.deepEqual(align(saved).profiles.at(-1), { ...owner, pvis: pvis(106) });
+});
 
 await test('one exact legacy name remains a revision target across IFC editions', () => {
   let p = road('Base', 100);
