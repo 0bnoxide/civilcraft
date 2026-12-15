@@ -29,9 +29,9 @@ async page => {
     check(await control('download').isDisabled(), 'Stale export');
     check(!await control('result').textContent(), 'Stale report');
   };
-  const read = async code => {
-    const csv = '# EPSG: ' + code + '\n# units: m\n# verticalDatum: level-A\n# noData: 0\n' +
-      'Point,Easting,Northing,Elevation\nA,1,1,0.5\nB,2,1,0\nOUT,4,4,1';
+  const observations = '# noData: 0\nPoint,Easting,Northing,Elevation\nA,1,1,0.5\nB,2,1,0\nOUT,4,4,1';
+  const read = async (code, body = observations) => {
+    const csv = '# EPSG: ' + code + '\n# units: m\n# verticalDatum: level-A\n' + body;
     await control('file').setInputFiles({ name: 'synthetic.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await page.waitForFunction(() => !document.querySelector('#cv-rtk-independent').disabled);
     await stale();
@@ -42,14 +42,18 @@ async page => {
     await control('independent').check();
     await control('run').click();
   };
+  const downloadCsv = async () => {
+    const [download] = await Promise.all([page.waitForEvent('download'), control('download').click()]);
+    const chunks = [];
+    for await (const part of await download.createReadStream()) chunks.push(part);
+    return Buffer.concat(chunks).toString('utf8');
+  };
   await page.getByRole('button', { name: 'Surface preflight', exact: true }).click();
   await page.locator('[data-rtk-open]').click();
   await control('target').selectOption(ids[0]);
   await read(26912);
   await run();
-  const [download] = await Promise.all([page.waitForEvent('download'), control('download').click()]);
-  let csv = '';
-  for await (const part of await download.createReadStream()) csv += part.toString('utf8');
+  const csv = await downloadCsv();
   check(csv.includes('A,1,1,0.5,0,-0.5,paired,6,' + ids[0] + ','), 'Zero surface or signed residual lost');
   check(csv.includes('B,2,1,0,,,no-data,7,') && csv.includes('OUT,4,4,1,,,outside,8,'), 'Exclusions lost');
   check(csv.includes(',3,1,-0.5,0.5,0.5,A,,surface.verticalDatum\r\n'), 'Wrong summary or provenance');
@@ -58,6 +62,32 @@ async page => {
   await run();
   check((await control('result').textContent()).includes('4.5'), 'Wrong same-name TIN');
   check(!await control('result').locator('em').count(), 'Parsed input as markup');
+  check(await control('noData').isDisabled() && await control('noData').inputValue() === '0', 'Lost file-only NoData');
+  await read(26912, "Point,E,N,Z,Origin\n=1+1,1,1,1,rtk\n'=1+1,2,1,2,rtk\nSELF,1,1,3,calculated");
+  await page.locator('[data-rtk-dialog] summary').click();
+  await control('noData').fill('0');
+  await run();
+  await control('target').selectOption(ids[0]);
+  await stale();
+  check(await control('noData').inputValue() === '', 'Shared NoData carried to another TIN');
+  await control('uncertaintyUnit').selectOption('mm');
+  await control('uncertainty').fill('1e-400');
+  await run();
+  check(await control('download').isDisabled() && await control('message').isVisible(), 'Underflow accepted as zero');
+  await control('uncertainty').fill('0');
+  await run();
+  const mixed = await downloadCsv();
+  check(mixed.includes('run_rtk_independence_confirmed') && mixed.includes(',not-independent,'), 'Run-level column or exclusion lost');
+  check((await control('independent').locator('..').textContent()).includes('this run'), 'Run-level confirmation unclear');
+  check(mixed.includes("checkpoint,'=1+1,1,1,1,0,-1,paired,") && mixed.includes("checkpoint,''=1+1,2,1,2,0,-2,paired,"), 'IDs or valid zero surface lost');
+  check(mixed.includes(",true,0,mm,3,2,-1.5,") && mixed.includes(",2,''=1+1,"), 'Zero uncertainty or maximum ID lost');
+  const manyRows = 'Point,E,N,Z\n' + Array.from({ length: 20_001 }, (_, i) => i + ',1,1,0').join('\n');
+  for (const [buffer, limit] of [[Buffer.alloc(4 * 1024 * 1024 + 1, 32), '4 MiB'], [Buffer.from(manyRows), '20,000']]) {
+    await control('file').setInputFiles({ name: 'oversize.csv', mimeType: 'text/csv', buffer });
+    await page.locator('#cv-rtk-message.is-error').waitFor();
+    await stale();
+    check(await control('independent').isDisabled() && (await control('message').textContent()).includes(limit), 'Missing limit ' + limit);
+  }
   await read(26913);
   await run();
   await stale();

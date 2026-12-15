@@ -6,7 +6,7 @@ import { test } from 'node:test';
 const app = process.env.CC_DEVSHELL ? '../public_html/assets/apps/civilcraft/dev/' : '../../app/';
 const { rtkCheckpointCsv } = await import(app + 'rtk-checkpoint-csv.js');
 
-const header = 'record_type,checkpoint_id,easting,northing,observed_z,surface_z,residual_surface_minus_observed,status,source_line,surface_id,surface_name,horizontal_crs,xy_unit,z_unit,vertical_datum,source_resolution,source_resolution_unit,rtk_independence_confirmed,rtk_uncertainty,rtk_uncertainty_unit,input_count,paired_count,bias,rmse,max_abs_error,max_abs_error_id,sample_std_dev,operator_declared';
+const header = 'record_type,checkpoint_id,easting,northing,observed_z,surface_z,residual_surface_minus_observed,status,source_line,surface_id,surface_name,horizontal_crs,xy_unit,z_unit,vertical_datum,source_resolution,source_resolution_unit,run_rtk_independence_confirmed,rtk_uncertainty,rtk_uncertainty_unit,input_count,paired_count,bias,rmse,max_abs_error,max_abs_error_id,sample_std_dev,operator_declared';
 
 // Synthetic ridge z = 1 - |x| / 2. Only A-D pair. The serializer must use the supplied report.
 const ridge = {
@@ -28,13 +28,14 @@ const ridge = {
 test('keeps every checkpoint and status, signed numbers and full precision in one table', () => {
   const before = structuredClone(ridge);
   const csv = rtkCheckpointCsv(ridge);
-  const tail = 'tn1,RTK ridge,local-A,m,m,level-A,0.25,m,true,15,mm,6,4,-0.09375,0.28641098093474,0.5,D,0.3125,surface.verticalDatum|checkpoint.horizontalCrs';
+  const maxTail = 'tn1,RTK ridge,local-A,m,m,level-A,0.25,m,true,15,mm,6,4,-0.09375,0.28641098093474,0.5,D,0.3125,surface.verticalDatum|checkpoint.horizontalCrs';
+  const tail = maxTail.replace(',D,', ',,');
   assert.deepEqual(csv.split('\r\n'), [
     header,
     'checkpoint,A,-2,0,0,0,0,paired,2,' + tail,
     'checkpoint,B,1,1,0.625,0.5,-0.125,paired,3,' + tail,
     'checkpoint,C,-1,1,0.25,0.5,0.25,paired,4,' + tail,
-    'checkpoint,D,3,0,0,-0.5,-0.5,paired,5,' + tail,
+    'checkpoint,D,3,0,0,-0.5,-0.5,paired,5,' + maxTail,
     'checkpoint,OUT,3,2,0,,,outside,6,' + tail,
     'checkpoint,BLANK,0,1,,,,missing-z,7,' + tail,
     '',
@@ -105,4 +106,32 @@ test('operator declarations survive even without rows and receive the same text 
     assert.equal(record.length, 28);
     assert.equal(record[27], expected);
   }
+});
+
+test('one leading escape is reversible for formula-like IDs, literal apostrophes and the maximum ID', () => {
+  const ids = ['=1+1', "'=1+1", "''=1+1", "'plain", "'", '＋1', '  @A', '001'];
+  const rows = ids.map((id, i) => ({ ...ridge.rows[0], id, sourceLine: i + 2 }));
+  for (const maxAbsErrorId of ids) {
+    const summary = { ...ridge.summary, inputCount: rows.length, pairedCount: rows.length, maxAbsErrorId };
+    const records = rtkCheckpointCsv({ ...ridge, rows, summary }).split('\r\n').slice(1, -1).map(s => s.split(','));
+    const decode = text => text.replace(/^'/, '');
+    assert.deepEqual(records.map(r => decode(r[1])), ids);
+    assert.deepEqual(records.map(r => r[25]).filter(Boolean), [records[ids.indexOf(maxAbsErrorId)][1]]);
+    assert.ok(records.every(r => !/^\s*[=+\-@＝＋－＠]/.test(r[1])));
+  }
+});
+
+test('an 8192-character maximum ID is preserved once in the maximum column without dropping any rows', () => {
+  const maxAbsErrorId = '=' + 'x'.repeat(8191);
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ ...ridge.rows[0], id: i === 998 ? maxAbsErrorId : 'P' + i, sourceLine: i + 2 }));
+  const summary = { ...ridge.summary, inputCount: 1000, pairedCount: 1000, maxAbsErrorId };
+  const csv = rtkCheckpointCsv({ ...ridge, rows, summary });
+  assert.ok(Buffer.byteLength(csv) < 300000);
+  assert.equal(csv.split('\r\n').length, 1002);
+  assert.equal(csv.split("'" + maxAbsErrorId).length, 3);
+});
+
+test('refuses a complete export over 16 MiB measured in UTF-8 bytes', () => {
+  const rows = Array(1000).fill(ridge.rows[0]);
+  assert.throws(() => rtkCheckpointCsv({ ...ridge, rows, surface: { name: '水'.repeat(6000) } }), RangeError);
 });

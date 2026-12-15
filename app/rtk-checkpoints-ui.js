@@ -118,6 +118,7 @@ export function openRtkCheckpoints(ctx) {
     fillReference('surface', { horizontalCrs: crs?.code, xyUnit: unit, zUnit: unit,
       verticalDatum: v?.verticalDatum || v?.verticalCoordinateSystemName });
     resolution.amount.value = resolution.unit.value = '';
+    if (!noData.disabled) noData.value = '';
     independent.checked = false;
     clear();
     if (inputFile && !payload) read();
@@ -134,6 +135,7 @@ export function openRtkCheckpoints(ctx) {
     fillReference('checkpoint');
     clear();
     if (!inputFile || !current()) return;
+    if (inputFile.size > 4 * 1024 * 1024) return show(tr('error.fileSize'), true);
     const active = () => token === request && owner === selected && current() && inputFile === file.files[0];
     show(tr('loading'));
     try {
@@ -141,6 +143,7 @@ export function openRtkCheckpoints(ctx) {
       if (!active()) return;
       const parsed = core.parseCheckpointCsv(csv, format.value);
       if (parsed.diagnostics.length) return diagnostic(parsed.diagnostics[0]);
+      if (parsed.rows.length > 20_000) return show(tr('error.rowCount'), true);
       payload = { csv, format: format.value, compare: core.runRtkCheckpoints };
       fillReference('checkpoint', parsed.reference);
       noData.value = parsed.noData ?? '';
@@ -153,7 +156,11 @@ export function openRtkCheckpoints(ctx) {
     }
   }
   const declared = side => Object.fromEntries(keys.filter(k => !refs[side][k].disabled).map(k => [k, refs[side][k].value.trim()]));
-  const number = control => control.value === '' ? null : control.valueAsNumber;
+  function number(control) {
+    if (control.value === '') return null;
+    const n = control.valueAsNumber;
+    return n === 0 && /[1-9]/.test(control.value.split(/[eE]/)[0]) ? NaN : n;
+  }
   function compare(event) {
     event.preventDefault();
     clear();
@@ -188,7 +195,13 @@ export function openRtkCheckpoints(ctx) {
   save.addEventListener('click', () => {
     if (!current() || !report || !independent.checked || target.value !== report.surface.id ||
         inputFile !== file.files[0] || format.value !== payload.format) return clear();
-    download(rtkCheckpointCsv(report), 'rtk-checkpoints.csv', 'text/csv;charset=utf-8');
+    try {
+      download(rtkCheckpointCsv(report), 'rtk-checkpoints.csv', 'text/csv;charset=utf-8');
+    } catch (error) {
+      save.disabled = error instanceof RangeError;
+      show(tr(save.disabled ? 'error.exportSize' : 'error.download'), true);
+      message.scrollIntoView({ block: 'nearest' });
+    }
   });
   window.addEventListener('cc-addon-model-changed', current);
   dlg.addEventListener('close', () => {
