@@ -677,13 +677,14 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
       for (const pa of kids(pr, 'ProfAlign')) {
         const pvis = [];
         for (const c of pa.children) {
-          const v = nums(textOf(c));
-          if (c.name === 'PVI' && v.length >= 2) pvis.push({ sta: v[0], z: v[1], L: 0 });
-          else if (c.name === 'ParaCurve' && v.length >= 2) pvis.push({ sta: v[0], z: v[1], L: Number(c.attrs.length) || 0 });
-          else if (c.name === 'CircCurve' && v.length >= 2 && Number(c.attrs.radius) > 0) pvis.push({ sta: v[0], z: v[1], L: 0, R: Number(c.attrs.radius) });   // 0.11 FX.366
-          else if (c.name === 'CircCurve' || c.name === 'UnsymParaCurve') note(t('lx.vc.other')), v.length >= 2 && pvis.push({ sta: v[0], z: v[1], L: 0 });
+          const v = nums(textOf(c)), usable = Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          if (c.name === 'PVI' && usable) pvis.push({ sta: v[0], z: v[1], L: 0 });
+          else if (c.name === 'ParaCurve' && usable) pvis.push({ sta: v[0], z: v[1], L: Number(c.attrs.length) || 0 });
+          else if (c.name === 'CircCurve' && usable && Number(c.attrs.radius) > 0) pvis.push({ sta: v[0], z: v[1], L: 0, R: Number(c.attrs.radius) });   // 0.11 FX.366
+          else if (c.name === 'CircCurve' || c.name === 'UnsymParaCurve') note(t('lx.vc.other')), usable && pvis.push({ sta: v[0], z: v[1], L: 0 });
         }
         if (pvis.length >= 2) rec.profiles.push({ name: pa.attrs.name || t('lx.def.profile'), pvis });
+        else (rec.omittedProfileNames ||= []).push(pa.attrs.name || null);
       }
       for (const ps of kids(pr, 'ProfSurf')) {
         const v = nums(textOf(kid(ps, 'PntList2D'))), pts = [];
@@ -691,6 +692,7 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
         if (pts.length) rec.surfProfiles.push({ name: ps.attrs.name || t('lx.def.surface'), pts });
       }
     }
+    if (rec.omittedProfileNames?.length) note(t('in.al.profile.incomplete', { name }));
     out.alignments.push(rec);
   }
   out.networks = [];

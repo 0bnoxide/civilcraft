@@ -748,3 +748,138 @@ test('an incomplete or ambiguous batch cannot reassign an unlisted source revisi
   ctx.project.undo();
   assert.deepEqual(current(), before);
 });
+
+async function profileParserFixture() {
+  const h = crossFormatProfiles();
+  addProfile(h.current(), { name: 'Crown', base: h.pvis(120), defaultName: t('prof.default') });
+  assert.deepEqual((await h.importFile('IFC4X3_ADD2', h.road(102))).alProfiles, ['CL']);
+  h.ctx.project = nativeCopy(h.ctx.project);
+  assert.deepEqual(h.grades(), [101, ['p2', 'Crown', 120], ['p3', 'Grade 2', 102]]);
+  return h;
+}
+
+function editIfcProfileTable(text, edit) {
+  const revised = text.replace(/('MoreProfiles',\$,IFCTEXT\(')([^']*)('\))/, (_, head, table, tail) => head + edit(JSON.parse(table)) + tail);
+  assert.notEqual(revised, text, 'changed the profile table in the STEP bytes');
+  return revised;
+}
+
+
+function withoutIfcVerticalSegments(text, name) {
+  const lines = text.split(/\r?\n/);
+  const vertical = lines.find((line) => line.includes('=IFCALIGNMENTVERTICAL(') && line.includes("'" + name + "'"));
+  assert.ok(vertical, 'the writer emitted the named vertical layout');
+  const id = vertical.slice(0, vertical.indexOf('='));
+  const link = lines.find((line) => line.includes('=IFCRELNESTS(') && line.includes(',' + id + ',('));
+  assert.ok(link, 'the writer linked the layout to its segment geometry');
+  return text.replace(link, '');
+}
+function importIfcText(project, text) {
+  const r = readCivilIfc(new TextEncoder().encode(text), { units: 'm' });
+  const res = applyIfcImport(project, r, { refs: false, file: 'partial.ifc' });
+  return { d: { r, notes: [] }, res };
+}
+
+function assertPartialProfile(d, names) {
+  assert.deepEqual(d.r.alignments[0].omittedProfileNames, names);
+  assert.equal([...d.notes, ...d.r.notes].filter((n) => n === t('in.al.profile.incomplete', { name: 'CL' })).length, 1);
+}
+
+for (const format of profileFormats) {
+  test(format + ' short profile protects the saved revision through import, reopen and replay', async () => {
+    const { ctx, current, road, importFile, openLandXml } = await profileParserFixture();
+    const before = structuredClone(current());
+    const shortened = format === 'LandXML'
+      ? (await checkGradeExports(ctx, exchangeGrades(before))).map((xml, i) => {
+        const unusable = i ? '<PVI>100 invalid</PVI>' : '';
+        const text = xml.replace(/<ProfAlign name="Grade 2">[\s\S]*?<\/ProfAlign>/,
+          '<ProfAlign name="Grade 2"><PVI>0 102</PVI>' + unusable + '</ProfAlign>');
+        assert.notEqual(text, xml, 'shortened the grade in the exported XML');
+        return text;
+      })
+      : [editIfcProfileTable(writeCivilIfc(civilIfcModel(ctx.project), { schema: format }).text, (rows) => {
+        rows.find((p) => p.name === 'Grade 2').pvis = [[0, 102, 0], ['invalid', 103, 0]];
+        return JSON.stringify(rows);
+      })];
+    const read = (text) => format === 'LandXML' ? openLandXml(text) : importIfcText(ctx.project, text);
+    for (const text of shortened) {
+      for (let replay = 0; replay < 2; replay++) {
+        const { d, res } = await read(text);
+        assert.equal(current().profiles[1].pvis[0].z, 102, 'short geometry must not revert the saved alternate to 101');
+        assert.deepEqual(current(), before);
+        assert.equal(ctx.project.undoStack.length, 0);
+        assert.deepEqual(res.alSame, ['CL']);
+        assertPartialProfile(d, ['Grade 2']);
+        ctx.project = nativeCopy(ctx.project);
+      }
+    }
+    assert.deepEqual((await importFile(format, road(101))).alProfiles, ['CL']);
+    assert.equal(current().profiles[1].id, before.profiles[1].id);
+    assert.equal(current().profiles[1].pvis[0].z, 101, 'a complete single-primary file can still intentionally revert the alternate');
+    assert.deepEqual(current().profiles[0], before.profiles[0]);
+    ctx.project.undo();
+    assert.deepEqual(current(), before);
+    ctx.project.redo();
+    assert.equal(current().profiles[1].pvis[0].z, 101);
+  });
+}
+
+test('an unreadable IFC profile table prevents an inferred revert', async () => {
+  const { ctx, current } = await profileParserFixture();
+  const before = structuredClone(current());
+  const text = editIfcProfileTable(writeCivilIfc(civilIfcModel(ctx.project), { schema: 'IFC4' }).text, () => '[broken');
+  const { d, res } = importIfcText(ctx.project, text);
+  assert.equal(current().profiles[1].pvis[0].z, 102);
+  assert.deepEqual(current(), before);
+  assert.equal(ctx.project.undoStack.length, 0);
+  assert.deepEqual(res.alSame, ['CL']);
+  assertPartialProfile(d, [null]);
+});
+
+test('a discarded named vertical child in layout-only IFC 4.3 protects the saved revision', async () => {
+  const { ctx, current } = await profileParserFixture();
+  const before = structuredClone(current());
+  const { text } = writeCivilIfc(civilIfcModel(ctx.project), { schema: 'IFC4X3_ADD2' });
+  const shortened = withoutIfcVerticalSegments(text.replace("'MoreProfiles'", "'NotTheProfileTable'"), 'Grade 2');
+  const { d, res } = importIfcText(ctx.project, shortened);
+  assert.equal(current().profiles[1].pvis[0].z, 102);
+  assert.deepEqual(current(), before);
+  assert.equal(ctx.project.undoStack.length, 0);
+  assert.deepEqual(res.alSame, ['CL']);
+  assertPartialProfile(d, ['Grade 2']);
+});
+
+test('a skipped unnamed LandXML profile makes a retained alternate label ambiguous', async () => {
+  const { ctx, alignment, current, pvis, fill, openLandXml } = await profileParserFixture();
+  fill('LandXML');
+  const before = structuredClone(current()), source = nativeCopy(ctx.project);
+  alignment(source).profiles[1].pvis = pvis(107);
+  const xml = landXmlOf(source).replace('</Profile>', '<ProfAlign><PVI>0 130</PVI></ProfAlign></Profile>');
+  const { d, res } = await openLandXml(xml);
+  assert.equal(current().profiles[1].pvis[0].z, 102);
+  assert.deepEqual(current(), before);
+  assert.equal(ctx.project.undoStack.length, 0);
+  assert.deepEqual(res.alFull, ['CL']);
+  assertPartialProfile(d, [null]);
+});
+
+for (const schema of ['IFC4', 'IFC4X3_ADD2']) {
+  test(schema + ' discarded primary declaration still protects a same-label alternate', async () => {
+    const { ctx, alignment, current, pvis, fill } = await profileParserFixture();
+    fill(schema);
+    const before = structuredClone(current()), source = nativeCopy(ctx.project);
+    alignment(source).profName = 'GRADE 2';
+    alignment(source).profiles[1].pvis = pvis(107);
+    const { text } = writeCivilIfc(civilIfcModel(source), { schema });
+    const table = text.replace(/('PVIs',\$,IFCTEXT\(')[^']*('\))/, (_, head, tail) => head + '0,101,0' + tail);
+    assert.notEqual(table, text, 'the primary PVI table was shortened');
+    const shortened = schema === 'IFC4X3_ADD2' ? withoutIfcVerticalSegments(table, 'GRADE 2') : table;
+    const { d, res } = importIfcText(ctx.project, shortened);
+    assert.equal(d.r.alignments[0].pvis.length, 0, 'the incomplete primary geometry was discarded');
+    assert.equal(current().profiles[1].pvis[0].z, 102);
+    assert.deepEqual(current(), before);
+    assert.equal(ctx.project.undoStack.length, 0);
+    assert.deepEqual(res.alFull, ['CL']);
+    assertPartialProfile(d, ['GRADE 2']);
+  });
+}

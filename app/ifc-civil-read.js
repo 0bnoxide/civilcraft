@@ -148,7 +148,7 @@ function mergeImportedProfiles(old, incoming, geometryKey, maxProfiles) {
     profiles.push({ source, key: sourceKey(source), pvis: p.pvis, geometry: profKey(p.pvis) });
   }
   const omitted = incoming.omittedProfileNames || [];
-  const alternateLabels = [...rows.slice(1).map((p) => p.name), ...omitted];
+  const alternateLabels = [...rows.slice(1).map((p) => p.name), ...omitted.filter((name) => name !== null)];
   const fileLabels = rows[0]?.name || rows[0]?.pvis?.length >= 2 ? [rows[0].name, ...alternateLabels] : alternateLabels;
   const labelCounts = new Map();
   for (const name of fileLabels) {
@@ -158,7 +158,9 @@ function mergeImportedProfiles(old, incoming, geometryKey, maxProfiles) {
   // An omitted or repeated label still protects its saved grade from an inferred revision.
   const protectedLabels = new Set(alternateLabels.map(nameKey));
   const canInfer = !omitted.length && labelCounts.size === fileLabels.length;
-  const uniqueInFile = (name) => labelCounts.get(nameKey(name)) === 1;
+  // An unidentified skipped row can share any of the retained labels.
+  const unnamedOmission = omitted.includes(null);
+  const uniqueInFile = (name) => !unnamedOmission && labelCounts.get(nameKey(name)) === 1;
   const namedAlternates = new Map(profiles.filter((p) => !p.source.primary && uniqueInFile(p.source.name)).map((p) => [nameKey(p.source.name), p]));
   const saved = alignment.profiles || [];
   const uniqueSavedName = (p) => saved.filter((q) => nameKey(q.name) === nameKey(p.name)).length === 1;
@@ -318,17 +320,37 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   const byK = ([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k });   // a PVI table row (file units) → project units
   // an IFC 4.3 file's PVI tables in its layout's terms: stations along the map-scaled alignment, heights as vSegsOf reads them
   const onMap = (start) => ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * zs + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
-  const morePset = (c, row) => {
-    try {
-      const mp = JSON.parse(typeof c?.MoreProfiles === 'string' ? c.MoreProfiles : '[]');
-      return (Array.isArray(mp) ? mp : []).map((x) => ({ name: (typeof x?.name === 'string' ? x.name.trim().slice(0, 120) : '') || t('lx.def.profile'),
-        pvis: (Array.isArray(x?.pvis) ? x.pvis : []).filter((q) => Array.isArray(q) && fin(+q[0]) && fin(+q[1])).map(([sta, z, L]) => row([+sta, +z, fin(+L) ? +L : 0])) }))
-        .filter((x) => x.pvis.length >= 2);
-    } catch { return []; }
+  const skippedProfiles = new Set(), declaredPrimaries = new Set();
+  const skipProfile = (a, name) => {
+    (a.omittedProfileNames ||= []).push(cleanProfileName(name) || null);
+    skippedProfiles.add(a);
+  };
+  const namePrimary = (a, name) => {
+    if (name) a.profName = name;
+    declaredPrimaries.add(a);
+  };
+  const morePset = (a, c, row) => {
+    const table = c?.MoreProfiles;
+    if (table == null || table === '') return [];
+    let rows;
+    try { rows = typeof table === 'string' ? JSON.parse(table) : null; } catch { rows = null; }
+    if (!Array.isArray(rows)) {
+      skipProfile(a);
+      return [];
+    }
+    return rows.flatMap((x) => {
+      const name = typeof x?.name === 'string' ? x.name.trim().slice(0, 120) : '';
+      const pvis = (Array.isArray(x?.pvis) ? x.pvis : [])
+        .filter((q) => Array.isArray(q) && fin(+q[0]) && fin(+q[1]))
+        .map(([sta, z, L]) => row([+sta, +z, fin(+L) ? +L : 0]));
+      if (pvis.length >= 2) return [{ name: name || t('lx.def.profile'), pvis }];
+      skipProfile(a, name);
+      return [];
+    });
   };
   const keepProfiles = (a, more, remainingNames = []) => {
     if (more.length > MAX_MIGRATED_ALTERNATES) {
-      a.omittedProfileNames = [...more.slice(MAX_MIGRATED_ALTERNATES).map((p) => p.name), ...remainingNames];
+      a.omittedProfileNames = [...(a.omittedProfileNames || []), ...more.slice(MAX_MIGRATED_ALTERNATES).map((p) => p.name), ...remainingNames];
       notes.push(t('in.al.full', { names: '"' + a.name + '"', max: MAX_MIGRATED_ALTERNATES }));
     }
     if (more.length) a.moreProfiles = more.slice(0, MAX_MIGRATED_ALTERNATES);
@@ -336,10 +358,10 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   const referentAt = (r) => { const lp = g.ref(g.a(r, 'ObjectPlacement')), rp = lp !== null ? g.ref(g.a(lp, 'RelativePlacement')) : null, loc = rp !== null ? g.ref(g.a(rp, 'Location')) : null; return loc !== null ? g.num(g.a(loc, 'DistanceAlong'), null) : null; };
   const civil = (a, id) => {
     const c = P.get(id)?.CadCraft_Alignment;
+    const psetName = typeof c?.ProfileName === 'string' ? c.ProfileName.trim().slice(0, 120) : '';
     if (a.from === 'pset') {
-      const more = morePset(c, byK);
-      if (a.pvis.length >= 2 && typeof c.ProfileName === 'string' && c.ProfileName.trim()) a.profName = c.ProfileName.trim().slice(0, 120);
-      keepProfiles(a, more);
+      if (psetName || c?.PVIs) namePrimary(a, psetName);
+      keepProfiles(a, morePset(a, c, byK));
       return;
     }
     if (a.from !== 'layout') return;
@@ -359,18 +381,19 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     // Slice 4: the design profile's name (its vertical layout's, else the one CivilCraft wrote) and the other design profiles: a
     // CivilCraft file's whole tables (its child layouts are clipped to the alignment), else the child alignments under their names
     const vert = kids.find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL');
-    const pn = ((vert !== undefined && g.str(g.a(vert, 'Name'))) || (typeof c?.ProfileName === 'string' ? c.ProfileName.trim() : '')).slice(0, 120);
-    if (pn && (vert !== undefined || typeof c?.PVIs === 'string')) a.profName = pn;
-    const more = morePset(c, onMap(start)), remainingNames = [];
+    const pn = ((vert !== undefined && g.str(g.a(vert, 'Name'))) || psetName).slice(0, 120);
+    if (vert !== undefined || pn || c?.PVIs) namePrimary(a, pn);
+    const more = morePset(a, c, onMap(start)), remainingNames = [];
     if (!more.length) for (const ch of childrenOf.get(id) || []) {
       const lay = (N.get(ch) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL');
-      const name = (g.str(g.a(lay, 'Name')) || g.str(g.a(ch, 'Name')) || t('lx.def.profile')).slice(0, 120);
+      const name = (g.str(g.a(lay, 'Name')) || g.str(g.a(ch, 'Name')) || '').slice(0, 120);
       if (more.length > MAX_MIGRATED_ALTERNATES) {
-        remainingNames.push(name);
+        remainingNames.push(name.trim() ? name : null);
         continue;
       }
       const pv = layoutToPvis(vSegsOf(lay), start);
-      if (pv.pvis.length >= 2) more.push({ name, pvis: pv.pvis });
+      if (pv.pvis.length >= 2) more.push({ name: name || t('lx.def.profile'), pvis: pv.pvis });
+      else skipProfile(a, name);
     }
     keepProfiles(a, more, remainingNames);
   };
@@ -380,7 +403,13 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   for (const c of children) used.add(c);
   out.alignments = al.alignments; notes.push(...al.notes.filter((n) => !childNotes.has(n)));
   fullProfiles(fr, out.alignments, onMap);
-  for (const a of out.alignments) if (a.profName && a.pvis.length < 2) delete a.profName;
+  for (const a of out.alignments) {
+    if (a.pvis.length < 2 && declaredPrimaries.has(a)) {
+      skipProfile(a, a.profName);
+      delete a.profName;
+    }
+    if (skippedProfiles.has(a)) notes.push(t('in.al.profile.incomplete', { name: a.name }));
+  }
   out.counts.alignments = out.alignments.length;
 
   // ---- surfaces and reference elements (geometry through cc-ifc)
