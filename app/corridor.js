@@ -203,7 +203,7 @@ export function cleanTargets(list) {
   return out;
 }
 /** Where the ray from p along (ux, uy) first crosses the 3D polyline `line` (t > 0, the distance out), with the line's z
- *  there (by length along the crossed segment). */
+ *  there. An alignment uses its profile at the crossing's internal station. Other targets interpolate z. */
 export function sectionHit(p, ux, uy, line) {
   let best = null;
   for (let i = 1; i < (line?.length || 0); i++) {
@@ -212,9 +212,20 @@ export function sectionHit(p, ux, uy, line) {
     const wx = a.x - p.x, wy = a.y - p.y;
     const t = (wx * dy - wy * dx) / den, u = (wx * uy - wy * ux) / den;
     if (t <= 1e-9 || u < -1e-12 || u > 1 + 1e-12) continue;
-    if (!best || t < best.t) best = { t, z: a.z + Math.min(1, Math.max(0, u)) * (b.z - a.z) };
+    if (!best || t < best.t) best = { t, a, b, u: Math.min(1, Math.max(0, u)) };
   }
-  return best;
+  if (!best) return null;
+  const { t, a, b, u } = best;
+  const profile = a.alignmentProfile;
+  if (!profile || profile !== b.alignmentProfile) return { t, z: a.z + u * (b.z - a.z) };
+
+  let sta = a.sta + u * (b.sta - a.sta);
+  // At large survey coordinates a profile limit can round just outside its range.
+  // Allow coordinate roundoff normal to the section ray, without moving the plan hit.
+  const rounding = Number.EPSILON * (Math.abs(p.x * uy) + Math.abs(p.y * ux));
+  if (sta < profile.start && profile.start - sta <= rounding) sta = profile.start;
+  if (sta > profile.end && sta - profile.end <= rounding) sta = profile.end;
+  return { t, z: profile.elevationAt(sta) ?? NaN };
 }
 
 /**

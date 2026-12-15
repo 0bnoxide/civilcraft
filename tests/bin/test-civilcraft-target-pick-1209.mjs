@@ -70,6 +70,86 @@ head('an alignment with a profile: width and elevation');
   ok(JSON.stringify(item(p).sections.map((s) => [s.R, s.L])) === base, 'no targets: the same sections as before (byte for byte)');
 }
 
+head('alignment target grade breaks and vertical curves');
+{
+  const p = site(), from = { kind: 'alignment', id: 'a2' }, a = p.state.alignments[1];
+  p.change('short target', () => { a.pis[1].x = 100; });
+  setT(p, [R('elev', from)]);
+  const grade = (pvis) => p.change('grade', () => { a.pvis = pvis.map(([sta, z, L = 0]) => ({ sta, z, L })); });
+  const edge = (x) => item(p).sections.find((s) => s.sta === x).R[1];
+  const hit = (x) => CO.sectionHit({ x, y: 0 }, 0, -1, p.targetLine(from));
+  for (const z of [110, 90]) {
+    grade([[0, 100], [50, z], [100, 100]]);
+    ok(near(edge(50).z, z) && near(edge(25).z, (z + 100) / 2) && near(edge(50).y, -12), 'a straight target controls the road edge through the grade break at ' + z);
+  }
+  grade([[0, 100], [50, 110, 40], [100, 100]]);
+  ok(near(edge(50).z, 108) && near(hit(43).z, 107.755) && near(hit(30).z, 106), 'the crest follows the parabola through the curve start, interior and crown');
+  grade([[0, 100], [50, 90, 40], [100, 100]]);
+  ok(near(edge(50).z, 92) && near(hit(60).z, 92.5) && near(hit(70).z, 94), 'the sag follows the parabola to the curve end');
+  grade([[25, 102], [75, 106]]);
+  ok([99.76, 102, 104, 106, 99.76].every((z, i) => near(edge(25 * i).z, z)) && item(p).targets[0].found === 3, 'a partial profile includes both ends and leaves the assembly alone outside');
+  grade([[0, 100], [50, 102], [50, 103], [100, 100]]);
+  ok(!p.designProfile(a).ok && near(edge(50).z, 99.76), 'duplicate PVIs keep the invalid profile out of the corridor');
+
+  p.change('station equation', () => { a.start = 1000; a.eqs = [{ internal: 1020, ahead: 3000 }]; });
+  grade([[900, 90], [1050, 110], [1120, 95]]);
+  const pts = p.targetLine(from);
+  ok(p.alignment(a).display(1050) === 3030 && near(edge(50).z, 110) && pts.length === 2 && pts[0].x === 0 && pts[1].x === 100, 'use internal stations and leave the plan unchanged');
+
+  grade([[1000, 100], [1050, 0], [1100, 100]]);
+  setT(p, [R('width', from), R('elev', from)]);
+  const back = PJ.Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project;
+  const v = item(back).sections.find((s) => s.sta === 50).R[1];
+  ok(near(v.y, -20) && near(v.z, 0), 'both targets survive reopen with a zero elevation at the break');
+}
+
+head('an alignment profile leaves the plan crossings alone');
+{
+  const p = site(), a = p.state.alignments[1], from = { kind: 'alignment', id: 'a2' };
+  const angle = Math.PI * 45.5 / 360, sta = 200 + 1000 * angle;
+  p.change('bend', () => {
+    a.pis = [{ x: 0, y: 0 }, { x: 1200, y: 0, r: 1000 }, { x: 1200, y: -1200 }];
+    a.pvis = [{ sta: 0, z: 100 }, { sta: 2000, z: 100 }];
+  });
+  const plan = p.alignment(a).polyline(10, Math.PI / 360);
+  const dx = Math.sin(angle + 89.9 * Math.PI / 180), dy = Math.cos(angle + 89.9 * Math.PI / 180);
+  const base = { x: 200 + 1000 * Math.sin(angle) - 20 * dx, y: -1000 + 1000 * Math.cos(angle) - 20 * dy };
+  const hit = () => CO.sectionHit(base, dx, dy, p.targetLine(from));
+  const before = hit();
+  p.change('redundant flat PVI', () => { a.pvis.splice(1, 0, { sta, z: 100 }); });
+  ok(before === null && hit() === null, 'a flat PVI cannot create a near-tangent width hit between plan vertices');
+  p.change('round crest', () => { a.pvis[1] = { sta, z: 110, R: 3000 }; });
+  const line = p.targetLine(from), pr = p.designProfile(a);
+  const i = plan.findIndex((q) => q.sta > sta), u = 0.37, l = plan[i - 1], r = plan[i];
+  const x = l.x + (r.x - l.x) * u, y = l.y + (r.y - l.y) * u;
+  const h = CO.sectionHit({ x, y: y + 20 }, 0, -1, line);
+  ok(pr.curves[0]?.circ && line.length === plan.length && line.every((q, j) => q.x === plan[j].x && q.y === plan[j].y)
+    && near(h?.t, 20) && near(h?.z, pr.elevationAt(l.sta + (r.sta - l.sta) * u)), 'a circular vertical curve supplies the elevation at the original plan chord crossing');
+}
+{
+  const p = site(), a = p.state.alignments[1], from = { kind: 'alignment', id: 'a2' };
+  const world = (x, y, angle = Math.PI / 180, north = 4800000) => ({
+    x: 500000 + Math.cos(angle) * x - Math.sin(angle) * y, y: north + Math.sin(angle) * x + Math.cos(angle) * y
+  });
+  p.change('parallel survey target', () => {
+    p.state.alignments[0].pis = [world(0, 0), world(100, 0)];
+    a.pis = [world(0, -20), world(100, -20)];
+    a.pvis = [{ sta: 0, z: 103 }, { sta: 25, z: 103 }, { sta: 100, z: 103 }];
+  });
+  const hit = (sta) => {
+    const q = p.alignment(p.state.alignments[0]).pointAt(sta);
+    return CO.sectionHit(q, Math.sin(q.dir), -Math.cos(q.dir), p.targetLine(from));
+  };
+  ok(near(hit(0)?.t, 20) && near(hit(0)?.z, 103), 'a redundant PVI preserves the first section at survey coordinates');
+  p.change('partial profile at large northing', () => {
+    const at = (x, y) => world(x, y, 46 * Math.PI / 180, 9000000);
+    p.state.alignments[0].pis = [at(0, 0), at(100, 0)];
+    a.pis = [at(0, -20), at(100, -20)];
+    a.pvis = [{ sta: 25, z: 104 }, { sta: 75, z: 106 }];
+  });
+  ok(near(hit(75)?.z, 106) && Number.isNaN(hit(75 + 1e-6)?.z), 'survey rounding keeps a partial profile endpoint without extending the grade');
+}
+
 head('an alignment without a profile: position only');
 {
   const p = site();

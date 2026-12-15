@@ -26,7 +26,13 @@ const segOf = (len, units) => Math.max(units === 'm' ? 3 : 10, len / 4000);
 export function alignmentLine(al, prof, units = 'ft') {
   if (!al?.ok) return null;
   const pl = al.polyline(segOf(al.end - al.start, units), Math.PI / 360), pr = prof?.ok ? prof : null;
-  return pl.map((p) => ({ x: p.x, y: p.y, z: pr ? (pr.elevationAt(p.sta) ?? NaN) : NaN }));
+  // Keep the plan chords intact. sectionHit needs their internal stations to evaluate the
+  // profile at a crossing. Keep this runtime information out of the serialized XYZ points.
+  return pl.map(({ x, y, sta }) => {
+    const point = { x, y, z: pr?.elevationAt(sta) ?? NaN };
+    if (pr) Object.defineProperties(point, { sta: { value: sta }, alignmentProfile: { value: pr } });
+    return point;
+  });
 }
 export function offsetLine(oa, units = 'ft') {
   if (!oa?.ok) return null;
