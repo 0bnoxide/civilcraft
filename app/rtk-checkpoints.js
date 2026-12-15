@@ -87,10 +87,40 @@ const blocked = (code, field) => ({ report: null, diagnostics: [field ? { code, 
 const absent = v => v == null || v === '';
 const refKeys = ['horizontalCrs', 'xyUnit', 'zUnit', 'verticalDatum'];
 
-const unknownDatums = new Set(['unknown', 'unk', 'undefined', 'unspecified', 'none', 'null', 'nil', 'na', 'tbd', 'tba',
-  'notapplicable', 'notavailable', 'notknown', 'notspecified', 'notset', 'notprovided', 'unverified', 'missing',
-  'notdefined', 'notyetdefined', 'unavailable', 'notsupplied', 'notrecorded', 'notassigned', 'notdeclared', 'unset',
-  'no', 'nodata', 'unassigned', 'undeclared', 'undetermined', 'tobedetermined', 'tobesupplied', 'tobeconfirmed']);
+// Screen for an identifier only. Never compare the stripped labels or use them in reports.
+const datumDescriptors = new Set([
+  'vertical', 'datum', 'vdatum', 'verticaldatum', 'reference', 'coordinate', 'system', 'crs', 'vcrs', 'z',
+  'height', 'heights', 'ht', 'elevation', 'elevations', 'elev', 'ellipsoidal', 'orthometric', 'geoid',
+  'units', 'unit', 'mm', 'cm', 'm', 'metre', 'meter', 'metres', 'meters', 'ft', 'feet', 'foot', 'ftus', 'usft',
+  'us', 'intl', 'international', 'survey', 'local', 'assumed', 'arbitrary', 'site', 'project', 'custom', 'user',
+  'of', 'the', 'in', 'source', 'file', 'is', 'has', 'been', 'yet', 'to', 'be', 'by', 'info', 'information',
+]);
+const datumQualifiers = new Set(['benchmark', 'bm', 'tbm', 'mark', 'level', 'ellipsoid', 'epsg']);
+const datumStatus = new Set([
+  'data', 'known', 'defined', 'available', 'applicable', 'specified', 'given', 'provided', 'supplied',
+  'recorded', 'assigned', 'declared', 'established', 'verified', 'determined', 'confirmed', 'set',
+  'stated', 'reported', 'entered', 'identified', 'selected', 'resolved', 'named', 'listed', 'documented',
+  'decided', 'advised', 'valid', 'invalid', 'sure',
+]);
+function datumPlaceholder(word) {
+  return /^(?:x+|na|nil|null|none|no|not|unk|tb[acd]|pending|other|default|placeholder|missing|blank|empty)$/.test(word) ||
+    datumStatus.has(word.replace(/^(?:un|notyet|not|no|tobe)/, ''));
+}
+
+function namedDatum(name) {
+  const words = name.normalize('NFKC').toLowerCase().replace(/\bu\.s\./g, 'us').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const parts = words.filter(word => !datumDescriptors.has(word) && !datumQualifiers.has(word));
+  // No. followed by a number can identify a benchmark.
+  if (parts[0] === 'not' || (parts[0] === 'no' && !/^\d+$/.test(parts[1]))) return false;
+  // Rejoin punctuated abbreviations (N/A, T.B.C.) and check compact metadata such as DatumUnknown.
+  const id = parts.filter(word => !datumPlaceholder(word)).join('')
+    .replace(/(?:vertical)?datum|heights?|elevations?/g, '');
+  if (!id || datumPlaceholder(id) || /^\d+(?:mm|cm|m|ft|ftus|usft|feet|foot|met(?:er|re)s?)$/.test(id)) return false;
+  if (id.length > 1 && /\p{L}/u.test(id)) return true;
+  // A number or letter needs an explicit qualifier, such as BM No. 17 or Level-A.
+  return words.some(word => datumQualifiers.has(word)) &&
+    parts.every(word => word === 'no' || !datumPlaceholder(word));
+}
 
 function canonical(key, value) {
   if (key === 'horizontalCrs') {
@@ -101,11 +131,7 @@ function canonical(key, value) {
   if (key === 'verticalDatum') {
     if (typeof value !== 'string' || /\p{C}/u.test(value)) return null;
     const name = value.trim().replace(/\s+/g, ' ').replace(/ height$/i, '');
-    // Strip unit decorations for absence checks only. Keep actual datum labels intact.
-    const label = name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-      .replace(/(?:^| )(?:m|met(?:er|re)s?|(?:(?:us )?(?:survey )?|international )(?:ft|feet|foot)|ft ?us|usft)$/, '')
-      .replace(/ /g, '').replace(/^(?:vertical)?datum|(?:vertical)?datum$/g, '');
-    return /\p{L}/u.test(label) && !unknownDatums.has(label) ? name : null;
+    return namedDatum(name) ? name : null;
   }
   return ['m', 'ft', 'ftUS'].includes(value) ? value : null;
 }
