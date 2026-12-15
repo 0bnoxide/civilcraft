@@ -126,7 +126,7 @@ async function assistantExportXml() {
   await tool.run({});
   return type === 'application/xml' ? xml : null;
 }
-const { setActive } = await mod('profiles.js');
+const { addProfile, setActive } = await mod('profiles.js');
 const terrain = (z) => ({
   pts: [[0, 0], [200, 0], [200, 160], [0, 160]].map(([x, y]) => ({ x, y, z })),
   faces: [[0, 1, 2], [0, 2, 3]],
@@ -259,13 +259,41 @@ let nullDateXml = null;
 try { nullDateXml = landXmlOf(ctx.project, { date: null }); } catch { /* the release used the default date for null */ }
 ok(typeof nullDateXml === 'string' && profiles(nullDateXml).length === 2, 'the assistant still uses the default date when explicitly passed null');
 
+const { setCatalog } = await mod('crs.js');
+setCatalog(JSON.parse(fs.readFileSync(path.join(app, 'crs-db.json'), 'utf8')));
 await reopen(large);
 const overLimitXml = await exportXml();
+const original = readLandXml(overLimitXml);
+const retained = exportedNames(original).slice(0, 21);
 await importXml(overLimitXml);
-ok(first().profiles.length === 11 &&
-  ctx.lastReport?.includes(t('cv.lx.profiles.partial', { name: 'Qualification road', n: 12, total: 32 })) &&
+ok(first().profiles.length === 20 &&
+  ctx.lastReport?.includes(t('cv.lx.profiles.partial', { name: 'Qualification road', n: 21, total: 32 })) &&
   !ctx.lastReport?.includes(t('cv.lx.profiles.all', { name: 'Qualification road', n: 32 })),
-  'opening exported XML over the LandXML load limit reports the count actually retained');
+  'LandXML Open keeps the first 21 profiles and reports the partial import');
+const source = structuredClone(ctx.project.state.landXmlSource);
+const kept = structuredClone(first().profiles);
+await reopen(ctx.project.toJSON());
+ok(kept.length === 20 && same(first().profiles, kept) && first().profName === retained[0][0] && same(first().pvis, retained[0][1]),
+  'native reopen preserves the active grade and all 20 imported alternatives with their IDs');
+const outputs = async () => [readLandXml(await exportXml()), readLandXml(await assistantExportXml())];
+ok(source?.ground?.fingerprint && same(ctx.project.state.landXmlSource, source) &&
+  (await outputs()).every((d) => d.coordinateSystem?.ground === original.coordinateSystem.ground && same(exportedNames(d), retained)),
+  'native reopen and both exports preserve the imported local ground frame and the 21 named grades');
+const last = first().profiles.at(-1).id;
+ctx.project.change('Use last grade', (s) => { setActive(s.alignments[0], last, t('prof.default')); });
+await reopen(ctx.project.toJSON());
+const switched = [retained.at(-1), ...retained.slice(0, -1)];
+ok(first().profId === last && same(ctx.project.state.landXmlSource, source) &&
+  (await outputs()).every((d) => same(exportedNames(d), switched)),
+  'the last imported grade stays active on reopen and both exports include the former active grade');
+ctx.project.change('Restore first grade', (s) => { setActive(s.alignments[0], 'p1', t('prof.default')); });
+ok((await outputs()).every((d) => d.coordinateSystem?.ground === original.coordinateSystem.ground && same(exportedNames(d), retained)),
+  'restoring the original active grade also restores the verified ground declaration on both exports');
+const ordinary = { pvis: grades(100) };
+const add = (a) => addProfile(a, { defaultName: t('prof.default') });
+for (let i = 0; i < 11; ++i) add(ordinary);
+ok(ordinary.profiles.length === 11 && add(ordinary) === null && add(first()) === null,
+  'ordinary Add stops at 12 and cannot grow an imported set beyond that limit');
 
 
 for (const [title, savedName] of [

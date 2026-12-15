@@ -198,13 +198,13 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
   return out;
 }
 
-/** LandXML import: the file's profiles of one alignment ([{ name, pvis }], at least the first is used) as the alignment's keys: the first one is the active profile,
- *  the others follow by name (unique, at most MAX_PROFILES). → { pvis, profName?, profiles? }. */
+// LandXML Open retains the first grade and up to 20 named alternatives. The ordinary Add limit is unchanged.
 export function importProfiles(list, defaultName) {
-  const src = (list || []).slice(0, MAX_PROFILES);
+  const src = (list || []).slice(0, 1 + MAX_LEGACY_ALTERNATES);
   if (!src.length) return { pvis: [] };
   const names = new Set(), out = { pvis: src[0].pvis };
   const uniq = (raw, fallback) => { let nm = cleanName(raw) || fallback; if (names.has(nm.toLowerCase())) { let n = 2; while (names.has((nm + ' ' + n).toLowerCase())) n++; nm += ' ' + n; } names.add(nm.toLowerCase()); return nm; };
+  if (src.length > MAX_PROFILES) out.migratedProfileOverflow = true;
   const first = uniq(src[0].name, defaultName);
   if (cleanName(src[0].name)) out.profName = first;
   if (src.length > 1) out.profiles = src.slice(1).map((p, i) => ({ id: 'p' + (i + 2), name: uniq(p.name, defaultName + ' ' + (i + 2)), color: PROFILE_COLORS[(i + 1) % PROFILE_COLORS.length], pvis: p.pvis }));

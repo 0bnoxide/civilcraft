@@ -263,7 +263,7 @@ export function mountFiles(ctx) {
     }
     for (const a of d.alignments) {
       const pk = importProfiles(a.profiles.map((q) => ({ name: cleanText(q.name, 120), pvis: q.pvis })), t('prof.default'));   // 0.13 FX.846: the first design profile opens as active
-      p.state.alignments.push({ id: p.nextId('a'), name: a.name.slice(0, 120), start: a.start, pis: a.pis, ...(a.eqs?.length ? { eqs: a.eqs } : {}), pvis: pk.pvis, ...(pk.profName ? { profName: pk.profName } : {}), ...(pk.profiles ? { profiles: pk.profiles } : {}),
+      p.state.alignments.push({ id: p.nextId('a'), name: a.name.slice(0, 120), start: a.start, pis: a.pis, ...(a.eqs?.length ? { eqs: a.eqs } : {}), ...pk,
         ...(a.cant ? { rail: cleanRail({ ...railDefaults(p.state.units), on: true, pivot: a.cant.pivot, ...(a.cant.gauge ? { gauge: a.cant.gauge } : {}) }, p.state.units), ...(a.cant.speed ? { design: { speed: a.cant.speed, unit: a.cant.speedUnit } } : {}) } : {}) });   // CV.1 2026-11-12: a <Cant> makes it a railway
       if (a.profiles.length > 1) {
         const n = 1 + (pk.profiles?.length || 0), total = a.profiles.length;
