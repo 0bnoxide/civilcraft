@@ -68,6 +68,7 @@ export function createPointCreate(ctx) {
     let rows = [], pick = [0];
     if (way === 'bd' || way === 'turn') {
       const from = pt('from'); if (!from) return bad('from');
+      if (pct !== null && !fin(from.z)) return bad('slope.z');
       const d = dist(v('dist')); if (d === null) return bad('dist');
       let th;
       if (way === 'bd') { const b = parseBearing(v('brg')); if (b === null) return bad('brg'); th = b; }

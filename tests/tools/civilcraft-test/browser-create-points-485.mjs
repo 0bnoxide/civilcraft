@@ -25,6 +25,7 @@ const exe = ['chrome-linux64/chrome', 'chrome-linux/chrome'].map((s) => path.joi
 const admin = (cmd) => JSON.parse(execFileSync('sudo', ['-u', 'www-data', 'php', path.join(REPO, 'tools/cadcraft-test/admin.php'), cmd, 'civcp485'], { encoding: 'utf8' }) || '{}');
 const plane = (x, y) => 100 + 0.02 * x + 0.01 * y;
 const pts = []; { let n = 1; for (let x = 0; x <= 400; x += 50) for (let y = 0; y <= 300; y += 50) pts.push([String(n++), x, y, plane(x, y), 'G']); }
+pts.push(['NOZ', 25, 25, null, 'G'], ['ZERO', 425, 25, 0, 'G']);
 const MAIN = { id: 'a1', name: 'Main St', start: 1000, pis: [{ x: 0, y: 150, r: 0 }, { x: 400, y: 150, r: 0 }], pvis: [{ sta: 1000, z: 103, L: 0 }, { sta: 1400, z: 107, L: 0 }] };
 const JUMP = { id: 'a2', name: 'Forward', start: 0, pis: [{ x: 0, y: 150 }, { x: 1000, y: 150 }], pvis: [{ sta: 0, z: 100 }, { sta: 1000, z: 110 }], eqs: [{ internal: 100, ahead: 500 }] };
 const REPEAT = { ...MAIN, id: 'a3', name: 'Backward', pis: [...MAIN.pis].reverse(), eqs: [{ internal: 1200, ahead: 1100 }] };
@@ -80,6 +81,27 @@ try {
   ok(/x -30\.000, y 0\.000/.test(await where()), 'backsight due south, 90 right = due west: ' + await where());
   await page.selectOption('[data-cp-f="side"]', 'left');
   ok(/x 30\.000, y 0\.000/.test(await where()), '90 left = due east: ' + await where());
+
+  for (const w of ['bd', 'turn']) {
+    await way(w); await fill('dist', '50');
+    if (w === 'bd') await fill('brg', 'AZ 90');
+    else { await fill('back', '25,75'); await fill('angle', '90'); }
+    for (const [from, slope] of [['25,25', '2%'], ['NOZ', '0%']]) {
+      await fill('from', from); await page.fill('[data-cp-z]', slope);
+      const n = await count(), version = await E(() => window.civilcraft.project.version);
+      await page.press('[data-cp-z]', 'Enter');
+      ok(await page.locator('[data-cp-accept]').isDisabled() && /elevation/.test(await where()) && await count() === n && await E(() => window.civilcraft.project.version) === version,
+        w + ' refuses ' + slope + ' from ' + from + ' without an elevation', await where());
+    }
+    await page.fill('[data-cp-z]', '');
+    ok(/elevation 101\.75/.test(await where()), w + ' still defaults to ground at 75,25 when blank', await where());
+    await fill('from', 'ZERO'); await page.fill('[data-cp-z]', w === 'bd' ? '-2%' : '0%');
+    const n = await count();
+    await page.press('[data-cp-z]', 'Enter');
+    p = (await last())[0];
+    ok(await count() === n + 1 && near(p.z, w === 'bd' ? -1 : 0), w + ' accepts a source at elevation zero', p);
+    await page.fill('[data-cp-z]', '');
+  }
 
   console.log('\nTwo bearings');
   await way('bb'); await fill('p1', '0,0'); await fill('brg1', 'N 45 E'); await fill('p2', '100,0'); await fill('brg2', 'N 45 W');

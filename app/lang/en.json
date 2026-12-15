@@ -13394,6 +13394,7 @@
   "cp.err.same": "The two points are in the same place, so there is no direction.",
   "cp.err.z": "Type an elevation, a slope such as 2.5%, or leave it empty.",
   "cp.err.slope": "A slope in percent needs a bearing and a distance from a point.",
+  "cp.err.slope.z": "To use a slope, choose a starting point with an elevation.",
   "cp.err.line": "Choose an alignment that could be built.",
   "cp.err.off": "Type an offset such as 3, L 3 or 3 R.",
   "cp.err.sta": "Type a station such as 10+50.",
