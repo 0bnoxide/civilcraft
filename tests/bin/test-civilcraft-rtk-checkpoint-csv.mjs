@@ -6,12 +6,13 @@ import { test } from 'node:test';
 const app = process.env.CC_DEVSHELL ? '../public_html/assets/apps/civilcraft/dev/' : '../../app/';
 const { rtkCheckpointCsv } = await import(app + 'rtk-checkpoint-csv.js');
 
-const header = 'record_type,checkpoint_id,easting,northing,observed_z,surface_z,residual_surface_minus_observed,status,source_line,surface_id,surface_name,horizontal_crs,xy_unit,z_unit,vertical_datum,source_resolution,source_resolution_unit,rtk_independence_confirmed,rtk_uncertainty,rtk_uncertainty_unit,input_count,paired_count,bias,rmse,max_abs_error,max_abs_error_id,sample_std_dev';
+const header = 'record_type,checkpoint_id,easting,northing,observed_z,surface_z,residual_surface_minus_observed,status,source_line,surface_id,surface_name,horizontal_crs,xy_unit,z_unit,vertical_datum,source_resolution,source_resolution_unit,rtk_independence_confirmed,rtk_uncertainty,rtk_uncertainty_unit,input_count,paired_count,bias,rmse,max_abs_error,max_abs_error_id,sample_std_dev,operator_declared';
 
 // Synthetic ridge z = 1 - |x| / 2. Only A-D pair. The serializer must use the supplied report.
 const ridge = {
   surface: { id: 'tn1', name: 'RTK ridge', sourceResolution: 0.25, sourceResolutionUnit: 'm' },
   reference: { horizontalCrs: 'local-A', xyUnit: 'm', zUnit: 'm', verticalDatum: 'level-A' },
+  operatorDeclared: ['surface.verticalDatum', 'checkpoint.horizontalCrs'],
   rtk: { independenceConfirmed: true, uncertainty: 15, uncertaintyUnit: 'mm' },
   summary: { inputCount: 6, pairedCount: 4, bias: -3/32, rmse: Math.sqrt(21)/16, maxAbsError: 0.5, maxAbsErrorId: 'D', sampleStdDev: 0.3125 },
   rows: [
@@ -27,7 +28,7 @@ const ridge = {
 test('keeps every checkpoint and status, signed numbers and full precision in one table', () => {
   const before = structuredClone(ridge);
   const csv = rtkCheckpointCsv(ridge);
-  const tail = 'tn1,RTK ridge,local-A,m,m,level-A,0.25,m,true,15,mm,6,4,-0.09375,0.28641098093474,0.5,D,0.3125';
+  const tail = 'tn1,RTK ridge,local-A,m,m,level-A,0.25,m,true,15,mm,6,4,-0.09375,0.28641098093474,0.5,D,0.3125,surface.verticalDatum|checkpoint.horizontalCrs';
   assert.deepEqual(csv.split('\r\n'), [
     header,
     'checkpoint,A,-2,0,0,0,0,paired,2,' + tail,
@@ -51,7 +52,7 @@ test('empty input keeps one summary record, with zero and false distinct from un
   const [head, row, end] = records;
   assert.equal(head, header);
   assert.deepEqual(row.split(','), [
-    'summary', '', '', '', '', '', '', '', '', 'tn1', 'RTK ridge', '', '', '', '', '', '', 'false', '', '', '0', '0', '', '', '', '', '',
+    'summary', '', '', '', '', '', '', '', '', 'tn1', 'RTK ridge', '', '', '', '', '', '', 'false', '', '', '0', '0', '', '', '', '', '', '',
   ]);
   assert.equal(end, '');
 });
@@ -67,7 +68,7 @@ test('zero pairs still emits exclusions, omitting unavailable measures and unrel
   assert.equal(records.length, 3);
   assert.deepEqual(records[1].split(','), [
     'checkpoint', '001', '1.2345678901234567', '0', '0', '', '', 'no-data', '12',
-    'sf2', 'Grid', '', 'ft', 'm', '', '', '', '', '0', 'm', '1', '0', '', '', '', '', '',
+    'sf2', 'Grid', '', 'ft', 'm', '', '', '', '', '0', 'm', '1', '0', '', '', '', '', '', '',
   ]);
 });
 
@@ -78,7 +79,7 @@ test('escapes embedded quotes, commas and line breaks without losing Unicode or 
     rows: [{ id: 'A,"B"', easting: 0, northing: 0, observedZ: 0, surfaceZ: 0, residual: 0, status: 'paired', sourceLine: 2 }],
   };
   assert.equal(rtkCheckpointCsv(report), header + '\r\n' +
-    'checkpoint,"A,""B""",0,0,0,0,0,paired,2,tn2,"Côte ""A"", 西\r\nnew","x\ry",,,"N\nZ",,,,,,1,1,0,0,0,"A,""B""",\r\n');
+    'checkpoint,"A,""B""",0,0,0,0,0,paired,2,tn2,"Côte ""A"", 西\r\nnew","x\ry",,,"N\nZ",,,,,,1,1,0,0,0,"A,""B""",,\r\n');
 });
 
 test('guards text prefixes, including whitespace and fullwidth forms, while keeping negatives numeric', () => {
@@ -93,6 +94,15 @@ test('guards text prefixes, including whitespace and fullwidth forms, while keep
   assert.equal(records.length, 3);
   assert.deepEqual(records[1].split(','), [
     'checkpoint', "'-0.125", '-1', '0', '0', '-1e-12', '-1e-12', "'=status", '2', "'@id", "'  =name",
-    "'+crs", "'＋xy", "'－z", "'\t=datum", '', "'＝unit", '', '', "'＠unit", '1', '1', '-1e-12', '', '', "'-0.125", '',
+    "'+crs", "'＋xy", "'－z", "'\t=datum", '', "'＝unit", '', '', "'＠unit", '1', '1', '-1e-12', '', '', "'-0.125", '', '',
   ]);
+});
+
+test('operator declarations survive even without rows and receive the same text protection', () => {
+  const report = { surface: { id: 'sf1', name: 'G' }, summary: { inputCount: 0, pairedCount: 0 }, rows: [] };
+  for (const [operatorDeclared, expected] of [[[], ''], [['checkpoint.zUnit'], 'checkpoint.zUnit'], [['=id'], "'=id"]]) {
+    const record = rtkCheckpointCsv({ ...report, operatorDeclared }).split('\r\n')[1].split(',');
+    assert.equal(record.length, 28);
+    assert.equal(record[27], expected);
+  }
 });

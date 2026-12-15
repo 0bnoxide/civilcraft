@@ -142,6 +142,19 @@ export function createGround(ctx) {
     const field = (key, control) => [el('label', { for: control.id }, wr(key, { u })), control];
     const line = (key, vars) => el('p', {}, wr(key, vars));
     const close = el('button', { type: 'button', className: 'btn-line btn-sm-cc', onclick: () => dlg.close() }, t('sx.su957.close'));
+    const rtk = el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-rtk-open': '', onclick: async () => {
+      if (closeIfChanged()) return;
+      rtk.disabled = true;
+      try {
+        const { openRtkCheckpoints } = await import('./rtk-checkpoints-ui.js');
+        if (!dlg.open || closeIfChanged()) return;
+        openRtkCheckpoints(ctx);
+        dlg.close();
+      } catch {
+        rtk.disabled = false;
+        if (dlg.open) ctx.say(t('cv.rtk.load'));
+      }
+    } }, t('cv.rtk.title'));
     const dlg = el('dialog', { className: 'cv-dialog', 'aria-labelledby': id, 'data-surface-preflight': '' },
       el('form', { className: 'cv-dlg', onsubmit: (ev) => { ev.preventDefault(); run(); } },
         el('div', { className: 'cv-dlg-head' }, el('h2', { className: 'cv-h', id }, wr('title'))),
@@ -149,7 +162,7 @@ export function createGround(ctx) {
           line('scope'), line(crs?.code ? 'project-code' : 'project-unknown', { project: crs?.code }),
           el('div', { className: 'cv-props' }, field('source', source), field('min', min), field('max', max)),
           el('p', { className: 'cv-note' }, wr('limits', { slope: PREFLIGHT_LIMITS.slopeDegrees, area: PREFLIGHT_LIMITS.minPlanArea, u })), out),
-        el('div', { className: 'cv-dlg-foot' }, el('button', { type: 'submit', className: 'btn-plot btn-sm-cc' }, wr('run')), close)));
+        el('div', { className: 'cv-dlg-foot' }, rtk, el('button', { type: 'submit', className: 'btn-plot btn-sm-cc' }, wr('run')), close)));
 
     function closeIfChanged() {
       if (!dlg.open || (P() === project && project.version === version && project.documentGeneration === generation)) return false;
