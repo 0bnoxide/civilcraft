@@ -93,6 +93,20 @@ section('the rational method, summed downstream');
   ok(HY.rationalFlows({ ...N, catchments: [{ ...N.catchments[0], to: 'nope' }] }, 'ft').problems.some((q) => /drains to no structure/.test(q.msg)), 'a catchment with no outlet: said');
 }
 
+section('equivalent on-grade grates in metres and feet');
+{
+  const IN = await mod('inlet.js');
+  const g = { Sx: 0.02, SL: 0.02, n: 0.016 }, ft = 0.3048;
+  const grate = (units, scale) => IN.inletOnGrade('grate', { L: 0.6 * scale, W: 0.6 * scale, Vo: 0.8 * scale }, g, 0.1 * scale ** 3, { units });
+  const m = grate('m', 1), us = grate('ft', 1 / ft);
+  // HEC-22 (3rd ed.), 4-18 to 4-20. The triangular gutter gives V = 1.041057 m/s or 3.421476 ft/s with the rounded gutter constants.
+  near(m.Rf, 0.928888, 1e-6, 'SI frontal interception'); near(m.Rs, 0.064887, 1e-6, 'SI side interception');
+  near(us.Rf, 0.928288, 1e-6, 'US frontal interception'); near(us.Rs, 0.064688, 1e-6, 'US side interception');
+  near(m.captured, 0.0442115, 1e-7, 'captured flow in m³/s');
+  near(us.captured * ft ** 3, m.captured, 2e-5, 'equivalent capture in m³/s');
+  near(us.bypass * ft ** 3, m.bypass, 2e-5, 'equivalent bypass in m³/s');
+}
+
 section('sizing and the grade lines');
 {
   const N = net(12, 12);
