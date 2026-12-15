@@ -20,12 +20,12 @@
  *   atInterval(al, from, to, step, off, zAt) → { ok, rows: [{x, y, sta, z}] }  every `step` from `from`, the last row at `to` exactly
  *   between(a, b, { count | spacing }) → { ok, rows: [{x, y, z, t}] }  points strictly between a and b; z interpolated when both have one
  *   slopeZ(z0, run, pct) → z0 + run × pct / 100
- *   numberFor(table, range, count) → ['n', …]                   `count` consecutive design numbers (the design range, else the next survey number)
+ *   numberFor(table, range, count) → ['n', …]                   `count` design numbers in placement order (the design range, else the next survey number)
  *   addPoints(project, rows, { d, label, range }) → { ok, points }  ONE undo step
  */
 import { t } from './i18n.js';
 import * as SO from './station-offset.js';
-import { nextNumber, checkDesignPoint, cleanRange } from './design-points.js';
+import { designNumbers, checkDesignPoint } from './design-points.js';
 
 export const PARALLEL = 1e-9, TANGENT = 1e-9, MAX_ROWS = 5000;
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -146,18 +146,10 @@ export function between(a, b, { count = null, spacing = null } = {}) {
   return { ok: true, rows };
 }
 
-/** `count` consecutive numbers: the first as nextNumber gives it, then each next free one (never one in use). */
+/** Number the batch as if each point had been added in turn. */
 export function numberFor(table, range, count) {
-  const R = cleanRange(range), first = nextNumber(table, { range: R }).n, out = [];
-  const used = (v) => table.indexOfName(String(v)) >= 0;
-  let v = Number(first);
-  if (!/^[0-9]{1,15}$/.test(first)) { out.push(first); v = NaN; }
-  for (; out.length < count; v++) {
-    if (!Number.isFinite(v)) { out.push(String(out.length ? out.length : 1)); continue; }
-    if (used(v)) continue;
-    out.push(String(v));
-  }
-  return out;
+  const numbers = designNumbers(table, range, count);
+  return Array.from({ length: count }, () => numbers.next().value.n);
 }
 
 /** Put the rows in the project as design points: numbered as design points are, ONE undo step. rows: [{ x, y, z }]. */

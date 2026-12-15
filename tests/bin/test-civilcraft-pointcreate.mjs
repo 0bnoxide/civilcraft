@@ -183,6 +183,44 @@ section('Station and offset, every interval, between two points');
   ok(PC.between({ x: 0, y: 0 }, { x: 10, y: 0 }, { spacing: 20 }).why === 'short' && PC.between({ x: 0, y: 0 }, { x: 0, y: 0 }, { count: 2 }).why === 'same' && PC.between({ x: 0, y: 0 }, { x: 5, y: 0 }, { count: 0 }).why === 'count', 'short, same, count refused');
 }
 
+section('Batch numbering wraps before the survey fallback');
+{
+  const range = { from: 100, to: 102 };
+  const batch = (names, count, r = range) => {
+    const p = new Project();
+    p.editPointTable('seed', (ed) => ed.add(names.map((n) => ({ n, x: 0, y: 0, z: null, d: '' }))));
+    return PC.numberFor(p.pointTable, r, count).join();
+  };
+  ok(batch(['101'], 2) === '102,100', 'take the last number and wrap to the first');
+  ok(batch(['101', '9'], 4) === '102,100,10,11', 'after the wrap, continue after the highest outside number');
+  ok(batch(['102', '100'], 3) === '101,1,2', 'start in a gap and fall back to 1 when no outside number exists');
+  ok(batch(['99', '101'], 4) === '102,100,103,104', 'fallback skips numbers reserved earlier in this batch');
+  ok(batch(['100', '101', '102', '800'], 2) === '801,802', 'range full before the batch');
+  ok(batch(['9'], 3, { from: 100, to: 100 }) === '100,10,11', 'one-number range');
+  ok(batch(['100', '00101'], 3) === '102,101,1', 'padded names count toward the maximum but only exact names collide');
+  ok(batch(['101'], 3, { from: 100 }) === '102,103,104', 'open range keeps increasing');
+}
+
+{
+  const p = new Project(), range = { from: 100, to: 613 };
+  p.editPointTable('dense', (ed) => ed.add(Array.from({ length: 512 }, (_, i) => ({ n: String(i === 511 ? 612 : 100 + i), x: i, y: 0, z: null, d: '' }))));
+  const table = p.pointTable, find = table.indexOfName, names = table.names, nameSet = table.nameSet;
+  let searches = 0, scans = 0, indexes = 0;
+  table.indexOfName = (n) => { searches++; return find.call(table, n); };
+  table.names = () => { scans++; return names.call(table); };
+  table.nameSet = () => { indexes++; return nameSet.call(table); };
+  const preview = () => PC.numberFor(table, range, 2).join();
+  ok(preview() === '613,611' && preview() === '613,611', 'repeat a preview with the last gap near the end');
+  ok(searches <= 4 && scans <= 3 && indexes <= 1, 'bounded table searches across dense previews', { searches, scans, indexes });
+  ok(PC.numberFor(table, { from: 99, to: 612 }, 2).join() === '99,611' && preview() === '613,611', 'changing the range resets the first gap');
+  const added = PC.addPoints(p, Array.from({ length: 100 }, (_, x) => ({ x, y: 1 })), { range });
+  ok(added.ok && added.points[2].n === '1' && added.points[99].n === '98', 'after filling the gap, follow the survey rule');
+  ok(searches <= 8 && indexes <= 1, 'batch validation reuses the index', { searches, indexes });
+  ok(preview() === '99,614', 'an edit invalidates the index and the fallback skips the full range');
+  p.undo();
+  ok(preview() === '613,611', 'undo makes both numbers available again');
+}
+
 section('Numbering and one undo step');
 {
   const p = new Project();

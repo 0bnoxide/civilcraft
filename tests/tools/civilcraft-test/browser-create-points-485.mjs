@@ -189,6 +189,17 @@ try {
   await way('bt'); await fill('p1', '1'); await fill('p2', '9'); await fill('count', '3');
   ok((await where()).match(/Point /g).length === 3, 'between two points, 3 points: ' + (await where()).replace(/\n/g, ' | '));
   await shot('05-between.png');
+  await E(() => {
+    const p = window.civilcraft.project;
+    p.change('Range', (s) => { s.designRange = { from: 100, to: 102 }; });
+    p.editPointTable('Seed', (ed) => ed.add([{ n: '101', x: 0, y: 0, z: 0, d: '' }]));
+  });
+  const n4 = await count();
+  await fill('count', '2');
+  const wrapped = await where();
+  ok(/^Point 102:.*\nPoint 100:/.test(wrapped) && await count() === n4, 'preview wraps without adding points', wrapped);
+  await page.click('[data-cp-accept]');
+  ok(await count() === n4 + 2 && (await last(2)).map((q) => q.n).join() === '102,100', 'Accept uses the previewed numbers');
 
   console.log('\nClose');
   await page.click('[data-cp-close]'); await page.waitForTimeout(200);
