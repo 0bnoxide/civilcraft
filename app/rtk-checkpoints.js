@@ -95,7 +95,7 @@ const datumDescriptors = new Set([
   'us', 'intl', 'international', 'survey', 'local', 'assumed', 'arbitrary', 'site', 'project', 'custom', 'user',
   'of', 'the', 'in', 'source', 'file', 'is', 'has', 'been', 'yet', 'to', 'be', 'by', 'info', 'information',
 ]);
-const datumQualifiers = new Set(['benchmark', 'bm', 'tbm', 'mark', 'level', 'ellipsoid', 'epsg']);
+const datumQualifiers = new Set(['benchmark', 'bench', 'bm', 'tbm', 'mark', 'level', 'ellipsoid']);
 const datumStatus = new Set([
   'data', 'known', 'defined', 'available', 'applicable', 'specified', 'given', 'provided', 'supplied',
   'recorded', 'assigned', 'declared', 'established', 'verified', 'determined', 'confirmed', 'set',
@@ -107,11 +107,41 @@ function datumPlaceholder(word) {
     datumStatus.has(word.replace(/^(?:un|notyet|not|no|tobe)/, ''));
 }
 
+// The app's grid catalog contains no vertical CRS registry. Even a well-formed EPSG label is unverified.
+const verticalCode = /(?:^|[^\p{L}\p{N}])e[.\s_-]*p[.\s_-]*s[.\s_-]*g(?!\p{L})/iu;
+const unresolvedAbbreviation = /(?:^|[^\p{L}\p{N}])(?:t[.\s_-]*b[.\s_-]*[acd]|n[.\s_-]*a)(?![\p{L}\p{N}])/u;
+const unresolvedWords = new Set([
+  'or', 'vs', 'versus', 'either', 'not', 'nil', 'pending', 'tentative', 'uncertain', 'maybe',
+  'verify', 'confirm', 'check', 'unresolved', 'unsure', 'missing', 'none', 'null', 'invalid', 'placeholder',
+]);
+
+function unresolvedDatum(text, words) {
+  // A slash can be part of an ID such as BM-17/2. Multiple numbered vertical datums or benchmarks are ambiguous.
+  if (unresolvedAbbreviation.test(text) || /[?|;]|\s\/|\/(?!\d)|\bto[\s_-]+be\b/.test(text) ||
+      text.match(/\b[a-z]+vd[ -]*\d+\b/g)?.length > 1 ||
+      text.match(/\b(?:t?bm|bench[ -]?mark)\b/g)?.length > 1) return true;
+
+  // A separate "unknown" qualifier differs from a place name such as Unknown Creek BM 1.
+  if (/\bunknown\b\s*[^\p{L}\p{N}\s]/u.test(text)) return true;
+  return words.some((word, i) => {
+    if (word === 'unknown') {
+      const next = words[i + 1];
+      return !next || datumDescriptors.has(next) || datumQualifiers.has(next);
+    }
+    if (word === 'no') return !datumQualifiers.has(words[i - 1]); // BM No. R42
+    return unresolvedWords.has(word) || (/^(?:un|not|tobe)/.test(word) && datumPlaceholder(word));
+  });
+}
+
 function namedDatum(name) {
-  const words = name.normalize('NFKC').toLowerCase().replace(/\bu\.s\./g, 'us').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const text = name.normalize('NFKC').toLowerCase().replace(/\bu\.s\./g, 'us');
+  const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (unresolvedDatum(text, words)) return false;
+
+  // A bare letter can be the ID even if it looks like a unit, axis or placeholder. TBM M differs from TBM (m).
+  if (/\b(?:t?bm|bench[ -]?mark)(?:[ .:-]+(?:no|number)\b)?[ .:#-]+\p{L}(?![\p{L}\p{N}])/u.test(text)) return true;
+
   const parts = words.filter(word => !datumDescriptors.has(word) && !datumQualifiers.has(word));
-  // No. followed by a number can identify a benchmark.
-  if (parts[0] === 'not' || (parts[0] === 'no' && !/^\d+$/.test(parts[1]))) return false;
   // Rejoin punctuated abbreviations (N/A, T.B.C.) and check compact metadata such as DatumUnknown.
   const id = parts.filter(word => !datumPlaceholder(word)).join('')
     .replace(/(?:vertical)?datum|heights?|elevations?/g, '');
@@ -129,9 +159,8 @@ function canonical(key, value) {
     return code && 'EPSG:' + code[1];
   }
   if (key === 'verticalDatum') {
-    if (typeof value !== 'string' || /\p{C}/u.test(value)) return null;
-    const name = value.trim().replace(/\s+/g, ' ').replace(/ height$/i, '');
-    return namedDatum(name) ? name : null;
+    if (typeof value !== 'string' || /\p{C}/u.test(value) || !namedDatum(value)) return null;
+    return value.trim().replace(/\s+/g, ' ').replace(/ height$/i, '');
   }
   return ['m', 'ft', 'ftUS'].includes(value) ? value : null;
 }
@@ -180,6 +209,9 @@ function referenceFor(project, tin, parsed, options) {
         values.push(...vertical.slice(1), ...[s.landXmlSource, source, source?.coordinateSystem].flatMap(verticalNames));
       }
       for (const raw of values) {
+        if (key === 'verticalDatum' && typeof raw === 'string' && verticalCode.test(raw.normalize('NFKC'))) {
+          return blocked('frame', field);
+        }
         const value = canonical(key, raw);
         if (!value) return blocked('invalid', field);
         if (reference[key] && reference[key].toLowerCase() !== value.toLowerCase()) return blocked('conflict', field);

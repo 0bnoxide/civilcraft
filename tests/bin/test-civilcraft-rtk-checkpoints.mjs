@@ -545,9 +545,29 @@ test('a distant grid cell does not shift fractional source vertices or admit the
   }
 });
 
-test('matching absent or generic labels cannot establish a datum on locked imports or explicit entry', () => {
+function refuseDatums(labels, code) {
   const p = site(), tin = p.state.surface.tin;
-  const missing = [
+  for (const verticalDatum of labels) {
+    const csv = directives.replace('level-A', verticalDatum) + opts.csv;
+    tin.sourceVertical = { verticalDatum };
+    const imported = run(p, { csv, surfaceId: 'eg', surfaceReference: {}, checkpointReference: {} });
+    const explicit = run(p, { surfaceReference: { verticalDatum }, checkpointReference: { ...reference, verticalDatum } });
+    for (const result of [imported, explicit]) {
+      assert.equal(result.report, null, verticalDatum);
+      assert.deepEqual(result.diagnostics, [{ code, field: 'surface.verticalDatum' }], verticalDatum);
+    }
+    // Exercise the checkpoint declaration independently so an invalid surface cannot mask a bad file.
+    const file = run(p, { csv, checkpointReference: {} });
+    const entered = run(p, { checkpointReference: { ...reference, verticalDatum } });
+    for (const result of [file, entered]) {
+      assert.equal(result.report, null, verticalDatum);
+      assert.deepEqual(result.diagnostics, [{ code, field: 'checkpoint.verticalDatum' }], verticalDatum);
+    }
+  }
+}
+
+test('matching absent or generic labels cannot establish a datum on locked imports or explicit entry', () => {
+  refuseDatums([
     'Unknown height (m)', 'No datum provided', 'No datum specified', 'TBC', 'T.B.C.', 'T B D', 'T_B_A', 'TBC elevation [ftUS]',
     'Unknown (m) height', 'Unspecified Elevations (US survey foot)', 'N/A height [ft]', 'HEIGHT (m)', 'elev. (ft-us)',
     'No vertical datum has been supplied', 'Datum not given', 'No elevation datum declared', 'not yet determined',
@@ -561,22 +581,47 @@ test('matching absent or generic labels cannot establish a datum on locked impor
     'Local', 'Local site datum', 'Assumed 100 ft', 'Arbitrary datum', 'Project vertical coordinate system',
     'Site benchmark', 'Benchmark (m)', 'Ellipsoidal height (m)', 'Orthometric height', 'Unspecified benchmark',
     'Local elevation reference', 'Other', '0.000 m', '\uff34\uff22\uff23',
-  ];
-  for (const verticalDatum of missing) {
-    const csv = directives.replace('level-A', verticalDatum) + opts.csv;
+  ], 'invalid');
+});
+
+test('qualifiers and alternatives leave a named datum or benchmark unresolved', () => {
+  refuseDatums([
+    'NAVD88 or NGVD29', 'BM-17 or BM-18', 'NAVD88 / NGVD29', 'NAVD88/NGVD29', 'NAVD88 | NGVD29',
+    'NAVD88 vs NGVD29', 'NAVD88 and NGVD29', 'NGVD29 (NAVD88)', 'NAVD 88 + NGVD 29', 'BM-17 & BM-18',
+    'Local BM-17 (m) OR BM-18 (m)', 'BM-17/BM-18', 'BM-X or TBM Z', 'BM No. 17A or 17B',
+    'NAVD88 (TBC)', 'NAVD88 (unconfirmed)', 'NAVD88?', 'TBD - NAVD88', 'NAVD88 height [m] (T.B.C.)',
+    'NAVD88 (to be confirmed)', 'NAVD88 [not verified]', 'NAVD88 (unknown)', 'NAVD88 (pending)',
+    'Unknown - check surveyor', 'Unknown - ask surveyor', 'Unspecified - contact surveyor', 'Unknown - NAVD88',
+    'Unknown height (m) - check surveyor', 'Unknown BM-17', 'NAVD88 (unknown datum)', 'NAVD88 (verify)',
+    'NAVD88 (check surveyor)', 'NAVD88 (to-be-confirmed)', 'NAVD88 - confirm with surveyor', 'BM-17 [pending]',
+    'BM No. N.A.', 'NAVD88 (N.A.)', 'NAVD88 [NA]', 'NAVD88 (nil)', 'NAVD88_T.B.C.',
+    'BM-17 (T.B.D.)', 'TBM M (unverified)', 'BM-X (TBC)', 'BM No. R42?', 'BM No. TBD', 'TBM (m)', 'BM [m]',
+    'BM No.', 'Bench Mark No.', 'No BM-17', 'BM No. unknown', 'Local BM (ft)', 'TBM - not confirmed', 'Benchmark height (m)',
+  ], 'invalid');
+});
+
+test('the projected grid catalog cannot verify any vertical EPSG declaration', () => {
+  refuseDatums([
+    'EPSG:0', 'EPSG:26912', 'EPSG:4326', 'EPSG:5703', 'EPSG 5703 height (m)', 'epsg26912', 'EPSG::5703',
+    'EPSG-26912', 'E.P.S.G. 26912', 'urn:ogc:def:crs:EPSG::5703', 'NAVD88 (EPSG:5703)', 'EPSG:26912 or NAVD88',
+    '\uff25\uff30\uff33\uff27\uff1a26912',
+  ], 'frame');
+});
+
+test('bare benchmark identifiers survive numbering, punctuation and trailing units', () => {
+  const p = site(), tin = p.state.surface.tin;
+  for (const verticalDatum of [
+    'BM No. 17A', 'BM No. R42', 'Local BM-X', 'TBM M', 'TBM Z', 'BM No. X', 'TBM M (m)', 'Local BM-Z [metres]',
+    'Bench Mark No. 17A', 'BM No. ABC', 'BM-X [m]', 'BM #R-42 (m)', 'BM 17A', 'TBM: Z', 'Benchmark No. M', 'BM-17/2', 'Local TBM-X (m)',
+    'Unknown Creek BM 1', 'NAVD88 (GEOID18)', 'Ordnance Datum Newlyn',
+  ]) {
     tin.sourceVertical = { verticalDatum };
+    const csv = directives.replace('level-A', verticalDatum) + opts.csv;
     const imported = run(p, { csv, surfaceId: 'eg', surfaceReference: {}, checkpointReference: {} });
     const explicit = run(p, { surfaceReference: { verticalDatum }, checkpointReference: { ...reference, verticalDatum } });
     for (const result of [imported, explicit]) {
-      assert.equal(result.report, null, verticalDatum);
-      assert.deepEqual(result.diagnostics, [{ code: 'invalid', field: 'surface.verticalDatum' }], verticalDatum);
-    }
-    // Exercise the checkpoint declaration independently so an invalid surface cannot mask a bad file.
-    const file = run(p, { csv, checkpointReference: {} });
-    const entered = run(p, { checkpointReference: { ...reference, verticalDatum } });
-    for (const result of [file, entered]) {
-      assert.equal(result.report, null, verticalDatum);
-      assert.deepEqual(result.diagnostics, [{ code: 'invalid', field: 'checkpoint.verticalDatum' }], verticalDatum);
+      assert.equal(result.report?.reference.verticalDatum, verticalDatum, verticalDatum);
+      assert.equal(result.report.rows[0].status, 'paired', verticalDatum);
     }
   }
 });
@@ -586,7 +631,7 @@ test('named vertical references and explicit local benchmark identifiers retain 
   for (const verticalDatum of ['NAVD88', 'NGVD29', 'North American Vertical Datum of 1988', 'CGVD2013', 'AHD',
     'Ordnance Datum Newlyn', 'WGS 84 ellipsoid', 'EGM96', 'Local BM-17 (m)', 'Cedar Creek site datum',
     'Assumed BM #100', 'Level-A', 'TBM 2', 'Unknown Creek BM 1', 'Local benchmark 17', 'BM-17 [metres]',
-    'Local BM No. 17', 'EPSG:5703', 'DHHN2016', 'N.Z.V.D. 2016']) {
+    'Local BM No. 17', 'DHHN2016', 'N.Z.V.D. 2016']) {
     tin.sourceVertical = { verticalDatum };
     const r = run(p, { surfaceId: 'eg', surfaceReference: {}, checkpointReference: {},
       csv: directives.replace('level-A', verticalDatum) + opts.csv });
@@ -617,6 +662,11 @@ test('absence screening cannot erase a disagreement or let supplied values repla
   blocked(check(known, 'Unknown height (m)', known), 'invalid');
   blocked(check({ verticalDatum: 'No datum provided' }, 'NAVD88', known), 'invalid');
   blocked(check({ ...known, verticalCoordinateSystemName: 'TBC' }, 'NAVD88', known), 'invalid');
+  blocked(check({ ...known, verticalCoordinateSystemName: 'NAVD88 (TBC)' }, 'NAVD88', known), 'invalid');
+  blocked(check(known, 'NAVD88 or NGVD29', known), 'invalid');
+  blocked(check({ verticalDatum: 'EPSG:26912' }, 'NAVD88', known), 'frame');
+  blocked(check({ verticalDatum: 'BM No. 17A' }, 'BM No. 17B', {}), 'conflict');
+  blocked(check({ verticalDatum: 'TBM M' }, 'TBM Z', {}), 'conflict');
   blocked(check({ verticalDatum: 'Local BM-17 (m)' }, 'Local BM-18 (m)', {}), 'conflict');
   blocked(check({ verticalDatum: 'Local BM-17 (m)' }, 'Local BM-17 (ft)', {}), 'conflict');
   blocked(check({ verticalDatum: 'NAVD88 (GEOID18)' }, 'NAVD88 (GEOID12B)', {}), 'conflict');
