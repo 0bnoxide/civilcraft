@@ -147,6 +147,11 @@ try {
   await page.keyboard.press('1');
   await page.waitForFunction(() => window.civilcraft.surfaceVolume.result()?.cell === 1);
   ok(await page.isEnabled('[data-sv-update]') && await page.isEnabled('[data-sv-csv]'), 'a stable cell size restores the comparison before blur');
+  await page.fill(gridCell, '0.01'); await page.press(gridCell, 'Enter');
+  ok(await pending() && /larger cell/.test(await txt('[data-sv-why]')), 'an over-budget grid blocks Keep, Update and CSV with guidance');
+  await page.fill(gridCell, '2'); await page.press(gridCell, 'Enter');
+  ok(/approximate/i.test(await txt('[data-sv-methodline]')) && await E(() => /approximate/i.test(window.civilcraft.surfaceVolume.csvText())),
+    'a deliberately coarser grid is identified as approximate in the panel and CSV');
   await pick('[data-sv-method]', 'prism');
   ok(await steps() === s0 + 1 && JSON.stringify(await state((p) => p.volSurfaces())) === JSON.stringify(vs), 'editing fields leaves the saved comparison and undo history intact');
 

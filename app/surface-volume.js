@@ -12,10 +12,11 @@
  *     fully because the triangles are used, not samples. An outline is cut into triangles and every piece is clipped to them.
  *   Method `grid` (grid of cells): square cells on a grid anchored at whole multiples of the cell size (the Earthwork block's own), both surfaces read at the
  *     centers; each cell is a prism of d × area. `cell` is typed or automatic (about 250,000 cells, a tidy value).
+ *     Auto needs room for two cells on each axis. Both modes stop at four million visits, including partial edge cells.
  *
  *   compareSurfaces(base, comp, { method, cell, region: [[{x,y}…]…] | null, shrink, swell, keep }) →
  *     { ok, method, cut, fill, net, cutArea, fillArea, area, maxCut, maxFill, cell?, cells?, pieces: [{ xy: [x,y,x,y…], d: [..] }], zero: [[x1,y1,x2,y2]…], truncated, usable, haul, netAfterShrink, … }
- *     or { ok: false, why: 'empty' | 'outline' | 'nosurface' | 'invalid' | 'narrow' }. `shrink` (percent of the cut lost when it is compacted in fill) and `swell` (percent a cut grows when dug,
+ *     or { ok: false, why: 'empty' | 'outline' | 'nosurface' | 'invalid' | 'narrow' | 'limit' | 'precision' }. `shrink` (percent of the cut lost when it is compacted in fill) and `swell` (percent a cut grows when dug,
  *     loose volume to haul) are typed by the person; they change `usable`, `netAfterShrink` and `loose` only, never cut and fill in place.
  *   bands(maxAbs) → { step, edges } the depth bands the volume surface is colored by (a tidy step, up to 4 bands each side)
  *   volumeCsv(rec, res, labels) → text; parseCsv(text) → rows
@@ -274,30 +275,17 @@ function gridMethod(base, comp, region, cellIn, keep) {
   }
   const W = b.maxX - b.minX, H = b.maxY - b.minY;
   if (!(W > 0 && H > 0)) return { ok: false, why: 'empty' };
-  let c = cellIn > 0 ? cellIn : niceCell(Math.sqrt((W * H) / 250000)), raised = false;
-  let i0, i1, j0, j1;
-  for (;;) {
-    if (!(c > 0) || !fin(c * c)) return { ok: false, why: 'invalid', message: t('sv.bad.cell') };
-    i0 = Math.floor(b.minX / c); i1 = Math.ceil(b.maxX / c);
-    j0 = Math.floor(b.minY / c); j1 = Math.ceil(b.maxY / c);
-    // Count partial edge cells too. At 2^52 the next half-integer center is no longer representable.
-    const centers = Math.max(-i0, i1, -j0, j1) <= 2 ** 52;
-    if (centers && c * c > 0 && i1 > i0 && j1 > j0 && (i1 - i0) * (j1 - j0) <= 4e6) break;
-    c *= 2; raised = true;
+  const auto = cellIn <= 0, c = auto ? niceCell(Math.sqrt((W * H) / 250000)) : cellIn;
+  if (!(c > 0) || !fin(c * c)) return { ok: false, why: 'invalid', message: t('sv.bad.cell') };
+  if (auto && Math.min(W, H) < 2 * c) return { ok: false, why: 'narrow', message: t('sv.err.narrow') };
+  const i0 = Math.floor(b.minX / c), i1 = Math.ceil(b.maxX / c);
+  const j0 = Math.floor(b.minY / c), j1 = Math.ceil(b.maxY / c);
+  // At 2^52 the next half-integer center is no longer representable.
+  if (c * c === 0 || Math.max(-i0, i1, -j0, j1) > 2 ** 52 || i1 <= i0 || j1 <= j0) {
+    return { ok: false, why: 'precision', message: t('sv.err.precision') };
   }
-  if (raised) {
-    // On a narrow strip even both edges can land on cell centers. Each raised row must replace
-    // two finer rows, by width and center count. Include the same edge tolerance as Surface.locate.
-    const tooNarrow = (lo, hi) => {
-      if (hi - lo >= 2 * c) return false;
-      const rows = step => Math.floor((hi + 1e-9) / step + 0.5) - Math.ceil((lo - 1e-9) / step - 0.5);
-      const needed = 2 * Math.max(1, rows(c));
-      return Math.round((hi - lo) / (c / 2)) < needed || rows(c / 2) < needed;
-    };
-    if (tooNarrow(b.minX, b.maxX) || tooNarrow(b.minY, b.maxY)) {
-      return { ok: false, why: 'narrow', cell: c, cells: 0, raised, message: t('sv.err.narrow') };
-    }
-  }
+  // Coarsening can add or lose complete rows. Count the actual visits and leave the spacing choice to the user.
+  if ((i1 - i0) * (j1 - j0) > 4e6) return { ok: false, why: 'limit', message: t('sv.err.limit') };
   const cut = new Sum(), fill = new Sum();
   let cells = 0, nc = 0, nf = 0, maxCut = 0, maxFill = 0, truncated = false;
   const pieces = [], A = c * c;
@@ -316,8 +304,8 @@ function gridMethod(base, comp, region, cellIn, keep) {
       }
     }
   }
-  if (raised && !cells) return { ok: false, why: 'empty', cell: c, cells, raised, message: t('sv.method.raised') + ' ' + t('tui.err.no_cell') };
-  return { ok: true, method: 'grid', cut: cut.v, fill: fill.v, cutArea: nc * A, fillArea: nf * A, maxCut, maxFill, cell: c, cells, raised, pieces, zero: [], truncated };
+  if (auto && !cells) return { ok: false, why: 'empty', message: t('sv.err.nosample') };
+  return { ok: true, method: 'grid', cut: cut.v, fill: fill.v, cutArea: nc * A, fillArea: nf * A, maxCut, maxFill, cell: c, cells, raised: false, pieces, zero: [], truncated };
 }
 
 // Edits replace the Surface. Cache a comparison-only view with a deterministic first

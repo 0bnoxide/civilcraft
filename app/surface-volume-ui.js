@@ -64,7 +64,7 @@ export function createSurfaceVolume(ctx) {
     const { rec } = recOf();
     const out = rec.outline ? outlines().find((o) => o.key === rec.outline) : null;
     return { title: form.name.trim() || t('sv.name', { a: nameOf(rec.base), b: nameOf(rec.comp) }), base: nameOf(rec.base), comp: nameOf(rec.comp), outline: out ? outName(out) : t('sv.out.none'),
-      method: t('sv.m.' + r.method), unitLen: u.short, unitVol: u.vol, unitArea: u.area, date: new Date().toISOString().slice(0, 10), words: words2 };
+      method: r.method === 'grid' ? t('sv.grid.approx', { method: t('sv.m.grid') }) : t('sv.m.prism'), unitLen: u.short, unitVol: u.vol, unitArea: u.area, date: new Date().toISOString().slice(0, 10), words: words2 };
   }
   /** Volumes in the unit's report unit (cu yd / cu m) as typed numbers in the CSV: project units cubed are written in the table's own unit column. */
   function csvText(r) {
@@ -132,7 +132,7 @@ export function createSurfaceVolume(ctx) {
       if (res.swell) rows.push([t('sv.loose', { p: fixed(res.swell, 1) }), dd('data-sv-loose', volumeText(res.loose, u, 1))]);
       kids.push(el('dl', { className: 'cv-vol', 'data-sv-result': res.method }, ...rows.flatMap(([a, b]) => [el('dt', {}, a), b])));
       kids.push(el('p', { className: 'cv-note', 'data-sv-methodline': res.method },
-        res.method === 'grid' ? t('sv.method.grid', { cell: fixed(res.cell, 3).replace(/\.?0+$/, ''), u: unitOf(u).short, cells: res.cells.toLocaleString('en-US') }) + (res.raised ? ' ' + t('sv.method.raised') : '')
+        res.method === 'grid' ? t('sv.method.grid', { cell: fixed(res.cell, 3).replace(/\.?0+$/, ''), u: unitOf(u).short, cells: res.cells.toLocaleString('en-US') }) + ' ' + t('sv.grid.note')
           : t('sv.method.prism', { n: res.count.toLocaleString('en-US') })));
       if (res.truncated) kids.push(el('p', { className: 'cv-note', 'data-sv-truncated': '' }, t('sv.truncated')));
     }

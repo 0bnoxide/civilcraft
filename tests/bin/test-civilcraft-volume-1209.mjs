@@ -120,7 +120,7 @@ section('Grid cells');
   const gv = gridVolume(base, comp, { cell: 0.1 });
   ok(near(g.cut, gv.cut, 1e-9) && near(g.fill, gv.fill, 1e-9) && g.cells === gv.cells, 'the same cut and fill as the Earthwork grid', [g.cut, gv.cut]);
   const huge = SV.compareSurfaces(base, comp, { method: 'grid', cell: 0.0001, keep: false });
-  ok(huge.raised === true && huge.cell > 0.0001, 'a cell size that would need too many cells is raised and says so');
+  ok(!huge.ok && huge.why === 'limit' && huge.message.includes('larger'), 'an oversized typed grid asks for a larger cell without changing it');
 }
 
 section('Grid traversal limits');
@@ -129,44 +129,44 @@ section('Grid traversal limits');
     const rect = (z) => surf([[x, y, z], [x + w, y, z], [x + w, y + h, z], [x, y + h, z]], [[0, 1, 2], [0, 2, 3]]);
     return SV.compareSurfaces(rect(0), rect(1), { method: 'grid', cell, keep: false });
   };
-  for (const r of [grid(0, 0, 1e8, 0.001), grid(0, 0, 0.001, 1e8, 0.5)]) {
-    ok(!r.ok && r.raised && r.cell === 32 && r.message, 'a long strip with no sample after enlarging the grid cannot report zero volume', r);
-  }
   const strip = surf([[0, 0, 1], [1e8, 0, 1], [0, 0.001, 1]], [[0, 1, 2]]);
   const bins = strip.grid();
   ok(bins.nx * bins.ny === 1 && strip.locate(1, 0.0001), 'a skinny triangle stays searchable without building an oversized lookup grid');
   const thin = grid(500000, 5000000.49, 12, 0.02, 1);
-  ok(thin.ok && !thin.raised && thin.cells === 12 && thin.fill === 12, 'a thin strip containing grid centers keeps its requested resolution');
-  // 20.5 * 0.02 rounds just above 0.41. The TIN's edge tolerance applies at either requested spacing.
-  for (const [box, cells] of [
-    [[0, 0.3701, 11000, 0.41 - 0.3701], 1100000],
-    [[-0.41, 0, 0.41 - 0.3701, 11000], 1100000],
-    [[0, 0.3901, 21000, 0.41 - 0.3901], 1050000],
-    [[0.0025, 0.009, 15000, 0.0201], 750000],
-  ]) {
-    const raised = grid(...box, 0.01), direct = grid(...box, 0.02);
-    ok(raised.ok && raised.raised && raised.cell === direct.cell && !direct.raised && direct.cells === cells
-      && raised.cells === direct.cells && raised.fill === direct.fill, 'raised spacing samples the same edge cells as direct spacing', [raised.fill, direct.fill]);
+  ok(thin.ok && thin.cell === 1 && thin.cells === 12 && thin.fill === 12, 'a thin strip containing grid centers keeps its requested resolution');
+  const auto = grid(0, 0, 10, 10);
+  ok(auto.ok && auto.cell === 0.02 && auto.cells === 250000 && auto.fill === 100, 'Auto keeps its usual grid target');
+  for (const r of [grid(0, 0, 1e8, 0.001), grid(0, 0, 0.01, 40000, 0)]) {
+    ok(!r.ok && r.why === 'narrow' && r.message.includes('Triangle prisms'), 'Auto declines a strip too thin for its cells', r);
   }
-  const aligned = grid(0, 0, 40000, 0.01, 0.01);
-  ok(aligned.ok && !aligned.raised && aligned.cells === 4000000 && near(aligned.fill, 400), 'an aligned one-row grid exactly at the limit retains its volume');
+  const triangle = surf([[0, 10, 0], [10, 0, 0], [10, 10, 0]], [[0, 1, 2]]);
+  const missed = SV.compareSurfaces(triangle, flat(1), { method: 'grid', region: [[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 0, y: 4 }]] });
+  ok(!missed.ok && missed.why === 'empty' && missed.message, 'Auto cannot report zero if no center samples both surfaces');
+  // Four partial edge cells take the same strip from 4,000,000 to 4,000,004 visits.
+  for (const [y, h, coarse] of [[0.0101, 0.0499 - 0.0101, 200], [0.01, 0.04, 600]]) {
+    const aligned = grid(0, y, 10000, h, 0.01), shifted = grid(0.0025, y, 10000, h, 0.01);
+    const chosen = grid(0.0025, y, 10000, h, 0.02);
+    ok(aligned.ok && aligned.cells === 4000000 && near(aligned.fill, 400), 'exactly four million cells still fit', aligned);
+    ok(!shifted.ok && shifted.why === 'limit' && shifted.fill == null, 'an extra column cannot silently change the volume', shifted);
+    ok(chosen.ok && chosen.cell === 0.02 && near(chosen.fill, coarse), 'a deliberately coarser grid uses the chosen spacing', chosen);
+  }
   for (const box of [
-    [0.0025, 0, 40000, 0.01], [0, 0.0025, 0.01, 40000], [0.0025, 500000, 40000, 0.01],
-    [0.0025, 0.01, 15000, 0.0201], [0.01, 0.0025, 0.0201, 15000],
-    [0.0025, 0, 40000, 0.0101], [0.0025, 0.0049, 40000, 0.0102], [0.0025, 0.006, 30000, 0.016],
+    [0, 0, 1e8, 0.001, 0.5], [0, 0, 0.001, 1e8, 0.5], [0.1, 0.1, 2000, 2000, 1],
+    [0.0025, 0, 40000, 0.01, 0.01], [0, 0.0025, 0.01, 40000, 0.01, 0.01],
+    [0.0025, 0.0099, 9000, 0.0402, 0.01], [0.0099, 0.0025, 0.0402, 9000, 0.01],
+    [0.0025, 0.01, 15000, 0.0201, 0.01], [0, 0.3701, 11000, 0.41 - 0.3701, 0.01],
   ]) {
-    const r = grid(...box, 0.01);
-    ok(!r.ok && r.raised && r.why === 'narrow' && r.message.includes('Triangle prisms'), 'do not double the volume of a narrow strip to meet the grid limit', [r.cell, r.cells, r.fill]);
+    const r = grid(...box);
+    ok(!r.ok && r.why === 'limit' && r.message.includes('Triangle prisms'), 'typed grids count both rounded axes before sampling', r);
   }
-  const missed = grid(0, 0.012, 21000, 0.015, 0.01);
-  ok(!missed.ok && missed.raised && missed.why === 'empty' && missed.cells === 0, 'an enlarged grid that misses the strip cannot export zero');
-  const full = grid(0, 0, 2000, 2000, 1), shifted = grid(0.1, 0.1, 2000, 2000, 1);
-  ok(full.ok && !full.raised && full.cells === 4000000, 'exactly four million cells fit');
-  ok(shifted.ok && shifted.raised && shifted.cell === 2 && shifted.cells === 1000000 && shifted.fill === full.fill, 'partial rows and columns count toward the limit');
+  const edge = grid(0, 0.3701, 11000, 0.41 - 0.3701, 0.02);
+  ok(edge.ok && edge.cells === 1100000 && edge.fill === 440, 'direct spacing keeps the TIN tolerance at 20.5 times 0.02');
   for (const [x, y, cell] of [[1e16, 0, 1], [0, -1e16, 1], [2 ** 52, 0, 1], [0, 0, Number.MIN_VALUE]]) {
     const r = grid(x, y, 16, 16, cell);
-    ok(r.ok && r.raised && r.fill === 256 && r.cells * r.cell ** 2 === 256, 'grid indices and cell centers advance at ' + [x, y, cell], r);
+    ok(!r.ok && r.why === 'precision', 'unrepresentable cell centers or area stop before traversal at ' + [x, y, cell], r);
   }
+  const distant = grid(1e16, 0, 16, 16, 4);
+  ok(distant.ok && distant.cell === 4 && distant.fill === 256, 'a representable choice at large coordinates retains the volume');
   ok(!grid(0, 0, 10, 10, Number.MAX_VALUE).ok, 'a non-finite cell area cannot produce a report');
 }
 
