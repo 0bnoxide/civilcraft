@@ -427,6 +427,20 @@ function tinFaceIndex(surface) {
   } };
 }
 
+function facesOverlap(first, box, second) {
+  return boxesOverlap(box, faceBounds(second)) && !separates(first, second) && !separates(second, first);
+}
+
+/** The synchronous volume and 3D tools require the same interior-overlap test as compareTinVolumes. */
+export function hasOverlappingTinFaces(surface) {
+  const index = tinFaceIndex(surface);
+  for (let i = 0; i < surface.nT; i++) {
+    const first = tinFace(surface, i), box = faceBounds(first);
+    for (const j of index.candidates(box)) if (j > i && facesOverlap(first, box, tinFace(surface, j))) return true;
+  }
+  return false;
+}
+
 async function scanTinFaces(base, index, visit, pause) {
   const top = index.surface, dx = base.ox - top.ox, dy = base.oy - top.oy;
   const self = !visit, batch = 8192;
@@ -444,7 +458,7 @@ async function scanTinFaces(base, index, visit, pause) {
       }
       if (self && j <= i) continue;
       const second = tinFace(top, j);
-      if (!boxesOverlap(box, faceBounds(second)) || separates(first, second) || separates(second, first)) continue;
+      if (!facesOverlap(first, box, second)) continue;
       if (self) return 'invalid';
       visit(i, j, first, second);
     }

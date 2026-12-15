@@ -255,6 +255,56 @@ const reopen = (p) => Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).p
   ok(Project.fromJSON(old).project.volSurfaces().length === 0, 'an old file opens with none');
 }
 
+section('TIN coverage and unchanged ground');
+{
+  const pts = [[0, 0], [10, 0], [10, 10], [0, 10], [4, 4], [6, 4], [6, 6], [4, 6]].map(([x, y]) => [x, y, 0]);
+  const repeated = surf(pts, [[0, 1, 2], [0, 2, 3], [2, 1, 0]]);
+  const crossing = surf(pts, [[0, 1, 2], [1, 2, 3]]); // overlap and gap of equal area
+  const ring = surf(pts, [[0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]]);
+  const base = flat(0), up = flat(1), same = flat(0, { diag: 1 });
+  const invalid = (r) => !r.ok && r.why === 'invalid' && r.cut === undefined && r.fill === undefined;
+  for (const method of ['prism', 'grid']) {
+    const opts = { method, cell: 1 };
+    for (const [a, b] of [[repeated, up], [up, repeated], [crossing, up], [up, crossing]]) {
+      const r = SV.compareSurfaces(a, b, opts);
+      ok(invalid(r), method + ': reject internal overlap in either mesh', [r.why, r.cut, r.fill]);
+    }
+    const hole = SV.compareSurfaces(ring, up, opts);
+    ok(hole.ok && near(hole.fillArea, 96) && near(hole.fill, 96), method + ': shared edges are legal and the hole stays empty');
+    const zero = SV.compareSurfaces(base, same, opts);
+    ok(zero.ok && zero.cut === 0 && zero.fill === 0 && zero.cutArea === 0 && zero.fillArea === 0 && zero.area === 0,
+      method + ': unchanged ground has no cut or fill area', [zero.cutArea, zero.fillArea, zero.area]);
+    const rows = Object.fromEntries(SV.parseCsv(SV.volumeCsv(zero, {})));
+    ok(rows['Cut area'] === '0.0000' && rows['Fill area'] === '0.0000', method + ': CSV excludes unchanged areas');
+    for (const z of [() => 100, (x, y) => 1.2 * x + 0.037 * y]) {
+      const level = SV.compareSurfaces(square(z), square(z, { diag: 1 }), opts);
+      ok(level.ok && level.area === 0 && level.cut === 0 && level.fill === 0,
+        method + ': interpolation roundoff is not earthwork', [level.cutArea, level.fillArea]);
+    }
+    const shallow = SV.compareSurfaces(flat(100), flat(100 + 1e-9), opts);
+    ok(near(shallow.fillArea, 100) && near(shallow.fill, 1e-7, 1e-11), method + ': real shallow fill survives');
+    const split = SV.compareSurfaces(base, square((x) => x - 5), opts);
+    ok(near(split.cutArea, 50) && near(split.fillArea, 50) && near(split.cut, 125) && near(split.fill, 125),
+      method + ': a crossing still counts both sides');
+  }
+  let covered = 0;
+  const visit = (xy, d, a, b, cx, cy, i, j, area) => { covered += area; };
+  ok(invalid(SV.walkPieces(up, crossing, visit)) && covered === 0, '3D rejects overlap before drawing any pieces');
+  covered = 0;
+  const walked = SV.walkPieces(base, same, visit);
+  ok(walked.ok && near(covered, 100) && walked.cutArea === 0 && walked.fillArea === 0, '3D sees unchanged ground once', covered);
+  const half = SV.compareSurfaces(base, square((x, y) => x > y ? 3 : 0));
+  ok(near(half.fill, 50) && near(half.fillArea, 50) && half.cutArea === 0, 'an unchanged face beside fill is neutral');
+
+  const p = new Project();
+  const [a, b] = p.addExtraSurfaces('Surveys', [{ name: 'Repeated', ...repeated.toFaces() }, { name: 'Upper', ...up.toFaces() }]);
+  const rec = { base: a, comp: b, method: 'prism' };
+  const r = p.volCompare(rec);
+  ok(invalid(r) && r.message === I18N.t('cv.tin.invalid'), 'an invalid imported mesh explains the failure in the panel');
+  const id = p.addVolSurface('Saved definition', rec);
+  ok(invalid(reopen(p).volResult(id)), 'a reopened comparison cannot report invalid quantities');
+}
+
 section('Named TIN revisions and source compatibility');
 {
   const { applyIfcImport } = await imp('ifc-civil-read.js');

@@ -15,13 +15,14 @@
  *
  *   compareSurfaces(base, comp, { method, cell, region: [[{x,y}…]…] | null, shrink, swell, keep }) →
  *     { ok, method, cut, fill, net, cutArea, fillArea, area, maxCut, maxFill, cell?, cells?, pieces: [{ xy: [x,y,x,y…], d: [..] }], zero: [[x1,y1,x2,y2]…], truncated, usable, haul, netAfterShrink, … }
- *     or { ok: false, why: 'empty' | 'outline' | 'nosurface' }. `shrink` (percent of the cut lost when it is compacted in fill) and `swell` (percent a cut grows when dug,
+ *     or { ok: false, why: 'empty' | 'outline' | 'nosurface' | 'invalid' }. `shrink` (percent of the cut lost when it is compacted in fill) and `swell` (percent a cut grows when dug,
  *     loose volume to haul) are typed by the person; they change `usable`, `netAfterShrink` and `loose` only, never cut and fill in place.
  *   bands(maxAbs) → { step, edges } the depth bands the volume surface is colored by (a tidy step, up to 4 bands each side)
  *   volumeCsv(rec, res, labels) → text; parseCsv(text) → rows
  */
 
 import { t } from './i18n.js';
+import { hasOverlappingTinFaces } from './grading.js';
 import { tinComparisonProblem } from './tin-comparison.js';
 
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -78,9 +79,17 @@ export function clipTri(poly, tri) {
 }
 export const polyArea = (p) => { let s = 0; const n = p.length / 2; for (let i = 0; i < n; i++) { const j = (i + 1) % n; s += p[2 * i] * p[2 * j + 1] - p[2 * j] * p[2 * i + 1]; } return s / 2; };
 
-/** Splits a plan polygon with d at its corners by the line d = 0 → { pos, neg, seg } (polygons with d at every corner; seg the zero line's piece or null). */
+// Different diagonals can interpolate the same height a few floating-point steps apart.
+function depth(z0, z1) {
+  const dz = z1 - z0;
+  return Math.abs(dz) <= 8 * Number.EPSILON * Math.max(1, Math.abs(z0), Math.abs(z1)) ? 0 : dz;
+}
+
+/** Splits a plan polygon with d at its corners by the line d = 0 → { parts, seg } (polygons with d at every corner; optional zero line segment). */
 function splitZero(xy, d) {
-  const n = d.length, res = {};
+  // Keep neutral ground once for 3D coverage without counting its area on either side.
+  if (d.every((v) => v === 0)) return { parts: [{ xy, d }] };
+  const n = d.length, res = { parts: [] };
   for (const sign of [1, -1]) {
     const px = [], pd = [], cross = [];
     for (let i = 0; i < n; i++) {
@@ -88,7 +97,7 @@ function splitZero(xy, d) {
       if (fp >= 0) { px.push(xy[2 * i], xy[2 * i + 1]); pd.push(d[i]); }
       if ((fp > 0 && fq < 0) || (fp < 0 && fq > 0)) { const u = fp / (fp - fq), x = xy[2 * i] + (xy[2 * j] - xy[2 * i]) * u, y = xy[2 * i + 1] + (xy[2 * j + 1] - xy[2 * i + 1]) * u; px.push(x, y); pd.push(0); cross.push(x, y); }
     }
-    res[sign > 0 ? 'pos' : 'neg'] = pd.length >= 3 ? { xy: px, d: pd } : null;
+    if (pd.length >= 3) res.parts.push({ xy: px, d: pd });
     if (sign > 0 && cross.length === 4) res.seg = cross;
   }
   return res;
@@ -188,17 +197,17 @@ function prismMethod(A, B, region, keep, visit = null) {
   const tiny = 1e-12 * scale * scale;
   const take = (poly, planeA, planeB, ta, tb) => {
     const m = poly.length / 2, d = new Array(m);
-    for (let i = 0; i < m; i++) { const x = poly[2 * i], y = poly[2 * i + 1]; d[i] = (planeB.z0 + planeB.gx * x + planeB.gy * y) - (planeA.z0 + planeA.gx * x + planeA.gy * y); }
+    for (let i = 0; i < m; i++) { const x = poly[2 * i], y = poly[2 * i + 1]; d[i] = depth(planeA.z0 + planeA.gx * x + planeA.gy * y, planeB.z0 + planeB.gx * x + planeB.gy * y); }
     const sp = splitZero(poly, d);
     if (sp.seg) zero.push([sp.seg[0] + cx, sp.seg[1] + cy, sp.seg[2] + cx, sp.seg[3] + cy]);
-    for (const [part, sign] of [[sp.pos, 1], [sp.neg, -1]]) {
-      if (!part) continue;
+    for (const part of sp.parts) {
       const pr = prismOf(part);
       if (!(pr.a > tiny)) continue;
       count++;
       if (visit) visit(part.xy, part.d, planeA, planeB, cx, cy, ta, tb, pr.a);   // FX.1092: the 3D colors read every piece (its corners in coordinates moved by cx, cy)
       let top = 0; for (const v of part.d) top = Math.max(top, Math.abs(v));
-      if (sign > 0) { fill.add(pr.v); fillA.add(pr.a); if (top > maxFill) maxFill = top; } else { cut.add(-pr.v); cutA.add(pr.a); if (top > maxCut) maxCut = top; }
+      if (pr.v > 0) { fill.add(pr.v); fillA.add(pr.a); if (top > maxFill) maxFill = top; }
+      else if (pr.v < 0) { cut.add(-pr.v); cutA.add(pr.a); if (top > maxCut) maxCut = top; }
       if (keep) {
         if (pieces.length < MAX_PIECES) { const xy = new Array(part.xy.length); for (let i = 0; i < xy.length; i += 2) { xy[i] = part.xy[i] + cx; xy[i + 1] = part.xy[i + 1] + cy; } pieces.push({ xy, d: part.d }); } else truncated = true;
       }
@@ -267,7 +276,7 @@ function gridMethod(base, comp, region, cellIn, keep) {
       const z0 = base.elevationAt(x, y), z1 = comp.elevationAt(x, y);
       if (z0 === null || z1 === null) continue;
       cells++;
-      const dz = z1 - z0;
+      const dz = depth(z0, z1);
       if (dz > 0) { fill.add(dz * A); nf++; if (dz > maxFill) maxFill = dz; } else if (dz < 0) { cut.add(-dz * A); nc++; if (-dz > maxCut) maxCut = -dz; }
       if (keep) {
         if (pieces.length < MAX_PIECES) pieces.push({ xy: [x - c / 2, y - c / 2, x + c / 2, y - c / 2, x + c / 2, y + c / 2, x - c / 2, y + c / 2], d: [dz, dz, dz, dz] }); else truncated = true;
@@ -275,6 +284,18 @@ function gridMethod(base, comp, region, cellIn, keep) {
     }
   }
   return { ok: true, method: 'grid', cut: cut.v, fill: fill.v, cutArea: nc * A, fillArea: nf * A, maxCut, maxFill, cell: c, cells, raised, pieces, zero: [], truncated };
+}
+
+// Edits replace the Surface, so changing the method or outline need not rescan its faces.
+const overlaps = new WeakMap();
+function overlapsItself(surface) {
+  if (!overlaps.has(surface)) overlaps.set(surface, hasOverlappingTinFaces(surface));
+  return overlaps.get(surface);
+}
+
+function surfaceProblem(base, comp) {
+  if (!base || !comp) return { ok: false, why: 'nosurface' };
+  if (overlapsItself(base) || overlapsItself(comp)) return { ok: false, why: 'invalid', message: t('cv.tin.invalid') };
 }
 
 /**
@@ -285,7 +306,8 @@ function gridMethod(base, comp, region, cellIn, keep) {
  * Returns the same totals as compareSurfaces (keep = false), and `meshes` { A, B } (meshOf) so the caller can read the triangles.
  */
 export function walkPieces(base, comp, visit, { region = null } = {}) {
-  if (!base || !comp) return { ok: false, why: 'nosurface' };
+  const problem = surfaceProblem(base, comp);
+  if (problem) return problem;
   const A = meshOf(base), B = meshOf(comp);
   const r = prismMethod(A, B, region && region.length ? region : null, false, visit);
   if (!r.ok) return r;
@@ -296,9 +318,10 @@ export function walkPieces(base, comp, visit, { region = null } = {}) {
 
 /** The whole comparison (see the header). base / comp are tin.js Surfaces. */
 export function compareSurfaces(base, comp, { method = 'prism', cell = 0, region = null, shrink = 0, swell = 0, keep = true } = {}) {
-  if (!base || !comp) return { ok: false, why: 'nosurface' };
-  const rg = region && region.length ? region.filter((p) => p && p.length >= 3) : null;
   const t0 = Date.now();
+  const problem = surfaceProblem(base, comp);
+  if (problem) return problem;
+  const rg = region && region.length ? region.filter((p) => p && p.length >= 3) : null;
   const r = method === 'grid' ? gridMethod(base, comp, rg, fin(cell) ? cell : 0, keep) : prismMethod(meshOf(base), meshOf(comp), rg, keep);
   if (!r.ok) return r;
   const s = Math.min(99, Math.max(0, fin(shrink) ? shrink : 0)), w = Math.min(500, Math.max(0, fin(swell) ? swell : 0));
