@@ -33,6 +33,7 @@ const { Project } = await imp('project.js');
 const { surfaceFromFaces } = await imp('tin.js');
 const SV = await imp('surface-volume.js');
 const { setArc } = await imp('featureline.js');
+const { parseCalls, runCalls } = await imp('parcels.js');
 const { gridVolume } = await imp('grading.js');
 
 let pass = 0, fail = 0;
@@ -88,7 +89,12 @@ section('Outlines');
   const rl = SV.compareSurfaces(base, up, { region: [L] });
   ok(near(rl.fill, 64) && near(rl.fillArea, 64) && near(rl.cut, 0), 'an L-shaped outline (not convex): 64 over 64 of area', [rl.fill, rl.fillArea]);
   const bow = [{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 10, y: 0 }, { x: 0, y: 10 }];
-  ok(SV.compareSurfaces(base, up, { region: [bow] }).why === 'outline', 'an outline that crosses itself is refused');
+  const tiny = [{ x: 5, y: 5 }, { x: 5.0001, y: 5 }, { x: 5.0001, y: 5.0001 }, { x: 5, y: 5.0001 }];
+  for (const method of ['prism', 'grid']) {
+    const run = (poly, cell = 1) => SV.compareSurfaces(base, up, { region: [poly], method, cell });
+    ok(run(bow).why === 'outline' && run(bow.slice(0, 2)).why === 'outline', method + ' refuses crossing or incomplete rings');
+    ok(near(run(tiny, 0.00001).fill, 1e-8, 1e-12), method + ' accepts a small square inside a larger surface');
+  }
   ok(SV.compareSurfaces(base, up, { region: [[{ x: 50, y: 50 }, { x: 60, y: 50 }, { x: 60, y: 60 }]] }).why === 'empty', 'an outline off both surfaces says there is nothing');
   const far = square(() => 1, { ox: 20 });
   ok(SV.compareSurfaces(base, far).why === 'empty', 'surfaces that do not overlap say so');
@@ -309,6 +315,26 @@ section('Curved comparison outlines');
   ok(near(initial.fill, disk, band) && near(p.volCompare(rec).fill, 200), 'changing only the bulges invalidates the cached region');
   p.undo();
   ok(near(p.volCompare(rec).fill, disk, band), 'undo restores the curved comparison');
+
+  const deed = parseCalls('C R 10 D 270 left CB S 45 W\nC R 10 D 90 left CB N 45 E');
+  const major = runCalls({ x: 10, y: 0 }, deed.calls).pts.slice(0, -1);
+  const rings = [major, major.map((v, i) => ({ ...v, b: -major[1 - i].b })),
+    [{ x: -10, y: 0, b: 1 }, { x: 10, y: 0, b: -1 }],
+    [{ x: -10, y: 0, b: -1 }, { x: 10, y: 0 }, { x: 10, y: 5 }, { x: -10, y: 5 }]];
+  p.change('Deed and invalid rings', (s) => {
+    for (const [i, pts] of rings.entries()) {
+      s.parcels.push({ id: 'r' + (10 + i), pts });
+      s.features.push({ id: 'f' + (10 + i), use: 'off', closed: true, pts: pts.map((q) => ({ ...q, z: 0 })) });
+    }
+  });
+  for (const prefix of ['pcr', 'ftf']) for (const method of ['prism', 'grid']) {
+    for (const i of [10, 11, 12, 13]) {
+      const outline = prefix + i, id = p.addVolSurface('Compare', { base, comp, outline, method, cell: 0.1 });
+      const live = p.volResult(id), saved = reopen(p).volResult(id);
+      if (i < 12) ok(near(live.fill, disk, band) && near(saved.fill, live.fill), method + ' keeps major arc ' + outline + ' on reopen', [live.fill, saved.fill]);
+      else ok(live.why === 'outline' && saved.why === 'outline', method + ' refuses retraced or crossing arcs ' + outline + ' before and after reopen', [live.fill, saved.fill]);
+    }
+  }
 
   // Straighten either semicircle in the editor. Only the second straightening removes the enclosure.
   for (const i of [0, 1]) {

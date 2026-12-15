@@ -45,15 +45,21 @@ function segCross(p, q, r, s) {   // a proper crossing, or a touch, of segment p
   const on = (a, b, c) => Math.min(a.x, b.x) - 1e-12 <= c.x && c.x <= Math.max(a.x, b.x) + 1e-12 && Math.min(a.y, b.y) - 1e-12 <= c.y && c.y <= Math.max(a.y, b.y) + 1e-12;
   return (d1 === 0 && on(p, q, r)) || (d2 === 0 && on(p, q, s)) || (d3 === 0 && on(r, s, p)) || (d4 === 0 && on(r, s, q));
 }
-export function isSimple(b) {
+export function isSimple(b, { minEdge = TOL, minArea = 1e-9 } = {}) {
   const n = b?.length || 0;
   if (n < 3 || b.some((p) => !fin(p.x) || !fin(p.y))) return false;
   let a = 0;
-  for (let i = 0; i < n; i++) { const p = b[i], q = b[(i + 1) % n]; a += p.x * q.y - q.x * p.y; if (Math.hypot(q.x - p.x, q.y - p.y) <= TOL) return false; }
-  if (!(Math.abs(a / 2) > 1e-9)) return false;
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-    if (j === i + 1 || (i === 0 && j === n - 1)) continue;   // neighbours share a corner
-    if (segCross(b[i], b[(i + 1) % n], b[j], b[(j + 1) % n])) return false;
+  for (let i = 0; i < n; i++) { const p = b[i], q = b[(i + 1) % n]; a += p.x * q.y - q.x * p.y; if (Math.hypot(q.x - p.x, q.y - p.y) <= minEdge) return false; }
+  if (!(Math.abs(a / 2) > minArea)) return false;
+  // Sweep by left endpoint so a finely tessellated curve need not test every pair of edges.
+  const edges = b.map((p, i) => ({ i, left: Math.min(p.x, b[(i + 1) % n].x) })).sort((u, v) => u.left - v.left);
+  for (let k = 0; k < n; k++) {
+    const i = edges[k].i, p = b[i], q = b[(i + 1) % n], right = Math.max(p.x, q.x) + 1e-12;
+    for (let h = k + 1; h < n && edges[h].left <= right; h++) {
+      const j = edges[h].i, gap = Math.abs(i - j);
+      if (gap === 1 || gap === n - 1) continue;   // neighbours share a corner
+      if (segCross(p, q, b[j], b[(j + 1) % n])) return false;
+    }
   }
   return true;
 }

@@ -24,6 +24,7 @@
 import { t } from './i18n.js';
 import { flatten, hasArcs } from './featureline.js';
 import { Surface } from './tin.js';
+import { isSimple } from './surface-edit.js';
 import { hasOverlappingTinFaces } from './grading.js';
 import { tinComparisonProblem } from './tin-comparison.js';
 
@@ -315,10 +316,18 @@ function comparisonSurface(surface) {
   return result;
 }
 
-function comparisonPair(base, comp) {
+function comparisonPair(base, comp, region) {
   if (!base || !comp) return { ok: false, why: 'nosurface' };
   const a = comparisonSurface(base), b = comparisonSurface(comp);
   if (!a || !b) return { ok: false, why: 'invalid', message: t('cv.tin.invalid') };
+  for (const poly of region || []) {
+    if (!poly || poly.length < 3) return { ok: false, why: 'outline' };
+    // Use local coordinates and the prism's relative area tolerance, not the boundary editor's minimum side length.
+    const local = poly.map((p) => ({ x: p.x - poly[0].x, y: p.y - poly[0].y }));
+    let scale = 0;
+    for (const p of local) scale = Math.max(scale, Math.abs(p.x), Math.abs(p.y));
+    if (!isSimple(local, { minEdge: 0, minArea: 1e-12 * scale * scale })) return { ok: false, why: 'outline' };
+  }
   return { ok: true, base: a, comp: b };
 }
 
@@ -330,7 +339,7 @@ function comparisonPair(base, comp) {
  * Returns the same totals as compareSurfaces (keep = false), and `meshes` { A, B } (meshOf) so the caller can read the triangles.
  */
 export function walkPieces(base, comp, visit, { region = null } = {}) {
-  const pair = comparisonPair(base, comp);
+  const pair = comparisonPair(base, comp, region);
   if (!pair.ok) return pair;
   const A = meshOf(pair.base), B = meshOf(pair.comp);
   const r = prismMethod(A, B, region && region.length ? region : null, false, visit);
@@ -343,10 +352,9 @@ export function walkPieces(base, comp, visit, { region = null } = {}) {
 /** The whole comparison (see the header). base / comp are tin.js Surfaces. */
 export function compareSurfaces(base, comp, { method = 'prism', cell = 0, region = null, shrink = 0, swell = 0, keep = true } = {}) {
   const t0 = Date.now();
-  const pair = comparisonPair(base, comp);
+  const pair = comparisonPair(base, comp, region);
   if (!pair.ok) return pair;
-  const rg = region && region.length ? region.filter((p) => p && p.length >= 3) : null;
-  const r = method === 'grid' ? gridMethod(pair.base, pair.comp, rg, fin(cell) ? cell : 0, keep) : prismMethod(meshOf(pair.base), meshOf(pair.comp), rg, keep);
+  const r = method === 'grid' ? gridMethod(pair.base, pair.comp, region, fin(cell) ? cell : 0, keep) : prismMethod(meshOf(pair.base), meshOf(pair.comp), region, keep);
   if (!r.ok) return r;
   const s = Math.min(99, Math.max(0, fin(shrink) ? shrink : 0)), w = Math.min(500, Math.max(0, fin(swell) ? swell : 0));
   r.net = r.fill - r.cut;
@@ -485,7 +493,6 @@ export function installSurfaceVolume(Project) {
     if (reason) return { ok: false, why: 'incompatible', message: t('cv.tin.incompatible', { reason }) };
     const poly = rec.outline ? this.volOutlines().find((o) => o.key === rec.outline)?.poly : null;
     if (rec.outline && !poly) return { ok: false, why: 'nooutline' };
-    if (poly && poly.length < 3) return { ok: false, why: 'outline' };   // never drop a sub-tolerance ring and compare the whole site
     const key = [rec.method, rec.cell || 0, rec.shrink || 0, rec.swell || 0, keep ? 1 : 0, poly ? JSON.stringify(poly) : ''].join('|');
     let m = cache.get(A); if (!m) cache.set(A, m = new WeakMap());
     const hit = m.get(B);
