@@ -15,6 +15,7 @@ const D = await import(pathToFileURL(path.join(APP, 'drawing.js')).href);
 const F = await import(pathToFileURL(path.join(APP, 'featureline.js')).href);
 const S = await import(pathToFileURL(path.join(APP, 'snap.js')).href);
 const P = await import(pathToFileURL(path.join(APP, 'parcels.js')).href);
+const { fitCircle } = await import(pathToFileURL(path.join(APP, 'survey-tools.js')).href);
 let pass = 0, fail = 0;
 const ok = (c, m, x) => { if (c) { pass++; console.log('  ok   ' + m); } else { fail++; console.log('  FAIL ' + m + (x !== undefined ? ' - ' + JSON.stringify(x) : '')); } };
 const near = (a, b, e = 1e-9) => Math.abs(a - b) <= e;
@@ -36,6 +37,22 @@ const A = F.arcOf(ar.pts[0], ar.pts[1], ar.pts[0].b);
 ok(A && near(A.r, 5, 1e-9) && near(A.cx, 5, 1e-9) && near(A.cy, 0, 1e-9), 'arc through three points: radius 5 about (5,0)', A);
 ok(near(A.L, Math.PI * 5, 1e-9), 'arc: length is half the circle');
 ok(mk('arc', [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 10, y: 0 }]).problem === 'dw.bad.arc', 'arc: three in a line refused');
+// Best Fit draws the arc from its two fitted elevations. Check the saved feature in both directions.
+for (const [sweep, z0, z1] of [[-90, 100, 110], [90, 100, 110], [-270, -5, -15], [270, -5, -15], [-90, 7, 7]]) {
+  const pts = Array.from({ length: 9 }, (_, i) => {
+    const angle = (sweep * i / 8) * Math.PI / 180;
+    return { x: 10 * Math.cos(angle), y: 10 * Math.sin(angle), z: z0 + (z1 - z0) * i / 8 };
+  });
+  for (const order of [pts, pts.slice().reverse()]) {
+    const fit = fitCircle(order);
+    const arc = F.cleanFeature(mk('arc', [fit.a, fit.mid, fit.b]));
+    const [a, mid, b] = F.insertVertex(arc, 0).pts;
+    const name = 'best fit ' + sweep + (order === pts ? ' forward' : ' reversed');
+    ok(near(fit.deltaDeg, Math.abs(sweep)) && near(mid.x, pts[4].x) && near(mid.y, pts[4].y), name + ' follows the survey arc');
+    ok(near(a.z, order[0].z) && near(mid.z, pts[4].z) && near(b.z, order.at(-1).z),
+      name + ' keeps start, middle and end elevations', [a.z, mid.z, b.z]);
+  }
+}
 // circle
 let c = mk('circle', [{ x: 10, y: 20 }, { x: 15, y: 20 }]);
 ok(c.closed && c.pts.length === 2 && c.pts.every((p) => p.b === 1), 'circle: two half-circle vertices, closed');

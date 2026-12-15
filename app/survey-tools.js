@@ -214,7 +214,7 @@ export function fitCircle(points) {
   if (lastPos < firstPos) { aStart += sweep; turn = -1; }
   const aEnd = aStart + turn * sweep;
   const pt = (a) => ({ x: mx + cx + r * Math.cos(a), y: my + cy + r * Math.sin(a) });
-  const rows = P.map((p, k) => ({ i: p.i, off: Math.hypot(U[k].x - cx, U[k].y - cy) - r, ang: ang[k], z: p.z, s: turn * wrapTo(turn * (ang[k] - aStart), -1e-9) * r }));
+  const rows = P.map((p, k) => ({ i: p.i, off: Math.hypot(U[k].x - cx, U[k].y - cy) - r, ang: ang[k], z: p.z, s: wrapTo(turn * (ang[k] - aStart), -1e-9) * r }));
   const zf = zFit(rows);
   const sMax = sweep * r, a = { ...pt(aStart), ...(zf ? { z: zf(0) } : {}) }, b = { ...pt(aEnd), ...(zf ? { z: zf(sMax) } : {}) };
   const mid = pt(aStart + (turn * sweep) / 2);
