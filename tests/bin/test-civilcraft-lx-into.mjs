@@ -883,3 +883,113 @@ for (const schema of ['IFC4', 'IFC4X3_ADD2']) {
     assertPartialProfile(d, ['GRADE 2']);
   });
 }
+
+const { buildProfile } = await mod('profile.js');
+const threePoints = (mid) => [{ sta: 0, z: 100, L: 0 }, { sta: 50, z: mid, L: 0 }, { sta: 100, z: 102, L: 0 }];
+const savedMidpoint = (h) => buildProfile(h.current().profiles[1].pvis).elevationAt(50);
+
+async function pointIntegrityFixture() {
+  const h = await profileParserFixture();
+  h.current().profiles[1].pvis = threePoints(110);
+  h.ctx.project = nativeCopy(h.ctx.project);
+  assert.equal(savedMidpoint(h), 110);
+  return h;
+}
+
+for (const format of profileFormats) {
+  for (const primary of [true, false]) {
+    test(format + ' rejects an entire ' + (primary ? 'primary' : 'alternate') + ' with an invalid middle point', async () => {
+      const h = await pointIntegrityFixture();
+      const { ctx, alignment, current, road, importFile, openLandXml } = h;
+      const before = structuredClone(current());
+      const healthy = primary ? road(100) : nativeCopy(ctx.project);
+      const target = primary ? alignment(healthy) : alignment(healthy).profiles[1];
+      target.pvis = threePoints(113);
+      const label = primary ? 'Grade' : 'Grade 2';
+      let damaged;
+      if (format === 'LandXML') {
+        const xml = landXmlOf(healthy);
+        damaged = xml.replace('<PVI>50 113</PVI>', '<PVI>50 invalid</PVI>');
+        assert.notEqual(damaged, xml);
+      } else if (primary) {
+        // A shorter IFC 4.3 layout cannot recover the point missing from the declared table.
+        const endpoints = road(100);
+        alignment(endpoints).pvis = [threePoints(113)[0], threePoints(113)[2]];
+        const { text } = writeCivilIfc(civilIfcModel(endpoints), { schema: format });
+        damaged = text.replace(/('PVIs',\$,IFCTEXT\(')[^']*('\))/, (_, head, tail) => head + '0,100,0;50,,0;100,102,0' + tail);
+        assert.notEqual(damaged, text);
+      } else {
+        const { text } = writeCivilIfc(civilIfcModel(healthy), { schema: format });
+        damaged = editIfcProfileTable(text, (rows) => {
+          rows.find((p) => p.name === label).pvis[1][1] = 'invalid';
+          return JSON.stringify(rows);
+        });
+      }
+
+      for (let replay = 0; replay < 2; replay++) {
+        const { d, res } = format === 'LandXML' ? await openLandXml(damaged) : importIfcText(ctx.project, damaged);
+        const undo = ctx.project.undoStack.length;
+        ctx.project = nativeCopy(ctx.project);
+        assert.equal(savedMidpoint(h), 110, 'reopen must retain the saved geometry at station 50');
+        assert.deepEqual(current(), before);
+        assert.equal(undo, 0);
+        assert.deepEqual(res.alSame, ['CL']);
+        assertPartialProfile(d, [label]);
+      }
+
+      assert.deepEqual((await importFile(format, healthy)).alProfiles, ['CL']);
+      assert.equal(current().profiles[1].id, before.profiles[1].id);
+      assert.equal(savedMidpoint(h), 113);
+      assert.equal(ctx.project.undoStack.length, 1);
+      ctx.project.undo();
+      assert.deepEqual(current(), before);
+      ctx.project.redo();
+      ctx.project = nativeCopy(ctx.project);
+      assert.equal(savedMidpoint(h), 113);
+      assert.deepEqual((await importFile(format, healthy)).alSame, ['CL']);
+      assert.equal(ctx.project.undoStack.length, 0);
+    });
+  }
+}
+
+for (const schema of SCHEMAS) {
+  for (const invalid of [null, '', ' ', false, true]) {
+    test(schema + ' rejects an alternate with a non-numeric elevation ' + JSON.stringify(invalid), async () => {
+      const h = await pointIntegrityFixture();
+      const { ctx, current, alignment } = h;
+      const before = structuredClone(current());
+      const source = nativeCopy(ctx.project);
+      alignment(source).profiles = [alignment(source).profiles[1]];
+      const { text } = writeCivilIfc(civilIfcModel(source), { schema });
+      const damaged = editIfcProfileTable(text, (rows) => {
+        rows[0].pvis[1][1] = invalid;
+        return JSON.stringify(rows);
+      });
+      const { d, res } = importIfcText(ctx.project, damaged);
+      assert.equal(savedMidpoint(h), 110);
+      assert.deepEqual(current(), before);
+      assert.equal(ctx.project.undoStack.length, 0);
+      assert.deepEqual(res.alSame, ['CL']);
+      assert.equal(d.r.alignments[0].moreProfiles, undefined, 'a rejected table grade cannot fall back to its shorter layout');
+      assertPartialProfile(d, ['Grade 2']);
+    });
+  }
+}
+
+test('LandXML Open counts the skipped profile and keeps the established cap message', async () => {
+  const { ctx, open } = harness({ crs: null });
+  const source = await pointIntegrityFixture();
+  const xml = landXmlOf(source.ctx.project).replace('<PVI>50 110</PVI>', '<PVI>50,</PVI>');
+  ctx.project = new Project();
+  await open(xml);
+  assert.deepEqual(ctx.project.state.alignments[0].profiles.map((p) => p.name), ['Crown']);
+  assert.ok(ctx.lastReport.includes(t('in.al.profile.incomplete', { name: 'CL' })));
+  assert.ok(ctx.lastReport.includes(t('cv.lx.profiles.partial', { name: 'CL', n: 2, total: 3 })));
+  assert.ok(!ctx.lastReport.includes(t('cv.lx.profiles.all', { name: 'CL', n: 2 })));
+
+  const overCap = await tailRevision(22);
+  ctx.project = new Project();
+  await open(landXmlOf(overCap.ctx.project));
+  assert.equal(ctx.project.state.alignments[0].profiles.length, 20);
+  assert.ok(ctx.lastReport.includes(t('cv.lx.profiles.partial', { name: 'CL', n: 21, total: 22 })));
+});

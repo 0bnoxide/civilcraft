@@ -62,7 +62,7 @@ import { railDefaults, cleanRail } from './rail.js';
 import { activeId, addProfile, cleanProfileKeys, cleanProfileName, MAX_MIGRATED_ALTERNATES, uniqueName } from './profiles.js';
 import { MAX_MORE_PROFILES } from './project.js';
 import { buildProfile } from './profile.js';
-import { readFrame, readAlignments, segEnd, KIND_OF, layoutToPis as layoutToPisX, layoutToPvis as layoutToPvisX } from './ifc/align-read.js';   // 2026-11: the alignment reader is shared (lib/ifc)
+import { readFrame, readAlignments, readPviRows, readPviTable, segEnd, KIND_OF, layoutToPis as layoutToPisX, layoutToPvis as layoutToPvisX } from './ifc/align-read.js';   // 2026-11: the alignment reader is shared (lib/ifc)
 
 export { segEnd, KIND_OF };
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -95,13 +95,16 @@ const HOOKS = {
  */
 function fullProfiles(fr, list, rowAt) {   // rowAt(start) → a table row (file units) → project units
   const { g, P } = fr, byGid = new Map();
-  for (const [id, sets] of P) if (typeof sets.CadCraft_Alignment?.PVIs === 'string') byGid.set(g.str(g.a(id, 'GlobalId')), sets.CadCraft_Alignment.PVIs);
+  for (const [id, sets] of P) if (sets.CadCraft_Alignment?.PVIs != null) byGid.set(g.str(g.a(id, 'GlobalId')), sets.CadCraft_Alignment.PVIs);
   for (const a of list) {
     const txt = a.from === 'layout' && a.gid ? byGid.get(a.gid) : null;
-    if (!txt) continue;
-    const num = (q) => q.split(',').map(Number);
-    const tab = txt.split(';').filter(Boolean).map(num).map(rowAt(a.start));
-    if (tab.length < 2 || tab.some((q) => !fin(q.sta) || !fin(q.z) || !fin(q.L))) continue;
+    if (txt == null || txt === '') continue;
+    const tab = readPviTable(txt, rowAt(a.start));
+    if (!tab.length) {
+      // The layout may be clipped. It cannot stand in for a damaged full profile.
+      a.pvis = [];
+      continue;
+    }
     const full = buildProfile(tab);
     if (!full.ok) continue;
     if (a.pvis.length >= 2) {
@@ -340,10 +343,8 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     }
     return rows.flatMap((x) => {
       const name = typeof x?.name === 'string' ? x.name.trim().slice(0, 120) : '';
-      const pvis = (Array.isArray(x?.pvis) ? x.pvis : [])
-        .filter((q) => Array.isArray(q) && fin(+q[0]) && fin(+q[1]))
-        .map(([sta, z, L]) => row([+sta, +z, fin(+L) ? +L : 0]));
-      if (pvis.length >= 2) return [{ name: name || t('lx.def.profile'), pvis }];
+      const pvis = readPviRows(x?.pvis, row);
+      if (pvis.length) return [{ name: name || t('lx.def.profile'), pvis }];
       skipProfile(a, name);
       return [];
     });
@@ -359,8 +360,9 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   const civil = (a, id) => {
     const c = P.get(id)?.CadCraft_Alignment;
     const psetName = typeof c?.ProfileName === 'string' ? c.ProfileName.trim().slice(0, 120) : '';
+    const hasPviTable = c?.PVIs != null && c.PVIs !== '';
     if (a.from === 'pset') {
-      if (psetName || c?.PVIs) namePrimary(a, psetName);
+      if (psetName || hasPviTable) namePrimary(a, psetName);
       keepProfiles(a, morePset(a, c, byK));
       return;
     }
@@ -382,9 +384,9 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     // CivilCraft file's whole tables (its child layouts are clipped to the alignment), else the child alignments under their names
     const vert = kids.find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL');
     const pn = ((vert !== undefined && g.str(g.a(vert, 'Name'))) || psetName).slice(0, 120);
-    if (vert !== undefined || pn || c?.PVIs) namePrimary(a, pn);
+    if (vert !== undefined || pn || hasPviTable) namePrimary(a, pn);
     const more = morePset(a, c, onMap(start)), remainingNames = [];
-    if (!more.length) for (const ch of childrenOf.get(id) || []) {
+    if (!more.length && !skippedProfiles.has(a)) for (const ch of childrenOf.get(id) || []) {
       const lay = (N.get(ch) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL');
       const name = (g.str(g.a(lay, 'Name')) || g.str(g.a(ch, 'Name')) || '').slice(0, 120);
       if (more.length > MAX_MIGRATED_ALTERNATES) {

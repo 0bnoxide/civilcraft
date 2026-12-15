@@ -317,6 +317,7 @@ export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', f
 // ---------------------------------------------------------------------------
 
 const nums = (s) => { const t = String(s || '').trim(); return t ? t.split(/[\s,]+/).map(Number) : []; };
+const profileNumber = (field) => field.trim() ? Number(field) : NaN;
 
 const VERTICAL_NAME_LIMIT = 200;
 const IFC_IDENTIFIER_LIMIT = 255;
@@ -676,15 +677,23 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
     for (const pr of kids(a, 'Profile')) {
       for (const pa of kids(pr, 'ProfAlign')) {
         const pvis = [];
+        let incomplete = false, approximated = false;
         for (const c of pa.children) {
-          const v = nums(textOf(c)), usable = Number.isFinite(v[0]) && Number.isFinite(v[1]);
-          if (c.name === 'PVI' && usable) pvis.push({ sta: v[0], z: v[1], L: 0 });
-          else if (c.name === 'ParaCurve' && usable) pvis.push({ sta: v[0], z: v[1], L: Number(c.attrs.length) || 0 });
-          else if (c.name === 'CircCurve' && usable && Number(c.attrs.radius) > 0) pvis.push({ sta: v[0], z: v[1], L: 0, R: Number(c.attrs.radius) });   // 0.11 FX.366
-          else if (c.name === 'CircCurve' || c.name === 'UnsymParaCurve') note(t('lx.vc.other')), usable && pvis.push({ sta: v[0], z: v[1], L: 0 });
+          if (!['PVI', 'ParaCurve', 'CircCurve', 'UnsymParaCurve'].includes(c.name)) continue;
+          const v = textOf(c).trim().split(/\s*,\s*|\s+/).map(profileNumber);
+          const L = c.name === 'ParaCurve' ? profileNumber(c.attrs.length ?? '0') : 0;
+          const R = c.name === 'CircCurve' ? profileNumber(c.attrs.radius ?? '0') : 0;
+          if (v.length !== 2 || !v.every(Number.isFinite) || !Number.isFinite(L) || !Number.isFinite(R)) {
+            incomplete = true;
+            break;
+          }
+          if (c.name === 'UnsymParaCurve' || (c.name === 'CircCurve' && !(R > 0))) approximated = true;
+          pvis.push({ sta: v[0], z: v[1], L, ...(R > 0 ? { R } : {}) });
         }
-        if (pvis.length >= 2) rec.profiles.push({ name: pa.attrs.name || t('lx.def.profile'), pvis });
-        else (rec.omittedProfileNames ||= []).push(pa.attrs.name || null);
+        if (!incomplete && pvis.length >= 2) {
+          rec.profiles.push({ name: pa.attrs.name || t('lx.def.profile'), pvis });
+          if (approximated) note(t('lx.vc.other'));
+        } else (rec.omittedProfileNames ||= []).push(pa.attrs.name || null);
       }
       for (const ps of kids(pr, 'ProfSurf')) {
         const v = nums(textOf(kid(ps, 'PntList2D'))), pts = [];

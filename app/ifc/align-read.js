@@ -238,6 +238,19 @@ export function readFrame(f, units = null) {
   return { f, g, P, N, raw, geo, rot, sc, k, LEN: sc * k, fileUnit, pu, toProject };
 }
 
+// Reject the whole declared profile if any row would change shape when discarded or coerced.
+export function readPviRows(rows, toPvi) {
+  if (!Array.isArray(rows) || rows.length < 2 || rows.some((r) => !Array.isArray(r) || r.length < 2 || r.length > 3 || !r.every(fin))) return [];
+  const pvis = rows.map(toPvi);
+  return pvis.every(({ sta, z, L }) => fin(sta) && fin(z) && fin(L)) ? pvis : [];
+}
+
+export function readPviTable(text, toPvi) {
+  if (typeof text !== 'string') return [];
+  const rows = text.split(';').map((row) => row.split(',').map((field) => field.trim() ? Number(field) : NaN));
+  return readPviRows(rows, toPvi);
+}
+
 export function readAlignments(f, { units = null, t = enT, layout = false, frame = null, hooks = {} } = {}) {
   const fr = frame || readFrame(f, units);
   // a host's frame may scale heights apart from lengths (zs), convert map heights with their own factor (kz) and scale grades (gr)
@@ -342,13 +355,12 @@ export function readAlignments(f, { units = null, t = enT, layout = false, frame
   for (const [id, sets] of P) {
     const c = sets.CadCraft_Alignment;
     if (!c || typeof c.PIs !== 'string' || used.has(id) || f.schemaName === 'IFC4X3') continue;
-    const num = (s) => s.split(',').map(Number);
     const pis = c.PIs.split(';').filter(Boolean).map((row) => row.split(',')).map(([x, y, r, a, b, tr, ca]) => ({ x: +x * k, y: +y * k, r: (+r || 0) * k, ...(+a ? { ls1: +a * k } : {}), ...(+b ? { ls2: +b * k } : {}), ...(tr && tr !== 'clothoid' ? { tr } : {}), ...(+ca ? { cant: +ca } : {}) }));   // tr, cant: 71.26 / B
-    const pvis = (c.PVIs || '').split(';').filter(Boolean).map(num).map(([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k }));
+    const pvis = readPviTable(c.PVIs, ([sta, z, L = 0]) => ({ sta: sta * k, z: z * k, L: L * k }));
     if (pis.length < 2 || pis.some((p) => !fin(p.x) || !fin(p.y))) continue;
     let rail = null;
     try { rail = c.RailSettings && hooks.rail ? hooks.rail(JSON.parse(c.RailSettings), pu) : null; } catch { rail = null; }
-    out.alignments.push({ name: g.str(g.a(id, 'Name')) || t('ifc.in.al.name', { n: out.alignments.length + 1 }), start: (fin(c.StartStation) ? c.StartStation : 0) * k, pis, pvis: pvis.length >= 2 ? pvis : [], from: 'pset', notes: [], design: designOf(id), ...(rail ? { rail } : {}) });
+    out.alignments.push({ name: g.str(g.a(id, 'Name')) || t('ifc.in.al.name', { n: out.alignments.length + 1 }), start: (fin(c.StartStation) ? c.StartStation : 0) * k, pis, pvis, from: 'pset', notes: [], design: designOf(id), ...(rail ? { rail } : {}) });
     used.add(id);
     hooks.alignment?.(out.alignments[out.alignments.length - 1], id);
   }

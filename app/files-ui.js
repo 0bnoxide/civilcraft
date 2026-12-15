@@ -280,7 +280,7 @@ export function mountFiles(ctx) {
       p.state.alignments.push({ id: p.nextId('a'), name: a.name.slice(0, 120), start: a.start, pis: a.pis, ...(a.eqs?.length ? { eqs: a.eqs } : {}), ...pk,
         ...(a.cant ? { rail: cleanRail({ ...railDefaults(p.state.units), on: true, pivot: a.cant.pivot, ...(a.cant.gauge ? { gauge: a.cant.gauge } : {}) }, p.state.units), ...(a.cant.speed ? { design: { speed: a.cant.speed, unit: a.cant.speedUnit } } : {}) } : {}) });   // CV.1 2026-11-12: a <Cant> makes it a railway
       if (a.profiles.length > 1) {
-        const n = 1 + (pk.profiles?.length || 0), total = a.profiles.length;
+        const n = 1 + (pk.profiles?.length || 0), total = a.profiles.length + (a.omittedProfileNames?.length || 0);
         notes.push(t(n === total ? 'cv.lx.profiles.all' : 'cv.lx.profiles.partial', { name: a.name, n, total }));
       }
     }
