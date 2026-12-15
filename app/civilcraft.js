@@ -997,6 +997,7 @@ function init(root) {
   let gridProject = null;
   function rebind() {
     if (ST.project !== gridProject) {
+      svUi.close();   // the open comparison and its change listener belong to the previous project
       gridProject?.useCrsGrids(null);
       const opened = ST.project;
       gridProject = opened;

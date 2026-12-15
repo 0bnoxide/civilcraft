@@ -32,6 +32,7 @@ const I18N = await imp('i18n.js'); I18N.init({ strings: JSON.parse(fs.readFileSy
 const { Project } = await imp('project.js');
 const { surfaceFromFaces } = await imp('tin.js');
 const SV = await imp('surface-volume.js');
+const { setArc } = await imp('featureline.js');
 const { gridVolume } = await imp('grading.js');
 
 let pass = 0, fail = 0;
@@ -308,6 +309,20 @@ section('Curved comparison outlines');
   ok(near(initial.fill, disk, band) && near(p.volCompare(rec).fill, 200), 'changing only the bulges invalidates the cached region');
   p.undo();
   ok(near(p.volCompare(rec).fill, disk, band), 'undo restores the curved comparison');
+
+  // Straighten either semicircle in the editor. Only the second straightening removes the enclosure.
+  for (const i of [0, 1]) {
+    const q = reopen(p);
+    const straighten = (k) => q.change('Straighten', (s) => { s.features[1] = setArc(s.features[1], k, 0); });
+    straighten(i);
+    for (const method of ['prism', 'grid']) {
+      const id = q.addVolSurface('D', { base, comp, method, cell: 0.1, outline: 'ftf1' });
+      const live = q.volResult(id), saved = reopen(q).volResult(id);
+      ok(near(live.fill, disk / 2, band / 2) && near(saved.fill, live.fill), method + ' keeps the half disk on reopen after straightening segment ' + i, [live.fill, saved.fill, saved.why]);
+    }
+    straighten(1 - i);
+    ok([q, reopen(q)].every((r) => r.volCompare({ ...rec, outline: 'ftf1' }).why === 'nooutline'), 'two straight segments cannot enclose a comparison');
+  }
 }
 
 section('TIN coverage and unchanged ground');

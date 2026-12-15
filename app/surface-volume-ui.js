@@ -148,7 +148,10 @@ export function createSurfaceVolume(ctx) {
     for (const k of ['base', 'comp']) if (form[k] && !ch.some((c) => c.key === form[k])) {
       form[k] = saved && ch.some((c) => c.key === saved[k]) ? saved[k] : k === 'base' ? 'eg' : '';
     }
-    if (form.outline && !outs.some((o) => o.key === form.outline)) form.outline = '';
+    const outline = select('cv-sv-outline', 'outline', [['', t('sv.out.none')], ...outs.map((o) => [o.key, outName(o)])], refreshResult);
+    if (form.outline && !outs.some((o) => o.key === form.outline)) {
+      outline.append(el('option', { value: form.outline, selected: true, disabled: true }, t('sv.err.nooutline')));
+    }
     const sOpts = ch.map((c) => [c.key, c.name]);
     const compOpts = [['', t('sv.pick')], ...sOpts];
     resBox = el('div', { 'data-sv-resbox': '' });
@@ -157,7 +160,7 @@ export function createSurfaceVolume(ctx) {
       el('p', { className: 'cv-note' }, t('sv.lede')),
       row(t('sv.f.base'), select('cv-sv-base', 'base', sOpts, refreshResult), 'cv-sv-base'),
       row(t('sv.f.comp'), select('cv-sv-comp', 'comp', compOpts, refreshResult), 'cv-sv-comp'),
-      row(t('sv.f.outline'), select('cv-sv-outline', 'outline', [['', t('sv.out.none')], ...outs.map((o) => [o.key, outName(o)])], refreshResult), 'cv-sv-outline'),
+      row(t('sv.f.outline'), outline, 'cv-sv-outline'),
       row(t('sv.f.method'), select('cv-sv-method', 'method', [['prism', t('sv.m.prism')], ['grid', t('sv.m.grid')]], () => { render(); refreshResult(); }), 'cv-sv-method'),
       ...(grid ? [row(t('sv.f.cellu', { u: unitOf(U()).short }), field('cv-sv-cell', 'cell', t('sv.cell.auto')), 'cv-sv-cell')] : []),
       el('div', { className: 'cv-sv-fac' }, row(t('sv.f.shrink'), field('cv-sv-shrink', 'shrink', '0'), 'cv-sv-shrink'), row(t('sv.f.swell'), field('cv-sv-swell', 'swell', '0'), 'cv-sv-swell')),

@@ -76,9 +76,9 @@ export function cleanFeature(o, units = 'ft') {
   });
   if (pts.length < 2) return null;
   const d = FEATURE_DEFAULTS(units);
-  const closed = o.closed === true && (pts.length >= 3 || (pts.length === 2 && pts.every((p) => p.b)));   // two arcs make a circle
   // a bulge needs a segment with length after it (and none after the last vertex of an open line)
-  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; if (p.b && ((!closed && i === pts.length - 1) || !(segLen(p, q) > 1e-12))) delete p.b; });
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; if (p.b && ((o.closed !== true && i === pts.length - 1) || !(segLen(p, q) > 1e-12))) delete p.b; });
+  const closed = o.closed === true && (pts.length >= 3 || pts.some((p) => p.b));   // one arc and its chord also enclose an area
   return {
     id: /^f\d{1,16}$/.test(String(o.id)) ? String(o.id) : null,
     name: String(o.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) || t('toolbar.feature'),

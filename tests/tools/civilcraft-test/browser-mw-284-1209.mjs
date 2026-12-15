@@ -174,6 +174,19 @@ try {
   ok(outs.includes('Lot X'), 'a parcel is an outline', outs);
   await pick('[data-sv-comp]', ids[1]); await page.selectOption('[data-sv-outline]', { label: 'Lot X' }); await page.waitForTimeout(300);
   ok(near(num(await txt('[data-sv-cutarea]')), 1600, 1), 'inside the parcel the area is 1,600 sq ft', await txt('[data-sv-cutarea]'));
+  await page.click('[data-sv-keep]');
+  const editLast = () => E(() => window.civilcraft.surfaceVolume.open(window.civilcraft.project.volSurfaces().at(-1).id));
+  await open(await state((p) => JSON.stringify(p.toJSON())), 'mw284-parcel.civilcraft.json');
+  await editLast();
+  await E(() => window.civilcraft.project.change('Remove parcel', (s) => { s.parcels = []; }));
+  const missing = () => E(() => window.civilcraft.surfaceVolume.result()?.why === 'nooutline' && !window.civilcraft.surfaceVolume.csvText()
+    && ['keep', 'update', 'csv'].every((k) => document.querySelector('[data-sv-' + k + ']')?.disabled));
+  ok(await missing(), 'removing the selected parcel blocks saving and CSV');
+  await open(await state((p) => JSON.stringify(p.toJSON())), 'mw284-missing.civilcraft.json');
+  await editLast();
+  ok(await missing() && await page.inputValue('[data-sv-outline]') !== '', 'a missing saved outline stays selected on reopen');
+  await pick('[data-sv-outline]', '');
+  ok(near(num(await txt('[data-sv-cutarea]')), 6400, 1) && await page.isEnabled('[data-sv-update]') && await page.isEnabled('[data-sv-csv]'), 'explicitly choosing the whole site restores the comparison');
   await open(proj('mw284-old'), 'mw284-old.civilcraft.json');
   ok(await state((p) => !('volSurfaces' in p.toJSON()) && p.volSurfaces().length === 0), 'a file from before opens with none and is written as before');
   await E(() => window.civilcraft.surfaceVolume.close());
