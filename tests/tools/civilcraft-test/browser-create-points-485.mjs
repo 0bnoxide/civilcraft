@@ -117,6 +117,15 @@ try {
   p = (await last())[0];
   ok(await count() === nBefore + 1 && p.src === 'design' && near(p.x, 10000.08) && near(p.y, 0), 'only the chosen second crossing is placed', p);
 
+  for (const [from, centre, radius] of [[9000000.03, 9000000.13, 0.1], [9000000.05, 9000000.45, 0.4]]) {
+    await fill('p1', '500000,' + from); await fill('p2', '510000,' + centre); await fill('dist2', String(radius));
+    ok(!await page.locator('[data-cp-accept]').isDisabled() && !/Two answers/.test(await where()), 'one tangent at northing ' + from + ': ' + await where());
+    const total = await count();
+    await page.press('[data-cp-f="dist2"]', 'Enter');
+    p = (await last())[0];
+    ok(await count() === total + 1 && near(p.x, 510000, 1e-9) && near(p.y, from, 1e-9), 'Enter places the perpendicular foot', p);
+  }
+
   console.log('\nStation and offset, interval, between');
   await way('so'); await page.selectOption('[data-cp-f="al"]', 'a1'); await fill('sta', '12+50'); await fill('off', '20');
   ok(/x 250\.000, y 130\.000, elevation 105\.50/.test(await where()), 'Sta 12+50, 20 right: 250,130 with the profile elevation 105.50: ' + await where());

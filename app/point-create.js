@@ -9,7 +9,7 @@
  * Tolerances (stated once, used everywhere):
  *   PARALLEL  two directions whose cross product is under 1e-9 (the sine of the angle between them) do not cross: refused as 'parallel'.
  *   TANGENT   two circles (or a circle and a line) whose miss/overlap is under 1e-9 × the larger length (never under 1e-9) touch: one answer, not two.
- *   A float is never compared with ===: every test here is against one of these two numbers.
+ *   Bearing-distance also accounts for rounding in the perpendicular projection at survey coordinates.
  *
  *   polar(from, theta, dist) → { x, y }
  *   turned(backTheta, angleDeg, side) → theta        the direction after an angle turned from a backsight (side 'right' = clockwise)
@@ -67,8 +67,18 @@ export function distanceDistance(p1, r1, p2, r2) {
 export function bearingDistance(p1, t1, p2, r2) {
   if (!finPt(p1) || !finPt(p2) || !fin(t1) || !fin(r2) || r2 < 0) return { ok: false, why: 'input' };
   const d = { x: Math.cos(t1), y: Math.sin(t1) }, u = { x: p2.x - p1.x, y: p2.y - p1.y };
-  const along = u.x * d.x + u.y * d.y, normal = u.y * d.x - u.x * d.y;
-  const perp = Math.abs(normal), gap = r2 - perp, tol = TANGENT * scaleOf(r2, perp);
+  // Exact multiples of 45° use integer direction ratios. Subtract before scaling to avoid cancellation.
+  const octant = t1 % (Math.PI / 4) === 0;
+  if (octant) { d.x = Math.round(d.x); d.y = Math.round(d.y); }
+  const scale = octant && d.x && d.y ? Math.SQRT1_2 : 1;
+  const along = (u.x * d.x + u.y * d.y) * scale, normal = (u.y * d.x - u.x * d.y) * scale;
+  d.x *= scale; d.y *= scale;
+  const perp = Math.abs(normal), gap = r2 - perp;
+  // Project half an epsilon per coordinate onto the normal. Bearing conversion and wrapping each round by up to half an epsilon of a turn.
+  const coordinates = Math.abs(d.x) * (Math.abs(p1.y) + Math.abs(p2.y)) + Math.abs(d.y) * (Math.abs(p1.x) + Math.abs(p2.x));
+  const rounding = Number.EPSILON * (coordinates / 2 + (octant ? 0 : 2 * Math.PI * Math.abs(along)));
+  // If the uncertainty spans the centre or radius, it cannot establish tangency.
+  const tol = Math.max(TANGENT * scaleOf(r2, perp), rounding < Math.min(r2, perp) ? rounding : 0);
   if (gap < -tol) return { ok: false, why: 'miss' };
   // Offset from the circle's centre: adding a short half-chord to a long along-distance can lose it.
   const at = (s) => ({ x: p2.x + d.y * normal + d.x * s, y: p2.y - d.x * normal + d.y * s, a: along + s });

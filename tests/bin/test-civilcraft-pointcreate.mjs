@@ -120,6 +120,31 @@ section('Crossing of a bearing and a distance');
   ok(back.points.length === 2 && near(back.points[0].a, -18) && near(back.points[1].a, -10), 'both answers behind the start have negative distances', back);
 }
 
+section('Tangencies at survey coordinates');
+{
+  for (const [from, centre, radius] of [[9000000.03, 9000000.13, 0.1], [9000000.05, 9000000.45, 0.4]]) {
+    const r = PC.bearingDistance({ x: 500000, y: from }, 0, { x: 510000, y: centre }, radius);
+    ok(r.ok && r.tangent && r.points.length === 1 && near(r.points[0].x, 510000) && near(r.points[0].y, from), 'decimal northings, radius ' + radius, r);
+  }
+  for (const side of [-1, 1]) {
+    // At 10 million south, the near-cardinal line runs 10^7 tan(0.00058°) west. A unit normal adds ±1/cos(0.00058°).
+    for (const [az, x, y, radius] of [
+      [180, side, -1e7, 1], [225, -1e7 + side, -1e7, Math.SQRT1_2], [225, -5e8 + side, -5e8, Math.SQRT1_2],
+      [180.00058, side * 1.000000000051237 - 101.22909661912888, -1e7, 1],
+    ]) {
+      const solve = (dr) => PC.bearingDistance({ x: 0, y: 0 }, parseBearing('AZ ' + az), { x, y }, radius + dr);
+      const touch = solve(0), cross = solve(1e-7);
+      ok(touch.ok && touch.tangent && touch.points.length === 1, 'tangent on side ' + side + ' of AZ ' + az, touch);
+      ok(solve(-1e-7).why === 'miss', 'a smaller radius misses at AZ ' + az);
+      ok(cross.ok && cross.points.length === 2 && cross.points[0].a < cross.points[1].a, 'a larger radius gives two answers at AZ ' + az, cross);
+    }
+  }
+  const small = PC.bearingDistance({ x: 0, y: 5e8 }, parseBearing('AZ 180'), { x: 0, y: 1 }, 1e-8);
+  ok(small.ok && small.points.length === 2 && near(small.points[0].y, 1.00000001) && near(small.points[1].y, 0.99999999), 'long southing keeps a short chord', small);
+  const local = PC.bearingDistance({ x: 1, y: 5e8 }, 0, { x: 2, y: 5e8 }, 1e-8);
+  ok(local.ok && local.points.length === 2 && near(local.points[0].x, 1.99999999) && near(local.points[1].x, 2.00000001), 'a large shared northing cannot turn a diameter into a tangent', local);
+}
+
 section('Station and offset, every interval, between two points');
 {
   const al = buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 300, y: 0 }], start: 0 });
