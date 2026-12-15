@@ -433,6 +433,7 @@ export function parseCsv(text) {
 const ID = /^vs\d{1,18}$/;
 const KEY = /^(eg|fg|sf\d{1,18})$/;
 const OUT = /^(boundary|(pc|ft)[A-Za-z0-9_-]{1,24})$/;
+export const validGridCell = (v) => fin(v) && v > 0 && v < 1e7;
 /** A volume surface from the file (untrusted) → a clean record | null. */
 export function cleanVolSurface(o) {
   if (!o || typeof o !== 'object' || !ID.test(String(o.id)) || !KEY.test(String(o.base)) || !KEY.test(String(o.comp)) || o.base === o.comp) return null;
@@ -442,7 +443,7 @@ export function cleanVolSurface(o) {
     id: String(o.id), name: name || o.id, base: o.base, comp: o.comp,
     ...(typeof o.outline === 'string' && OUT.test(o.outline) ? { outline: o.outline } : {}),
     method: o.method === 'grid' ? 'grid' : 'prism',
-    ...(o.method === 'grid' && fin(o.cell) && o.cell > 0 && o.cell < 1e7 ? { cell: o.cell } : {}),
+    ...(o.method === 'grid' && validGridCell(o.cell) ? { cell: o.cell } : {}),
     ...(num(o.shrink, 0, 99) ? { shrink: o.shrink } : {}), ...(num(o.swell, 0, 500) ? { swell: o.swell } : {}),
     show: o.show !== false, ...(o.spots === true ? { spots: true } : {}),
   };

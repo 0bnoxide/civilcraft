@@ -118,6 +118,24 @@ try {
   const colors = await E(() => { const c = document.querySelector('[data-over]'); if (!c || !c.getContext) return null; return { w: c.width, h: c.height }; });
   ok(colors !== null, 'the plan canvas is there');
 
+  const blocked = (key) => E((key) => {
+    const v = window.civilcraft.surfaceVolume;
+    return document.querySelector('[data-sv-bad]')?.dataset.svBad === key && !document.querySelector('[data-sv-result]')
+      && !v.result()?.ok && !v.csvText() && ['keep', 'update', 'csv'].every((k) => document.querySelector('[data-sv-' + k + ']')?.disabled);
+  }, key);
+  await pick('[data-sv-method]', 'grid');
+  for (const [key, bad, valid] of [['cell', '0', '2'], ['cell', '1e309', '2'], ['shrink', '100', '10'], ['swell', '501', '25']]) {
+    const sel = '[data-sv-' + key + ']';
+    await page.fill(sel, bad);
+    ok(await blocked(key), key + ' edit clears the previous result before blur');
+    await page.press(sel, 'Enter');
+    ok(await blocked(key), key + ' error prevents saving and exporting');
+    await page.fill(sel, valid); await page.press(sel, 'Enter');
+    ok(await page.isEnabled('[data-sv-update]') && await page.isEnabled('[data-sv-csv]'), key + ' correction restores actions');
+  }
+  await pick('[data-sv-method]', 'prism');
+  ok(await steps() === s0 + 1 && JSON.stringify(await state((p) => p.volSurfaces())) === JSON.stringify(vs), 'editing fields leaves the saved comparison and undo history intact');
+
   console.log('\nThe CSV');
   await E(() => { window.__blobs = []; const o = URL.createObjectURL.bind(URL); URL.createObjectURL = (b) => { window.__blobs.push(b); return o(b); }; });
   await page.click('[data-sv-csv]'); await page.waitForTimeout(500);

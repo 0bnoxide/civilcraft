@@ -41,14 +41,15 @@ export function createSurfaceVolume(ctx) {
   function recOf() {
     const bad = [];
     let cell = 0;
-    if (form.method === 'grid' && form.cell.trim() !== '') { const r = readLength(form.cell, U()); if (r.ok && r.value > 0) cell = r.value; else bad.push('cell'); }
+    if (form.method === 'grid' && form.cell.trim() !== '') { const r = readLength(form.cell, U()); if (r.ok && SV.validGridCell(r.value)) cell = r.value; else bad.push('cell'); }
     const pc = (v, hi, f) => { if (String(v).trim() === '') return 0; const n = Number(String(v).replace(',', '.')); if (Number.isFinite(n) && n >= 0 && n <= hi) return n; bad.push(f); return 0; };
     const shrink = pc(form.shrink, 99, 'shrink'), swell = pc(form.swell, 500, 'swell');
     return { rec: { base: form.base, comp: form.comp, ...(form.outline ? { outline: form.outline } : {}), method: form.method, ...(cell ? { cell } : {}), ...(shrink ? { shrink } : {}), ...(swell ? { swell } : {}) }, bad };
   }
   function compute() {
-    const { rec } = recOf();
-    if (!rec.comp || !rec.base) res = { ok: false, why: 'pick' };
+    const { rec, bad } = recOf();
+    if (bad.length) res = { ok: false, why: 'input', bad };
+    else if (!rec.comp || !rec.base) res = { ok: false, why: 'pick' };
     else if (rec.base === rec.comp) res = { ok: false, why: 'same' };
     else res = P().volCompare(rec);
     if (res.why === 'incompatible') refreshTinCatalog(P());
@@ -87,14 +88,21 @@ export function createSurfaceVolume(ctx) {
   function field(id, key, ph) {
     const i = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', className: 'cv-input', id, ['data-sv-' + key]: '', placeholder: ph || '', 'aria-label': t('sv.f.' + key), style: 'width:7rem', value: form[key] });
     i.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); i.blur(); ctx.refocus?.(); } });
-    i.addEventListener('change', () => { form[key] = i.value; refreshResult(); });
+    const sync = () => {
+      if (form[key] === i.value) return;
+      form[key] = i.value;
+      refreshResult();
+    };
+    i.addEventListener('input', sync);
+    i.addEventListener('change', sync);
     return i;
   }
   function renderResult() {
     if (!resBox) return;
     const u = U(), kids = [];
-    const { bad } = recOf();
-    if (!res || !res.ok) {
+    if (res?.bad) {
+      kids.push(el('p', { className: 'cv-note', 'data-sv-bad': res.bad.join(' ') }, t('sv.bad.' + res.bad[0])));
+    } else if (!res || !res.ok) {
       kids.push(el('p', { className: 'cv-note', 'data-sv-why': res?.why || '' }, res?.message || t('sv.err.' + (res?.why || 'pick'))));
     } else {
       const net = res.fill - res.cut;
@@ -116,7 +124,6 @@ export function createSurfaceVolume(ctx) {
           : t('sv.method.prism', { n: res.count.toLocaleString('en-US') })));
       if (res.truncated) kids.push(el('p', { className: 'cv-note', 'data-sv-truncated': '' }, t('sv.truncated')));
     }
-    if (bad.length) kids.push(el('p', { className: 'cv-note', 'data-sv-bad': bad.join(' ') }, t('sv.bad.' + bad[0])));
     resBox.replaceChildren(...kids);
     const keepBtn = dlg?.querySelector('[data-sv-keep]'), csvBtn = dlg?.querySelector('[data-sv-csv]'), upd = dlg?.querySelector('[data-sv-update]');
     for (const b of [keepBtn, csvBtn, upd]) if (b) b.disabled = !res?.ok;
