@@ -261,11 +261,11 @@ test('reject damaged faces and invalid source heights before coercion can turn t
   for (const z of [NaN, Infinity, null, '0']) blocked(mesh(site(), [[0, 0, z], tri[1], tri[2]], [two[0]]), 'mesh');
 });
 
-test('non-finite samples and declared NoData stay excluded even if they coincide with a checkpoint', () => {
-  for (const value of [Infinity, -Infinity, NaN, -9999]) {
+test('non-finite elevation samples remain excluded', () => {
+  for (const value of [Infinity, -Infinity, NaN]) {
     const p = site();
     p.eg().surface.elevationAt = () => value;
-    const r = run(p, { surfaceId: 'eg', noData: -9999 }).report;
+    const r = run(p, { surfaceId: 'eg' }).report;
     assert.equal(r.summary.pairedCount, 0);
     assert.deepEqual([r.rows[0].status, r.rows[0].surfaceZ, r.rows[0].residual], ['no-surface', null, null]);
   }
@@ -308,4 +308,132 @@ test('a per-run projected grid may fill an absent CRS, without assigning it to t
   const r = run(p, { surfaceReference: reference }).report;
   assert.ok(r.operatorDeclared.includes('surface.horizontalCrs'));
   assert.equal(p.state.crs, null);
+});
+
+test('only contributing TIN vertices can mask a sample, including at a shared edge', () => {
+  const p = site(), tin = flat(100);
+  tin.pts[0].z = -9999;
+  tin.pts.push({ x: 4, y: 4, z: 100 });
+  for (const faces of [[[0, 1, 2], [3, 2, 1]], [[3, 2, 1], [0, 1, 2]]]) {
+    p.setTin('Masked corner', { ...tin, faces });
+    const csv = header + '\nIN,1,1,100,c\nMASK,0,0,100,c\nEDGE,2,2,100,c\nV,0,4,100,c\nOK,3,3,100,c\nOUT,5,5,100,c';
+    const { rows, summary } = run(p, { surfaceId: 'eg', csv, noData: -9999 }).report;
+    assert.deepEqual(rows.map(r => r.status), ['no-surface', 'no-surface', 'paired', 'paired', 'paired', 'outside']);
+    assert.deepEqual(rows.map(r => r.residual), [null, null, 0, 0, 0, null]);
+    assert.equal(summary.pairedCount, 3);
+  }
+});
+
+test('the last barycentric weight can round positive on the edge opposite a masked vertex', () => {
+  const p = site(), tin = flat(100);
+  tin.pts[1].x = 10;
+  tin.pts[2].z = -9999;
+  p.setTin('Masked third vertex', tin);
+  const csv = header + '\nEDGE,3,0,100,c\nINSIDE,3,1e-16,100,c';
+  const { rows } = run(p, { surfaceId: 'eg', csv, noData: -9999 }).report;
+  assert.deepEqual(rows.map(r => [r.status, r.surfaceZ]), [['paired', 100], ['no-surface', null]]);
+});
+
+test('a valid interpolation can equal the marker, including zero', () => {
+  const p = site(), tin = flat(1);
+  tin.pts[0].z = -1;
+  p.setTin('Zero crossing', tin);
+  const csv = header + '\nZERO,1,1,100,c\nOBS,1,1,0,c';
+  const { rows } = run(p, { surfaceId: 'eg', csv, noData: 0 }).report;
+  assert.deepEqual(rows.map(r => [r.status, r.surfaceZ, r.residual]), [['paired', 0, -100], ['no-data', null, null]]);
+});
+
+test('a vertical datum, a vertical system name and document evidence must all agree', () => {
+  const p = site(), tin = p.state.surface.tin;
+  const input = { surfaceId: 'eg', surfaceReference: {}, checkpointReference: { ...reference, verticalDatum: 'NAVD88' } };
+  tin.sourceVertical = { verticalDatum: 'NAVD88', verticalCoordinateSystemName: 'NAVD88 height' };
+  assert.equal(run(p, input).report.reference.verticalDatum, 'NAVD88');
+  tin.sourceVertical.verticalCoordinateSystemName = 'NGVD29 height';
+  blocked(run(p, input), 'conflict');
+  tin.sourceVertical.verticalCoordinateSystemName = 'unknown';
+  blocked(run(p, input), 'invalid');
+  tin.sourceVertical = { verticalCoordinateSystemName: 'NAVD88 height' };
+  assert.equal(run(p, input).report.reference.verticalDatum, 'NAVD88');
+  p.state.landXmlSource = { file: 'synthetic.xml', verticalDatum: 'NGVD29' };
+  blocked(run(p, input), 'conflict');
+});
+
+test('matching placeholder labels cannot establish a vertical datum', () => {
+  for (const verticalDatum of ['-', '\u2014', '???', 'not known', 'unknown datum', 'not available', 'not specified', 'TBD', 'N / A', 'undefined', '0', '\u200bunknown']) {
+    const r = run(site(), { surfaceReference: { verticalDatum }, csv: '# verticalDatum: ' + verticalDatum + '\n' + opts.csv,
+      checkpointReference: { ...reference, verticalDatum } });
+    blocked(r, 'invalid');
+  }
+});
+
+test('project and import names cannot contradict or hide behind a valid EPSG code', () => {
+  const p = site(), tin = p.state.surface.tin;
+  const check = name => {
+    p.tinVolumeSources = new WeakMap([[tin, { generation: p.documentGeneration, coordinateSystem: { epsgCode: 26912, name } }]]);
+    return run(p, { surfaceId: 'eg' });
+  };
+  for (const name of [crs(26912).name, 'EPSG:26912']) assert.equal(check(name).report.summary.pairedCount, 1);
+  for (const name of [crs(26913).name, 'EPSG:26913', 'EPSG:26912 (UTM 13N)', 'unknown', 'Unresolved grid']) blocked(check(name), 'frame');
+  p.state.crs.name = crs(26913).name;
+  blocked(run(p), 'frame');
+});
+
+test('IFC datum, projection and zone each require independent corroboration from the grid', () => {
+  const p = site(), tin = p.state.surface.tin;
+  const source = { generation: p.documentGeneration, mapped: true, convertedUnit: 'm',
+    coordinateSystem: { name: 'EPSG:26912', epsgCode: 26912 }, geodeticDatum: 'NAD83', projection: 'UTM', zone: '12N' };
+  const check = patch => {
+    p.tinVolumeSources = new WeakMap([[tin, { ...source, ...patch }]]);
+    return run(p, { surfaceId: 'eg' });
+  };
+  assert.equal(check({}).report.summary.pairedCount, 1);
+  assert.equal(check({ zone: '12' }).report.summary.pairedCount, 1);
+  for (const patch of [{ geodeticDatum: 'NAD27' }, { geodeticDatum: 'unknown' }, { projection: 'LCC' },
+    { projection: 'unverified' }, { zone: '13N' }, { zone: '12S' }, { zone: '?' }]) blocked(check(patch), 'frame');
+  blocked(check({ generation: p.documentGeneration - 1 }), 'stale');
+});
+
+test('a grid shift file name alone does not transform stored coordinates or establish a reference', () => {
+  const p = site(), control = run(p);
+  p.state.crs.grid = 'synthetic.gsb';
+  assert.deepEqual(run(p), control);
+  blocked(run(p, { checkpointReference: { ...reference, horizontalCrs: 'EPSG:26913' } }), 'conflict');
+});
+
+test('squaring tiny residuals must not turn RMSE or sample standard deviation into zero', () => {
+  const p = site();
+  p.setTin('Flat', flat(0));
+  const { summary } = run(p, { surfaceId: 'eg', csv: header + '\nA,1,1,1e-165,c\nB,2,1,-1e-165,c' }).report;
+  assert.equal(summary.bias, 0);
+  assert.equal(summary.rmse, 1e-165);
+  assert.equal(summary.sampleStdDev, Math.SQRT2 * 1e-165);
+});
+
+function fan(n) {
+  const pts = [{ x: 0, y: 0, z: 1 }], faces = [];
+  for (let i = 0; i < n; i++) {
+    const angle = 2 * Math.PI * i / n;
+    pts.push({ x: Math.cos(angle), y: Math.sin(angle), z: 1 });
+    faces.push([0, i + 1, (i + 1) % n + 1]);
+  }
+  return { pts, faces };
+}
+
+test('a 1700-face fan remains usable and a denser fan stops without producing a partial report', () => {
+  const p = site();
+  p.setTin('Fan', fan(1700));
+  assert.equal(run(p, { surfaceId: 'eg' }).report.summary.bias, 1);
+  p.setTin('Dense fan', fan(2300));
+  const before = snapshot(p);
+  blocked(run(p, { surfaceId: 'eg' }), 'complexity');
+  assert.deepEqual(snapshot(p), before);
+});
+
+test('a long thin triangle is refused before the grid can allocate millions of empty cells', () => {
+  const p = site(), tin = flat(0);
+  tin.pts[1].x = 1e10;
+  tin.pts[2].y = 1e-6;
+  p.setTin('Too thin', tin);
+  p.eg().surface.grid = () => assert.fail('allocated an oversized grid');
+  blocked(run(p, { surfaceId: 'eg' }), 'complexity');
 });
