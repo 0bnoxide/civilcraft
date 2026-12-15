@@ -184,7 +184,16 @@ export function mountFiles(ctx) {
       lx: { linearUnit: d.linearUnit, cs }, notes: d.notes, refs: [],
       georef: d.sourceVertical || null,   // applyIfcImport takes the TINs' vertical source from here
       surfaces: d.surfaces.filter((x) => x.faces.length).map((x, i) => ({ ...x, id: i, kind: x === d.surfaces[0] ? 'eg' : 'terrain' })),   // the first is the existing ground, as when opened
-      alignments: d.alignments.map((a) => ({ ...lxAlignment(a, s.units), ...(a.profiles.length > 1 ? { moreProfiles: a.profiles.slice(1, 1 + MAX_MORE_PROFILES).map((x) => ({ name: x.name.slice(0, 120), pvis: x.pvis })) } : {}) })),
+      alignments: d.alignments.map((a) => {
+        const alignment = lxAlignment(a, s.units);
+        const total = a.profiles.length, n = 1 + (alignment.profiles?.length || 0);
+        if (total > n) {
+          const name = alignment.name;
+          notes.push(s.alignments.some((x) => x.name === name && x.pvis?.length >= 2)
+            ? t('cv.lx.profiles.dropped', { name, n: total - n }) : t('cv.lx.profiles.partial', { name, n, total }));
+        }
+        return alignment;
+      }),
     };
     let stationBlock = '';
     if (!block) {
@@ -219,8 +228,8 @@ export function mountFiles(ctx) {
   }
   /** A LandXML alignment as the project keeps it (no id). */
   function lxAlignment(a, units) {
-    const prof = a.profiles[0], profName = cleanText(prof?.name, 120).trim();
-    return { name: a.name.slice(0, 120), start: a.start, pis: a.pis, pvis: prof ? prof.pvis : [], ...(profName ? { profName } : {}),   // Slice 3: the profile keeps its source name
+    const pk = importProfiles(a.profiles.slice(0, 1 + MAX_MORE_PROFILES).map((q) => ({ name: cleanText(q.name, 120), pvis: q.pvis })), t('prof.default'));
+    return { name: a.name.slice(0, 120), start: a.start, pis: a.pis, ...pk,
       ...(a.cant ? { rail: cleanRail({ ...railDefaults(units), on: true, pivot: a.cant.pivot, ...(a.cant.gauge ? { gauge: a.cant.gauge } : {}) }, units), ...(a.cant.speed ? { design: { speed: a.cant.speed, unit: a.cant.speedUnit } } : {}) } : {}), ...(a.eqs?.length ? { eqs: a.eqs } : {}) };   // CV.1 2026-11-12: a <Cant> makes it a railway
   }
 

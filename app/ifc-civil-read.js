@@ -384,6 +384,51 @@ export function ifcCoordinateSystem(r) {
   return crsName ? { name: crsName, epsgCode: epsg ? Number(epsg[1]) : null } : null;
 }
 
+// LandXML revisions keep the active design. Normalize alternate grades before publishing the change.
+function mergeLandXmlProfiles(old, a, profKey) {
+  const b = { ...old };
+  if (old.moreProfiles?.length) {
+    Object.assign(b, cleanProfileKeys(old, (p) => p, t('prof.default')));
+    delete b.moreProfiles;
+  } else if (old.profiles) b.profiles = [...old.profiles];
+  const extra = a.profiles || a.moreProfiles || [];
+  const defaultName = t('prof.default');
+  const incoming = new Set([a.profName, ...extra.map((p) => p.name)]);
+  let changed = !!old.moreProfiles?.length, full = false;
+  const put = (name, pvis) => {
+    if (pvis.length < 2) return;
+    const others = b.profiles || [];
+    // An export of the whole alignment already names a disambiguated revision separately.
+    const revisesActive = b.profLxSourceName === name && !incoming.has(b.profName);
+    const target = others.find((p) => p.lxSourceName === name && !incoming.has(p.name)) ||
+      (!revisesActive && others.find((p) => p.name === name));
+    if (target) {
+      if (profKey(target.pvis) !== profKey(pvis)) {
+        others[others.indexOf(target)] = { ...target, pvis };
+        changed = true;
+      }
+      return;
+    }
+    if (profKey(b.pvis) === profKey(pvis) && (!b.profName || b.profName === name || b.profLxSourceName === name)) return;
+    if (b.profName === name && others.some((p) => profKey(p.pvis) === profKey(pvis))) return;
+    // Reserve the other incoming names too, so a generated suffix cannot overwrite a later grade in this file.
+    const label = name === b.profName ? uniqueName({ ...b, profiles: [...others, ...extra] }, name, defaultName) : name;
+    if (!addProfile(b, { name: label, base: pvis, defaultName, maxProfiles: MAX_MORE_PROFILES + 1 })) { full = true; return; }
+    if (revisesActive) delete b.profLxSourceName;
+    const added = b.profiles.at(-1);
+    if (added.name !== name) added.lxSourceName = name;
+    changed = true;
+  };
+  const fallback = t('cv.lx.design', { name: old.name });
+  if (a.pvis.length >= 2 && b.pvis.length < 2) {
+    b.pvis = a.pvis;
+    if (a.profName) b.profName = uniqueName(b, a.profName, defaultName, activeId(b));
+    changed = true;
+  } else put(a.profName || fallback, a.pvis);
+  for (const m of extra) put(m.name || fallback, m.pvis);
+  return { alignment: b, changed, full };
+}
+
 export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = true, keep = surfaces, file = 'file.ifc', label = t('ifc.in.undo'), from = 'ifc' } = {}) {
   const s = project.state, added = [];
   const sourceVertical = cleanTinVerticalSource(r.georef);
@@ -445,24 +490,10 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
     if (alSeen.has(nm)) continue;   // the file holds two of that name: the first is compared
     alSeen.add(nm);
     const moved = planKey(a) !== planKey(old) || a.pis.some((q, j) => q.cant !== undefined && round(0, q.cant) !== round(0, old.pis[j].cant));   // the cant the file gives too
-    if (ifcProfiles) {
-      const { alignment, changed, full } = mergeIfcProfiles(old, a, profKey);
-      if (full) alFull.push(nm);
-      if (moved || changed) alChanged.push({ a, old, moved, prof: changed, extra: [], alignment });
-      else if (!full) alSame.push(nm);
-      continue;
-    }
-    // An exact alternate name identifies a revision. Native migration disambiguates a clash
-    // with the active name, so an already stored grade can now have a different display name.
-    const alternates = old.profiles || old.moreProfiles || [];
-    const have = new Set([old.pvis, ...alternates.map((x) => x.pvis)].map(profKey));
-    const differs = (name, pvis) => {
-      const nm = name.slice(0, 120), to = alternates.find((x) => x.name === nm)?.pvis;
-      return to ? profKey(to) !== profKey(pvis) : !have.has(profKey(pvis));
-    };
-    const prof = a.pvis.length >= 2 && (old.pvis.length < 2 || differs(a.profName || t('cv.lx.design', { name: old.name }), a.pvis));
-    const extra = (a.moreProfiles || []).filter((m) => m.pvis?.length >= 2 && differs(m.name || t('cv.lx.design', { name: old.name }), m.pvis));   // the file's other profiles, new or revised
-    if (moved || prof || extra.length) alChanged.push({ a, old, moved, prof, extra }); else alSame.push(nm);
+    const { alignment, changed, full } = ifcProfiles ? mergeIfcProfiles(old, a, profKey) : mergeLandXmlProfiles(old, a, profKey);
+    if (full) alFull.push(nm);
+    if (moved || changed) alChanged.push({ a, old, moved, prof: changed, alignment });
+    else if (!full) alSame.push(nm);
   }
   const families = (s.gradingFamilies || []).filter((f) => updates.some(({ old }) => f.run?.recipe.targetId === old.id)).length;
   const kept = keep ? fresh.slice(0, Math.max(0, MAX_EXTRA - project.extraList().length)) : [];
@@ -493,27 +524,13 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
     addAlignments(st);
   };
   const addAlignments = (st) => {
-    for (const { a, old, moved, prof, extra, alignment } of alChanged) {
-      const i = st.alignments.findIndex((x) => x.id === old.id), b = alignment || { ...st.alignments[i] };
+    for (const { a, old, moved, alignment: b } of alChanged) {
+      const i = st.alignments.findIndex((x) => x.id === old.id);
       if (moved) {   // the plan in place, same id: corridors, sample lines, rail and superelevation stay on it
         b.start = a.start;
         b.pis = a.pis.map((q, j) => b.pis.length === a.pis.length && b.pis[j].cant !== undefined && q.cant === undefined ? { ...q, cant: b.pis[j].cant } : q);
         if (a.eqs?.length) b.eqs = a.eqs; else delete b.eqs;
       }
-      if (alignment) { st.alignments[i] = b; continue; }
-      // The LandXML merge keeps the fork's existing import behavior.
-      const more = [...(b.profiles || b.moreProfiles || [])], put = (name, pvis) => {
-        const nm = name.slice(0, 120), j = more.findIndex((x) => x.name === nm);
-        if (j >= 0) more[j] = { ...more[j], name: nm, pvis }; else if (more.length < MAX_MORE_PROFILES) more.push({ name: nm, pvis }); else if (!alFull.includes(b.name)) alFull.push(b.name);
-      };
-      if (prof && b.pvis.length < 2) { b.pvis = a.pvis; if (a.profName) b.profName = a.profName.slice(0, 120); }
-      else if (prof) put(a.profName || t('cv.lx.design', { name: b.name }), a.pvis);
-      for (const m of extra) put(m.name || t('cv.lx.design', { name: b.name }), m.pvis);
-      if (b.profiles) {
-        // Keep IDs and colors on revision. Assign new grades the same keys as on native reopen.
-        const n = b.profiles.length;
-        Object.assign(b, cleanProfileKeys({ ...b, profiles: more.slice(0, n), moreProfiles: more.slice(n) }, (p) => p, t('prof.default')));
-      } else if (more.length) b.moreProfiles = more;
       st.alignments[i] = b;
     }
     for (const a of alNew) {
@@ -521,7 +538,8 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
       const b = { id, name: a.name.slice(0, 120), start: a.start, pis: a.pis, pvis: a.pvis, ...(a.design ? { design: a.design } : {}), ...(a.rail ? { rail: a.rail } : {}), ...(a.eqs?.length ? { eqs: a.eqs } : {}),
         ...(a.profName && a.pvis.length >= 2 ? { profName: ifcProfiles ? cleanProfileName(a.profName).trimEnd() : a.profName } : {}) };
       if (ifcProfiles) st.alignments.push(mergeIfcProfiles(b, { ...a, pvis: [] }, profKey).alignment);
-      else st.alignments.push({ ...b, ...(a.moreProfiles?.length ? { moreProfiles: a.moreProfiles } : {}) });
+      else if (a.moreProfiles?.length) st.alignments.push({ ...b, ...cleanProfileKeys(a, (p) => p, t('prof.default')) });
+      else st.alignments.push({ ...a, id });
       added.push(id);
     }
     if (!s.alignments.length && !project.points.length && st.name === t('project.untitled')) st.name = file.replace(/\.[^.]+$/, '').slice(0, 120);
@@ -550,5 +568,5 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
   if (list.length) project.touch('change');
   return { alignments: added, eg: !!surf, kept: taken.length, extra: taken.length, left: fresh.length - taken.length, dup, refs: list.length,
     updated: updates.map(({ old }) => old.name), same, ambiguous: [...ambiguous], egDiff, graded, live, big, families,
-    alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof || x.extra.length).map(({ old }) => old.name), alSame, alFull };
+    alMoved: alChanged.filter((x) => x.moved).map(({ old }) => old.name), alProfiles: alChanged.filter((x) => x.prof).map(({ old }) => old.name), alSame, alFull };
 }

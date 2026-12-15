@@ -97,6 +97,8 @@ export function setActive(a, id, defaultName) {
   a.profiles.splice(i, 1, old);
   if (a.profIfcSource) old.ifcSource = a.profIfcSource;
   if (next.ifcSource) a.profIfcSource = next.ifcSource; else delete a.profIfcSource;
+  if (a.profLxSourceName) old.lxSourceName = a.profLxSourceName;
+  if (next.lxSourceName) a.profLxSourceName = next.lxSourceName; else delete a.profLxSourceName;
   a.pvis = next.pvis; a.profId = next.id; a.profName = next.name;
   if (next.color === 'red') delete a.profColor; else a.profColor = next.color;
   if (a.profId === 'p1') delete a.profId;
@@ -141,6 +143,9 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
   if (col && col !== 'red') out.profColor = col;
   const activeSource = cleanIfcSource(raw?.profIfcSource);
   if (activeSource) out.profIfcSource = activeSource;
+  // A LandXML revision can have the same source name as the active grade and a distinct display name.
+  const lxName = cleanName(raw?.profLxSourceName);
+  if (lxName) out.profLxSourceName = lxName;
   const current = Array.isArray(raw?.profiles) ? raw.profiles : [];
   const legacy = Array.isArray(raw?.moreProfiles) ? raw.moreProfiles : [];
   const merging = legacy.length > 0;
@@ -165,7 +170,8 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
     if (names.has(nm.toLowerCase())) { let n = 2; while (names.has((nm + ' ' + n).toLowerCase())) n++; nm = nm + ' ' + n; }
     names.add(nm.toLowerCase());
     const ifcSource = cleanIfcSource(p.ifcSource);
-    list.push({ id, name: nm, color: colorKey(p.color) || PROFILE_COLORS[(list.length + 1) % PROFILE_COLORS.length], pvis, ...(ifcSource ? { ifcSource } : {}) });
+    const lxSourceName = cleanName(p.lxSourceName);
+    list.push({ id, name: nm, color: colorKey(p.color) || PROFILE_COLORS[(list.length + 1) % PROFILE_COLORS.length], pvis, ...(ifcSource ? { ifcSource } : {}), ...(lxSourceName ? { lxSourceName } : {}) });
   }
   if (merging) {
     let nameUnnamedActive = false;
