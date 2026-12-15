@@ -16,7 +16,7 @@
  * Where a drawn triangle is not wholly covered by the other surface (the two outlines differ) the whole triangle is drawn as it was, uncolored.
  * Where the person's regions (the pads' and corridors' daylight lines) do not hold a piece, the piece is uncolored too (the plan's map shows cells only inside them).
  */
-import { walkPieces, clipTri, polyArea, triangulateOutline } from './surface-volume.js';
+import { walkPieces, volumeDepth, clipTri, polyArea, triangulateOutline } from './surface-volume.js';
 
 /** The exact way is used only up to this many triangles in the two surfaces together; above it the grid picture (platform-ui.js canvasFor) is the fallback. */
 export const EXACT_MAX_TRIANGLES = 400000;
@@ -120,7 +120,7 @@ export function cutFillMeshes(eg, fg, opts) {
       store.push(ta); store.push(tb); store.push(n);
       for (let i = 0; i < n; i++) {
         const x = poly[2 * i], y = poly[2 * i + 1], za = pa.z0 + pa.gx * x + pa.gy * y, zb = pb.z0 + pb.gx * x + pb.gy * y;
-        store.push(x + cx); store.push(y + cy); store.push(ins ? zb - za : OUTSIDE); store.push(za); store.push(zb);
+        store.push(x + cx); store.push(y + cy); store.push(ins ? volumeDepth(za, zb, pa.zScale, pb.zScale) : OUTSIDE); store.push(za); store.push(zb);
       }
     };
     if (!hasRegions) { put(xy, true); return; }

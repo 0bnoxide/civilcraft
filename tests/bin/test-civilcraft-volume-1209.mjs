@@ -305,6 +305,54 @@ section('TIN coverage and unchanged ground');
   ok(invalid(reopen(p).volResult(id)), 'a reopened comparison cannot report invalid quantities');
 }
 
+section('Coincident slopes crossing zero elevation');
+{
+  const vertices = [[0, 0, -3], [200, 0, 57], [200, 200, 63.6], [0, 200, 3.6]];
+  const faces = [[0, 1, 2], [0, 2, 3]], rotated = [[1, 2, 0], [2, 3, 0]];
+  const a = surf(vertices, faces), b = surf(vertices, rotated), other = surf(vertices, [[0, 1, 3], [1, 2, 3]]);
+  const level = (r) => r.ok && r.cut === 0 && r.fill === 0 && r.cutArea === 0 && r.fillArea === 0 && r.area === 0;
+  const { cutFillMeshes } = await imp('cutfill-3d.js');
+  for (const [base, comp] of [[a, b], [b, a], [a, other]]) {
+    for (const method of ['prism', 'grid']) {
+      const r = SV.compareSurfaces(base, comp, { method, cell: 4 });
+      ok(level(r) && r.pieces.every((p) => p.d.every((z) => z === 0)),
+        method + ': changing the starting vertex or diagonal is neutral', [r.cutArea, r.fillArea, r.net]);
+    }
+    const view = cutFillMeshes(base, comp, { origin: { x: 0, y: 0, z: 0 }, exag: 1 });
+    ok(view.ok && [view.meshes.eg, view.meshes.fg].every((m) => m.depth.length && m.depth.every((d) => d === 0)),
+      '3D shows the same zero depths');
+  }
+  const thin = [[0, 0, -3], [200.1, 199.2, 57], [12.3, 12.7, 63.6]];
+  const narrow = surf(thin, [[0, 1, 2]]), cycled = surf(thin, [[1, 2, 0]]);
+  for (const method of ['prism', 'grid']) {
+    const r = SV.compareSurfaces(narrow, cycled, { method, cell: 4 });
+    ok(level(r) && r.pieces.length > 0, method + ': a thin oblique face is independent of its starting vertex', r.area);
+  }
+  ok(cycled.tris.join() === '1,2,0', 'comparison leaves authored face order intact');
+  const shifted = surf(vertices.map(([x, y, z]) => [x, y, z + 1e-9]), rotated);
+  const tilted = surf(vertices.map(([x, y, z]) => [x, y, z + (x - 100) * 1e-9]), rotated);
+  for (const method of ['prism', 'grid']) {
+    const opts = { method, cell: 4 };
+    const up = SV.compareSurfaces(a, shifted, opts), down = SV.compareSurfaces(shifted, a, opts);
+    ok(near(up.fillArea, 40000) && near(down.cutArea, 40000) && near(up.fill, 4e-5) && near(down.cut, 4e-5),
+      method + ': a one-billionth vertical shift still counts across the whole slope');
+    const r = SV.compareSurfaces(a, tilted, opts);
+    ok(near(r.cutArea, 20000, 0.01) && near(r.fillArea, 20000, 0.01) && near(r.cut, 0.001) && near(r.fill, 0.001),
+      method + ': a genuine shallow crossing still splits the slope');
+  }
+  const p = new Project();
+  const [base, comp, raised] = p.addExtraSurfaces('Surveys', [a, b, shifted].map((s, i) => ({ name: 'Survey ' + i, ...s.toFaces() })));
+  const id = p.addVolSurface('Compare', { base, comp, method: 'prism' });
+  ok(level(p.volResult(id)), 'the saved prism comparison is neutral');
+  p.setVolSurface('Change', id, { comp: raised });
+  ok(near(p.volResult(id).fillArea, 40000), 'a real change updates the saved result');
+  p.undo();
+  ok(level(p.volResult(id)), 'undo restores neutral coverage');
+  p.setVolSurface('Grid', id, { method: 'grid', cell: 4 });
+  const saved = reopen(p).volResult(id), rows = Object.fromEntries(SV.parseCsv(SV.volumeCsv(saved, {})));
+  ok(level(saved) && rows['Cut area'] === '0.0000' && rows['Fill area'] === '0.0000', 'reopened grid and CSV stay neutral');
+}
+
 section('Named TIN revisions and source compatibility');
 {
   const { applyIfcImport } = await imp('ifc-civil-read.js');
