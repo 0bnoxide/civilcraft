@@ -13194,7 +13194,7 @@
   "sv.loose": "Cut as loose volume ({p}% swell)",
   "sv.method.prism": "Triangle prisms: one surface is laid over the other and the triangles are split where they cross and where the surfaces pass through each other ({n} pieces). Breaklines and edges count fully.",
   "sv.method.grid": "Grid method: both surfaces are read at the center of every {cell} {u} cell ({cells} cells).",
-  "sv.method.raised": "The size typed would need too many cells, so a larger one was used.",
+  "sv.method.raised": "Grid spacing increased to stay within the cell count and coordinate precision limits.",
   "sv.truncated": "The plan draws the first 400,000 pieces; the numbers count them all.",
   "sv.name": "{a} to {b}",
   "sv.spots": "Label spot depths on the plan (+ fill, − cut)",

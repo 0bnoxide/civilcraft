@@ -509,7 +509,9 @@ export class Surface {
     const s = this.stats(), b = { minX: s.bounds.minX - this.ox, minY: s.bounds.minY - this.oy, maxX: s.bounds.maxX - this.ox, maxY: s.bounds.maxY - this.oy };
     const n = Math.max(1, Math.round(Math.sqrt(nT / 2)));
     const w = Math.max(b.maxX - b.minX, 1e-9), h = Math.max(b.maxY - b.minY, 1e-9);
-    const nx = Math.max(1, Math.round(n * Math.sqrt(w / h))), ny = Math.max(1, Math.round(n * Math.sqrt(h / w)));
+    // Once the short axis has one bin, the long axis can use at most the whole n-by-n budget.
+    const nx = Math.min(n * n, Math.max(1, Math.round(n * Math.sqrt(w / h))));
+    const ny = Math.min(n * n, Math.max(1, Math.round(n * Math.sqrt(h / w))));
     const cw = w / nx, ch = h / ny;
     const counts = new Int32Array(nx * ny + 1);
     const cells = (t, f) => {

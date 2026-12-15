@@ -275,12 +275,27 @@ function gridMethod(base, comp, region, cellIn, keep) {
   const W = b.maxX - b.minX, H = b.maxY - b.minY;
   if (!(W > 0 && H > 0)) return { ok: false, why: 'empty' };
   let c = cellIn > 0 ? cellIn : niceCell(Math.sqrt((W * H) / 250000)), raised = false;
-  while ((W / c) * (H / c) > 4e6) { c *= 2; raised = true; }
-  const i0 = Math.floor(b.minX / c), i1 = Math.ceil(b.maxX / c), j0 = Math.floor(b.minY / c), j1 = Math.ceil(b.maxY / c);
+  let i0, i1, j0, j1;
+  for (;;) {
+    if (!(c > 0) || !fin(c * c)) return { ok: false, why: 'invalid', message: t('sv.bad.cell') };
+    i0 = Math.floor(b.minX / c); i1 = Math.ceil(b.maxX / c);
+    j0 = Math.floor(b.minY / c); j1 = Math.ceil(b.maxY / c);
+    // Count partial edge cells too. At 2^52 the next half-integer center is no longer representable.
+    const centers = Math.max(-i0, i1, -j0, j1) <= 2 ** 52;
+    if (centers && c * c > 0 && i1 > i0 && j1 > j0 && (i1 - i0) * (j1 - j0) <= 4e6) break;
+    c *= 2; raised = true;
+  }
+  // A coarser grid may miss a thin strip entirely. Skip outside centers before building a TIN lookup index.
+  if (raised) {
+    if ((i0 + 0.5) * c < b.minX) i0++;
+    if ((i1 - 0.5) * c > b.maxX) i1--;
+    if ((j0 + 0.5) * c < b.minY) j0++;
+    if ((j1 - 0.5) * c > b.maxY) j1--;
+  }
   const cut = new Sum(), fill = new Sum();
   let cells = 0, nc = 0, nf = 0, maxCut = 0, maxFill = 0, truncated = false;
   const pieces = [], A = c * c;
-  for (let j = j0; j < j1; j++) {
+  for (let j = j0; i0 < i1 && j < j1; j++) {
     const y = (j + 0.5) * c;
     for (let i = i0; i < i1; i++) {
       const x = (i + 0.5) * c;
@@ -295,6 +310,7 @@ function gridMethod(base, comp, region, cellIn, keep) {
       }
     }
   }
+  if (raised && !cells) return { ok: false, why: 'empty', cell: c, cells, raised, message: t('sv.method.raised') + ' ' + t('tui.err.no_cell') };
   return { ok: true, method: 'grid', cut: cut.v, fill: fill.v, cutArea: nc * A, fillArea: nf * A, maxCut, maxFill, cell: c, cells, raised, pieces, zero: [], truncated };
 }
 

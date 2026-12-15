@@ -123,6 +123,30 @@ section('Grid cells');
   ok(huge.raised === true && huge.cell > 0.0001, 'a cell size that would need too many cells is raised and says so');
 }
 
+section('Grid traversal limits');
+{
+  const grid = (x, y, w, h, cell) => {
+    const rect = (z) => surf([[x, y, z], [x + w, y, z], [x + w, y + h, z], [x, y + h, z]], [[0, 1, 2], [0, 2, 3]]);
+    return SV.compareSurfaces(rect(0), rect(1), { method: 'grid', cell, keep: false });
+  };
+  for (const r of [grid(0, 0, 1e8, 0.001), grid(0, 0, 0.001, 1e8, 0.5)]) {
+    ok(!r.ok && r.raised && r.cell === 32 && r.message, 'a long strip with no sample after enlarging the grid cannot report zero volume', r);
+  }
+  const strip = surf([[0, 0, 1], [1e8, 0, 1], [0, 0.001, 1]], [[0, 1, 2]]);
+  const bins = strip.grid();
+  ok(bins.nx * bins.ny === 1 && strip.locate(1, 0.0001), 'a skinny triangle stays searchable without building an oversized lookup grid');
+  const thin = grid(500000, 5000000.49, 12, 0.02, 1);
+  ok(thin.ok && !thin.raised && thin.cells === 12 && thin.fill === 12, 'a thin strip containing grid centers keeps its requested resolution');
+  const full = grid(0, 0, 2000, 2000, 1), shifted = grid(0.1, 0.1, 2000, 2000, 1);
+  ok(full.ok && !full.raised && full.cells === 4000000, 'exactly four million cells fit');
+  ok(shifted.ok && shifted.raised && shifted.cell === 2 && shifted.cells === 1000000 && shifted.fill === full.fill, 'partial rows and columns count toward the limit');
+  for (const [x, y, cell] of [[1e16, 0, 1], [0, -1e16, 1], [2 ** 52, 0, 1], [0, 0, Number.MIN_VALUE]]) {
+    const r = grid(x, y, 16, 16, cell);
+    ok(r.ok && r.raised && r.fill === 256 && r.cells * r.cell ** 2 === 256, 'grid indices and cell centers advance at ' + [x, y, cell], r);
+  }
+  ok(!grid(0, 0, 10, 10, Number.MAX_VALUE).ok, 'a non-finite cell area cannot produce a report');
+}
+
 section('Shrink and swell');
 {
   const r = SV.compareSurfaces(flat(0), pyramid(3, -1), { shrink: 10, swell: 25 });
