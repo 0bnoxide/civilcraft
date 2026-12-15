@@ -147,12 +147,25 @@ function mergeImportedProfiles(old, incoming, geometryKey, maxProfiles) {
     const source = { name: cleanName(p.name), primary: i === 0 };
     profiles.push({ source, key: sourceKey(source), pvis: p.pvis, geometry: profKey(p.pvis) });
   }
-  const uniqueInFile = (name) => profiles.filter((p) => nameKey(p.source.name) === nameKey(name)).length === 1;
-  const namedAlternates = new Map(profiles.filter((p) => !p.source.primary && uniqueInFile(p.source.name)).map((p) => [p.source.name, p]));
-  // Reserve exact displayed names for the alternate rows that explicitly name them, even when their grades changed.
+  const omitted = incoming.omittedProfileNames || [];
+  const alternateLabels = [...rows.slice(1).map((p) => p.name), ...omitted];
+  const fileLabels = rows[0]?.name || rows[0]?.pvis?.length >= 2 ? [rows[0].name, ...alternateLabels] : alternateLabels;
+  const labelCounts = new Map();
+  for (const name of fileLabels) {
+    const label = nameKey(name);
+    labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
+  }
+  // An omitted or repeated label still protects its saved grade from an inferred revision.
+  const protectedLabels = new Set(alternateLabels.map(nameKey));
+  const canInfer = !omitted.length && labelCounts.size === fileLabels.length;
+  const uniqueInFile = (name) => labelCounts.get(nameKey(name)) === 1;
+  const namedAlternates = new Map(profiles.filter((p) => !p.source.primary && uniqueInFile(p.source.name)).map((p) => [nameKey(p.source.name), p]));
+  const saved = alignment.profiles || [];
+  const uniqueSavedName = (p) => saved.filter((q) => nameKey(q.name) === nameKey(p.name)).length === 1;
   const reserved = new Map();
-  for (const p of alignment.profiles || []) {
-    if (namedAlternates.has(p.name)) reserved.set(p.id, namedAlternates.get(p.name));
+  for (const p of saved) {
+    const named = namedAlternates.get(nameKey(p.name));
+    if (named && uniqueSavedName(p)) reserved.set(p.id, named);
   }
   const claims = new Map();
   for (const input of profiles) {
@@ -166,14 +179,13 @@ function mergeImportedProfiles(old, incoming, geometryKey, maxProfiles) {
     const others = alignment.profiles || [];
     const active = { name: alignment.profName, pvis: alignment.pvis, ifcSource: alignment.profIfcSource, lxSourceName: alignment.profLxSourceName };
     const named = others.find((p) => reserved.get(p.id) === input);
-    const available = others.filter((p) => !reserved.has(p.id));
+    const available = others.filter((p) => !protectedLabels.has(nameKey(p.name)));
     const matches = available.filter((p) => ownsSource(p, key));
-    const singleSource = profiles.filter((p) => p.key === key).length === 1;
     const owner = matches[0];
     // An older save can carry two source claims. A claim for its own displayed alternate name adds no competing lineage.
-    const canRevise = singleSource && !ownsSource(active, key) && matches.length <= 1 &&
+    const canRevise = canInfer && !ownsSource(active, key) && matches.length <= 1 &&
       (!owner || !sourceKeys(owner).some((k) => k && k !== key && k !== sourceKey({ name: owner.name, primary: false })));
-    const legacy = uniqueInFile(source.name) && available.find((p) => !p.ifcSource && !p.lxSourceName && p.name === source.name);
+    const legacy = available.find((p) => !p.ifcSource && !p.lxSourceName && p.name === source.name && uniqueSavedName(p));
     const target = named || (canRevise ? owner || legacy : null);
     if (target) {
       const editedGeometry = profKey(target.pvis) !== geometry;
@@ -190,11 +202,12 @@ function mergeImportedProfiles(old, incoming, geometryKey, maxProfiles) {
       continue;
     }
     if (source.primary && !alignment.profName && profKey(active.pvis) === geometry) continue;
-    if ([active, ...available].some((p) => (nameKey(p.name) === nameKey(source.name) || ownsSource(p, key)) && profKey(p.pvis) === geometry)) continue;
+    const untouched = others.filter((p) => !reserved.has(p.id));
+    if ([active, ...untouched].some((p) => (nameKey(p.name) === nameKey(source.name) || ownsSource(p, key)) && profKey(p.pvis) === geometry)) continue;
     // A migrated grade can have this geometry under a suffixed name with no source to match.
-    if (nameKey(active.name) === nameKey(source.name) && available.some((p) => !p.ifcSource && !p.lxSourceName && profKey(p.pvis) === geometry)) continue;
+    if (nameKey(active.name) === nameKey(source.name) && untouched.some((p) => !p.ifcSource && !p.lxSourceName && profKey(p.pvis) === geometry)) continue;
     // Leave the other supplied names available for their own rows.
-    const otherNames = profiles.filter((p) => nameKey(p.source.name) !== nameKey(source.name)).map((p) => p.source);
+    const otherNames = fileLabels.filter((name) => nameKey(name) !== nameKey(source.name)).map((name) => ({ name }));
     const name = uniqueName({ ...alignment, profiles: [...others, ...otherNames] }, source.name, defaultName);
     if (!addProfile(alignment, { name, defaultName, base: pvis, maxProfiles })) {
       full = true;
@@ -202,7 +215,7 @@ function mergeImportedProfiles(old, incoming, geometryKey, maxProfiles) {
     }
     const added = alignment.profiles.at(-1);
     added.ifcSource = source;
-    if (singleSource) claims.set(key, { id: added.id, primary: source.primary });
+    if (canInfer) claims.set(key, { id: added.id, primary: source.primary });
     changed = true;
   }
   // A full exchange can distinguish a source revision from its explicitly named predecessor.
@@ -313,8 +326,11 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
         .filter((x) => x.pvis.length >= 2);
     } catch { return []; }
   };
-  const keepProfiles = (a, more) => {
-    if (more.length > MAX_MIGRATED_ALTERNATES) notes.push(t('in.al.full', { names: '"' + a.name + '"', max: MAX_MIGRATED_ALTERNATES }));
+  const keepProfiles = (a, more, remainingNames = []) => {
+    if (more.length > MAX_MIGRATED_ALTERNATES) {
+      a.omittedProfileNames = [...more.slice(MAX_MIGRATED_ALTERNATES).map((p) => p.name), ...remainingNames];
+      notes.push(t('in.al.full', { names: '"' + a.name + '"', max: MAX_MIGRATED_ALTERNATES }));
+    }
     if (more.length) a.moreProfiles = more.slice(0, MAX_MIGRATED_ALTERNATES);
   };
   const referentAt = (r) => { const lp = g.ref(g.a(r, 'ObjectPlacement')), rp = lp !== null ? g.ref(g.a(lp, 'RelativePlacement')) : null, loc = rp !== null ? g.ref(g.a(rp, 'Location')) : null; return loc !== null ? g.num(g.a(loc, 'DistanceAlong'), null) : null; };
@@ -345,14 +361,18 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     const vert = kids.find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL');
     const pn = ((vert !== undefined && g.str(g.a(vert, 'Name'))) || (typeof c?.ProfileName === 'string' ? c.ProfileName.trim() : '')).slice(0, 120);
     if (pn && (vert !== undefined || typeof c?.PVIs === 'string')) a.profName = pn;
-    const more = morePset(c, onMap(start));
+    const more = morePset(c, onMap(start)), remainingNames = [];
     if (!more.length) for (const ch of childrenOf.get(id) || []) {
-      const lay = (N.get(ch) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL'), pv = layoutToPvis(vSegsOf(lay), start);
+      const lay = (N.get(ch) || []).find((x) => g.t(x) === 'IFCALIGNMENTVERTICAL');
       const name = (g.str(g.a(lay, 'Name')) || g.str(g.a(ch, 'Name')) || t('lx.def.profile')).slice(0, 120);
+      if (more.length > MAX_MIGRATED_ALTERNATES) {
+        remainingNames.push(name);
+        continue;
+      }
+      const pv = layoutToPvis(vSegsOf(lay), start);
       if (pv.pvis.length >= 2) more.push({ name, pvis: pv.pvis });
-      if (more.length > MAX_MIGRATED_ALTERNATES) break;
     }
-    keepProfiles(a, more);
+    keepProfiles(a, more, remainingNames);
   };
   const al = readAlignments(f, { t, frame: fr, hooks: { ...HOOKS, alignment: civil } });
   const children = [...childrenOf.values()].flat(), used = al.used;   // used: products read as alignments or surfaces (not repeated as reference elements)
@@ -543,6 +563,7 @@ export function applyIfcImport(project, r, { eg = -1, refs = true, surfaces = tr
       else {
         const saved = { ...a, id };
         delete saved.fileProfiles;
+        delete saved.omittedProfileNames;
         st.alignments.push(saved);
       }
       added.push(id);

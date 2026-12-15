@@ -229,8 +229,9 @@ export function mountFiles(ctx) {
   /** A LandXML alignment as the project keeps it (no id). */
   function lxAlignment(a, units) {
     const fileProfiles = a.profiles.slice(0, 1 + MAX_MORE_PROFILES).map((q) => ({ name: cleanText(q.name, 120), pvis: q.pvis }));
+    const omittedProfileNames = a.profiles.slice(1 + MAX_MORE_PROFILES).map((p) => cleanText(p.name, 120));
     const pk = importProfiles(fileProfiles, t('prof.default'));
-    return { name: a.name.slice(0, 120), start: a.start, pis: a.pis, ...pk, fileProfiles,
+    return { name: a.name.slice(0, 120), start: a.start, pis: a.pis, ...pk, fileProfiles, omittedProfileNames,
       ...(a.cant ? { rail: cleanRail({ ...railDefaults(units), on: true, pivot: a.cant.pivot, ...(a.cant.gauge ? { gauge: a.cant.gauge } : {}) }, units), ...(a.cant.speed ? { design: { speed: a.cant.speed, unit: a.cant.speedUnit } } : {}) } : {}), ...(a.eqs?.length ? { eqs: a.eqs } : {}) };   // CV.1 2026-11-12: a <Cant> makes it a railway
   }
 

@@ -351,7 +351,7 @@ test('Import on existing terrain warns about the 21 of 32 limit and normalizes e
   const a = p.state.alignments[0];
   assert.ok(d.notes.includes(t('cv.lx.profiles.partial', { name: 'CL', n: 21, total: 32 })));
   assert.equal(a.profiles.length, 20);
-  assert.ok(!a.moreProfiles && !('fileProfiles' in a));
+  assert.ok(!a.moreProfiles && !('fileProfiles' in a) && !('omittedProfileNames' in a));
   assert.equal(addProfile(a, { defaultName: t('prof.default') }), null);
   p.undo();
   assert.equal(p.state.alignments.length, 0);
@@ -383,8 +383,10 @@ async function checkGradeExports(ctx, expected) {
   await tool.run({});
   const ifc = writeCivilIfc(civilIfcModel(ctx.project), { schema: 'IFC4X3_ADD2' }).text;
   const a = readCivilIfc(new TextEncoder().encode(ifc), { units: 'm' }).alignments[0];
-  for (const xml of [await menu.text(), assistant]) assert.deepEqual(gradesOf(readLandXml(xml).alignments[0].profiles), expected);
+  const xmlFiles = [await menu.text(), assistant];
+  for (const xml of xmlFiles) assert.deepEqual(gradesOf(readLandXml(xml).alignments[0].profiles), expected);
   assert.deepEqual(gradesOf([{ name: a.profName, pvis: a.pvis }, ...(a.moreProfiles || [])]), expected);
+  return xmlFiles;
 }
 
 for (const match of [false, true]) test('Import, Add limit, restation and native reopen on a ' + (match ? 'matching' : 'new') + ' alignment', async () => {
@@ -483,7 +485,7 @@ const { writeCivilIfc, SCHEMAS } = await mod('ifc-civil.js');
 const profileFormats = ['LandXML', ...SCHEMAS];
 
 for (const format of profileFormats) {
-  for (const origin of ['LandXML', 'IFC4X3_ADD2']) {
+  for (const origin of profileFormats) {
     test(`${origin} revision followed by a full ${format} edit keeps the two identities through reopen`, async () => {
       const { ctx, alignment, road, current, pvis, importFile, fill, grades } = crossFormatProfiles();
       assert.deepEqual((await importFile(origin, road(102))).alProfiles, ['CL']);
@@ -503,9 +505,11 @@ for (const format of profileFormats) {
       ctx.project.redo(); assert.deepEqual(grades(), expected);
       ctx.project = nativeCopy(ctx.project);
 
-      const repeated = await importFile(origin, road(103));
-      assert.deepEqual(grades(), expected);
-      assert.deepEqual(repeated.alSame, ['CL']);
+      for (const replay of profileFormats) {
+        const repeated = await importFile(replay, road(103));
+        assert.deepEqual(grades(), expected);
+        assert.deepEqual(repeated.alSame, ['CL']);
+      }
       assert.equal(ctx.project.undoStack.length, 0);
       const other = origin === 'LandXML' ? 'IFC4X3_ADD2' : 'LandXML';
       fill(other);
@@ -593,4 +597,154 @@ test('generated LandXML labels do not authorize edits from repeated source names
   assert.deepEqual(current(), before);
   assert.deepEqual(res.alFull, ['CL']);
   assert.equal(ctx.project.undoStack.length, 0);
+});
+
+// Put the revision last to reproduce a name that is present in the file but beyond its import limit.
+async function tailRevision(count, schema = 'IFC4X3_ADD2') {
+  const h = crossFormatProfiles();
+  for (let i = 2; i < count; i++) {
+    addProfile(h.current(), { name: 'Other ' + i, base: h.pvis(200 + i), defaultName: t('prof.default'), maxProfiles: 32 });
+  }
+  assert.deepEqual((await h.importFile(schema, h.road(102))).alProfiles, ['CL']);
+  h.ctx.project = nativeCopy(h.ctx.project);
+  assert.equal(h.current().profiles.length + 1, count);
+  assert.equal(h.current().profiles.at(-1).name, 'Grade 2');
+  return h;
+}
+
+const exchangeGrades = (a) => gradesOf([{ name: a.profName, pvis: a.pvis }, ...a.profiles]);
+
+for (const count of [20, 21, 22, 32]) {
+  test(`unchanged LandXML reimport from both exporters protects the last revision of ${count} profiles`, async () => {
+    const { ctx, current, openLandXml } = await tailRevision(count);
+    const before = structuredClone(current());
+    const fullFiles = await checkGradeExports(ctx, exchangeGrades(before));
+    for (const xml of fullFiles) {
+      ctx.project = nativeCopy(ctx.project);
+      const { d, res } = await openLandXml(xml);
+      if (count > 21) {
+        assert.ok(d.notes.includes(t('cv.lx.profiles.dropped', { name: 'CL', n: count - 21 })));
+        assert.equal(d.r.alignments[0].omittedProfileNames.at(-1), 'Grade 2');
+      }
+      assert.deepEqual(current(), before);
+      assert.deepEqual(res.alSame, ['CL']);
+      assert.equal(ctx.project.undoStack.length, 0);
+    }
+  });
+}
+
+test('a uniquely named case-only LandXML alternate remains the saved grade in both export routes', async () => {
+  const { ctx, alignment, current, pvis, openLandXml } = await tailRevision(20);
+  const before = structuredClone(current());
+  const caseOnly = nativeCopy(ctx.project);
+  const named = alignment(caseOnly).profiles.at(-1);
+  named.name = 'GRADE 2';
+  for (const xml of await checkGradeExports({ ...ctx, project: caseOnly }, exchangeGrades(alignment(caseOnly)))) {
+    assert.deepEqual((await openLandXml(xml)).res.alSame, ['CL']);
+    assert.deepEqual(current(), before);
+    assert.equal(ctx.project.undoStack.length, 0);
+  }
+  named.pvis = pvis(107);
+  const expected = structuredClone(before);
+  expected.profiles.at(-1).pvis = pvis(107);
+  const editedFiles = await checkGradeExports({ ...ctx, project: caseOnly }, exchangeGrades(alignment(caseOnly)));
+  for (const xml of editedFiles) {
+    assert.deepEqual((await openLandXml(xml)).res.alProfiles, ['CL']);
+    assert.deepEqual(current(), expected);
+    ctx.project.undo();
+    assert.deepEqual(current(), before);
+  }
+});
+
+for (const count of [20, 21]) {
+  test(`both LandXML export routes preserve saved grades when duplicate labels are supplied at ${count} profiles`, async () => {
+    const { ctx, current, openLandXml } = await tailRevision(count);
+    const before = structuredClone(current());
+    const saved = nativeCopy(ctx.project);
+    const alternate = (name, z) => `<ProfAlign name="${name}"><PVI>0 ${z}</PVI><PVI>100 ${z + 1}</PVI></ProfAlign>`;
+    for (const xml of await checkGradeExports(ctx, exchangeGrades(before))) {
+      ctx.project = nativeCopy(saved);
+      const duplicate = xml.replace(/<ProfAlign name="Grade 2">[\s\S]*?<\/ProfAlign>/, alternate('Grade 2', 107))
+        .replace('</Profile>', alternate('GRADE 2', 108) + '</Profile>');
+      assert.equal(readLandXml(duplicate).alignments[0].profiles.length, count + 1);
+      const { d, res } = await openLandXml(duplicate);
+      assert.deepEqual(current().profiles.slice(0, count - 1), before.profiles);
+      assert.deepEqual(current().pvis, before.pvis);
+      assert.deepEqual(res.alFull, ['CL']);
+      if (count === 21) assert.ok(d.notes.includes(t('cv.lx.profiles.dropped', { name: 'CL', n: 1 })));
+    }
+  });
+}
+
+for (const schema of SCHEMAS) {
+  test(`${schema} case-only alternate reimport is a no-op and a unique edit updates its existing ID`, async () => {
+    const { ctx, alignment, current, pvis, importFile } = await tailRevision(20, schema);
+    const before = structuredClone(current()), source = nativeCopy(ctx.project);
+    alignment(source).profiles.at(-1).name = 'GRADE 2';
+    assert.deepEqual((await importFile(schema, source)).alSame, ['CL']);
+    assert.deepEqual(current(), before);
+    alignment(source).profiles.at(-1).pvis = pvis(107);
+    assert.deepEqual((await importFile(schema, source)).alProfiles, ['CL']);
+    before.profiles.at(-1).pvis = pvis(107);
+    assert.deepEqual(current(), before);
+  });
+
+  for (const count of [20, 32]) test(`${schema} duplicate labels protect saved profiles at ${count}`, async () => {
+    const { ctx, alignment, current, pvis } = await tailRevision(count, schema);
+    const before = structuredClone(current()), source = nativeCopy(ctx.project);
+    alignment(source).profiles.at(-1).pvis = pvis(107);
+    const model = civilIfcModel(source);
+    model.alignments[0].more.push({ ...model.alignments[0].more.at(-1), name: 'GRADE 2', pvis: pvis(108) });
+    const { text } = writeCivilIfc(model, { schema });
+    const read = readCivilIfc(new TextEncoder().encode(text), { units: 'm' });
+    const result = applyIfcImport(ctx.project, read, { refs: false });
+    assert.deepEqual(current().pvis, before.pvis);
+    assert.deepEqual(current().profiles.slice(0, count - 1), before.profiles);
+    if (count === 32) {
+      assert.ok(read.notes.some((note) => note.includes('31')));
+      assert.deepEqual(read.alignments[0].omittedProfileNames, ['GRADE 2']);
+      assert.deepEqual(result.alFull, ['CL']);
+      assert.equal(ctx.project.undoStack.length, 0);
+    }
+  });
+}
+
+test('IFC 4.3 vertical child names beyond the cap protect a saved revision during layout-only import', async () => {
+  const schema = 'IFC4X3_ADD2';
+  const { ctx, current } = await tailRevision(32, schema);
+  const saved = structuredClone(current());
+  const model = civilIfcModel(ctx.project);
+  const more = model.alignments[0].more;
+  const tail = more.pop();
+  more.push({ ...tail, name: 'Retained child' }, { ...tail, name: 'Surplus child' }, tail);
+  const { text } = writeCivilIfc(model, { schema });
+  const layoutOnly = text.replace("'MoreProfiles'", "'NotTheProfileTable'");
+  assert.notEqual(layoutOnly, text);
+  const read = readCivilIfc(new TextEncoder().encode(layoutOnly), { units: 'm' });
+  assert.ok(read.notes.some((note) => note.includes('31')));
+  assert.equal(read.alignments[0].moreProfiles.length, 31);
+  assert.ok(!read.alignments[0].moreProfiles.some((p) => p.name === tail.name));
+  assert.deepEqual(read.alignments[0].omittedProfileNames, ['Surplus child', 'Grade 2']);
+  const result = applyIfcImport(ctx.project, read, { refs: false });
+  assert.deepEqual(current(), saved);
+  assert.deepEqual(result.alFull, ['CL']);
+  assert.equal(ctx.project.undoStack.length, 0);
+});
+
+test('an incomplete or ambiguous batch cannot reassign an unlisted source revision', async () => {
+  const { ctx, road, current, importFile, openLandXml } = await tailRevision(21);
+  const before = structuredClone(current());
+  const xml = landXmlOf(road(105));
+  for (const labels of [Array(2).fill('Unrelated'), Array.from({ length: 21 }, (_, i) => 'Unrelated ' + i)]) {
+    const rows = labels.map((name) => '<ProfAlign name="' + name + '"><PVI>0 150</PVI><PVI>100 151</PVI></ProfAlign>');
+    const { res } = await openLandXml(xml.replace('</Profile>', rows.join('') + '</Profile>'));
+    assert.deepEqual(current(), before);
+    assert.deepEqual(res.alFull, ['CL']);
+    assert.equal(ctx.project.undoStack.length, 0);
+  }
+  assert.deepEqual((await importFile('LandXML', road(101))).alProfiles, ['CL']);
+  assert.equal(current().profiles.at(-1).id, before.profiles.at(-1).id);
+  assert.equal(current().profiles.at(-1).pvis[0].z, 101);
+  ctx.project.undo();
+  assert.deepEqual(current(), before);
 });
