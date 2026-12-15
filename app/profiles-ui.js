@@ -113,7 +113,7 @@ export function createProfilesUi(ctx) {
   const chips = el('span', { className: 'cv-prof-chips', role: 'group', 'aria-label': t('prof.chips'), 'data-prof-chips': '', hidden: true });
   ui.profAl.after(chips);
   function paintChips(a) {
-    if (!a) { chips.hidden = true; chips.replaceChildren(); return; }
+    if (!a) { chips.hidden = true; delete chips.dataset.sig; chips.replaceChildren(); return; }
     const set = P().profileSet(a);
     chips.hidden = false;
     const sig = JSON.stringify([a.id, set.map((q) => [q.id, q.name, q.color, q.active])]);

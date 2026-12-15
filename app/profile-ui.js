@@ -61,11 +61,10 @@ export function mountProfile(ctx) {
       pview.set({ key: oid + '|' + ST.project.version, align: oid, eg, profile: d.profile || buildProfile([]), pvis: d.pvis, start: d.al.start, end: d.al.end, units: units(), sel: -1, hover: -1, cursor: null, features: [], utilities: [], points: [], featSel: null, cant: null });
       return;
     }
-    if (!a) { ppUi.sync(null); pview.set(null); profUi.paintChips(null); return; }
-    ui.profAl.value = a.id;
+    if (a) ui.profAl.value = a.id;
+    const al = a && ST.project.alignment(a);
+    if (!al?.ok) { ppUi.sync(null); pview.set(null); profUi.paintChips(null); return; }
     profUi.paintChips(a);
-    const al = ST.project.alignment(a);
-    if (!al.ok) { ppUi.sync(null); pview.set(null); return; }
     const projected = ppUi.rowsFor(a, al);   // CV.9: the points shown at their station and elevation (live: worked out again after every edit)
     ppUi.sync(a, projected);
     const pvis = ST.pvDrag ? ST.pvDrag.pvis : a.pvis;

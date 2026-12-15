@@ -927,6 +927,7 @@ function init(root) {
 
   // ------------------------------------------------------------------ refresh
   function refresh(kind) {
+    profUi.closeMenu();
     if (ST.sayUntilChange) { if (ui.status.textContent === ST.sayUntilChange) ui.status.textContent = ''; ST.sayUntilChange = ''; }
     if (ST.picked.size && kind !== 'display' && kind !== 'surface') {   // 0.11: a few picked points are looked up by name; many, through one set of the names (no point objects)
       const T = ST.project.pointTable;
