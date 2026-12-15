@@ -92,8 +92,8 @@ export function inletOnGrade(kind, sizes, g, Q, { units = 'ft' } = {}) {
   if (!(Q > 0)) return { Q: 0, T: 0, d: 0, captured: 0, bypass: 0, E: 1, form: kind, V: 0 };
   const gg = { W: g.W > 0 && g.a > 0 ? g.W : 0, a: g.W > 0 && g.a > 0 ? g.a : 0 };
   const grate = (q, gtq) => {
-    // frontal flow ratio over the grate width, side flow ratio by velocity and length
-    const Eo = Math.min(1, frontalFlow(s.W, gtq.T, g.Sx, g.SL, g.n, gg, u) / q);
+    // When the grate spans the wet width, recomputing the full flow from spread can invent a tiny bypass.
+    const Eo = s.W >= gtq.T ? 1 : Math.min(1, frontalFlow(s.W, gtq.T, g.Sx, g.SL, g.n, gg, u) / q);
     // HEC-22 (3rd ed.), equations 4-18 and 4-19. The coefficients scale with inverse velocity and L^2.3/V^1.8, respectively.
     const Rf = gtq.V > s.Vo ? Math.max(0, 1 - (u === 'm' ? 0.295 : 0.09) * (gtq.V - s.Vo)) : 1;
     const Rs = 1 / (1 + ((u === 'm' ? 0.0828 : 0.15) * Math.pow(gtq.V, 1.8)) / (g.Sx * Math.pow(s.L, 2.3)));
@@ -115,7 +115,8 @@ export function inletOnGrade(kind, sizes, g, Q, { units = 'ft' } = {}) {
     else {   // curb opening upstream of the grate (a sweeper): it takes what it can, the grate takes from the rest
       const c = curb(Q, gt, Lc - Lg, true), left = Q - c.captured, g2 = left > 0 ? gutter(left, g.Sx, g.SL, g.n, g, u) : null;
       const x = g2 ? grate(left, g2) : { captured: 0, Eo: 0, Rf: 1, Rs: 1 };
-      r = { captured: c.captured + x.captured, E: (c.captured + x.captured) / Q, Eo: x.Eo, Rf: x.Rf, Rs: x.Rs, LT: c.LT, form: 'combined-sweeper' };
+      const captured = x.captured === left ? Q : c.captured + x.captured;   // preserve exact full capture before clogging
+      r = { captured, E: captured / Q, Eo: x.Eo, Rf: x.Rf, Rs: x.Rs, LT: c.LT, form: 'combined-sweeper' };
     }
   } else return null;
   const captured = Math.min(Q, cap(r.captured) * (1 - clog));

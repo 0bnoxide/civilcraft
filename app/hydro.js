@@ -7,9 +7,9 @@
  *   net.hydro = { idf: { a, b, c }, n, kj, tailwater (null = none), minTc }   placeholders, not a standard
  *   i = a / (tc + b)^c   (in/h for feet projects, mm/h for metre projects)
  *   Q = C·i·A summed downstream: at each structure ΣCA = its catchments' C·A + what its incoming pipes carry; the time of
- *   concentration is the longest of its catchments' tc and every incoming pipe's tc + travel time (length / full-flow
- *   velocity, or HYDRO_DEFAULTS.vAssumed while a pipe has no slope). Q = ΣCA·i(tc) in cfs (A in acres; the 1.008 is
- *   left out, as is usual) or m³/s (A in hectares, Q = ΣCA·i / 360).
+ *   concentration is the longest of local catchment tc, captured surface bypass tc (no added surface travel), and incoming
+ *   pipe tc + travel time (length / full-flow velocity, or HYDRO_DEFAULTS.vAssumed while a pipe has no slope).
+ *   Q = ΣCA·i(tc) in cfs (A in acres, the 1.008 is left out as usual) or m³/s (A in hectares, Q = ΣCA·i / 360).
  *
  * V20 — pipe sizing (Manning) and the hydraulic and energy grade lines
  *   manningFull(D, S, n, units) → { Q, V, A }        Q = k/n·A·R^(2/3)·S^(1/2), k 1.486 (ft) or 1 (m); D in project units
@@ -158,8 +158,9 @@ function inletFlows(net, own, h, units, problems) {
       const bypassCA = ((own0 > 0 ? local.CA : 0) + (received?.CA || 0)) * (r.bypass / arriving);
       outCA.set(s.id, bypassCA);
       if (s.inlet.to && !loop) {
-        const dest = incoming.get(s.inlet.to) || { Q: 0, CA: 0 };
+        const dest = incoming.get(s.inlet.to) || { Q: 0, CA: 0, tc: 0 };
         dest.Q += r.bypass; dest.CA += bypassCA;
+        dest.tc = Math.max(dest.tc, own0 > 0 ? local.tc : 0, received?.tc || 0);
         incoming.set(s.inlet.to, dest);
       }
     }
@@ -181,6 +182,11 @@ export function rationalFlows(net, units = 'ft', { velocity = null } = {}) {
   const ord = order(net || { pipes: [] });
   if (!ord) { problems.push({ id: null, kind: 'network', msg: t('hy.loop') }); return { structs, pipes, problems, hydro: h }; }
   const inl = inletFlows(net, own, h, units, problems), adjAt = new Map();   // net C·A bypassed upstream
+  // A receiver without an inlet takes the whole bypass. A grate passing it all on contributes none to the pipe.
+  for (const [id, received] of inl.incoming) {
+    const s = structs.get(id);
+    if (s && received.CA > 0 && inl.res.get(id)?.captured !== 0) s.tc = Math.max(s.tc, received.tc);
+  }
   for (const p of ord) {
     const up = structs.get(p.from), dn = structs.get(p.to);
     if (!up || !dn) continue;
