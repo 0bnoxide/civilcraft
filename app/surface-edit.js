@@ -368,7 +368,12 @@ function editSurface(r, E, state) {
   if (dormant) r.report.notes.push(t('se.note.dormant', { n: dormant }));
   let left = 0;
   for (let k = 0; k < nT; k++) if (!gone[k]) left++;
-  if (left === 0) { r.report.notes.push(t('se.note.none-left')); return { surface: S, report: r.report }; }
+  if (left === 0) {
+    // S keeps the point edits. Its flips and deletions were discarded, so rebuilds must not replay them.
+    E.forEach((e, i) => { if (e.k !== 'add' && e.k !== 'rm') state[i] = { state: 'dormant', n: 0 }; });
+    r.report.notes.push(t('se.note.none-left'));
+    return r;
+  }
   if (!tris && left === nT) return r;
   const out = new Int32Array(left * 3);
   let w = 0;

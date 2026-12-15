@@ -251,6 +251,67 @@ section('Edited ground under a proposed surface');
     'rebuilds do not change the authored ground or survey');
 }
 
+section('A deletion that would remove every ground triangle');
+{
+  const square = (a, b) => [{ x: a, y: a }, { x: b, y: a }, { x: b, y: b }, { x: a, y: b }];
+  const corners = square(0, 100).map((pt, i) => ({ ...pt, n: String(i + 1), z: 100, d: 'GND' }));
+  const line = { k: 'line', pts: [{ x: 49, y: 40 }, { x: 49, y: 60 }] };
+  const dormant = (e) => e?.state === 'dormant' && e.n === 0;
+  for (const use of ['pad', 'existing', 'design']) {
+    const p = new Project();
+    p.setPoints(corners, 'survey');
+    p.change('Design', (s) => {
+      if (use !== 'design') s.pads.push({ id: 'pd1', name: 'Pad', pts: use === 'pad' ? square(35, 65) : square(8, 22), z: 102, cut: 2, fill: 2 });
+      if (use === 'pad') return;
+      s.features.push({ id: 'f1', name: 'Platform', use: 'off', closed: true, pts: square(35, 65).map((pt) => ({ ...pt, z: 102 })) });
+      (s.terrains ||= []).push({ id: 'tn1', name: 'Terrain', on: true, use, features: ['f1'], boundary: 'f1', points: [], holes: [], objects: [] });
+    });
+    const volumes = (q) => ['prism', 'grid'].map((method) => q.volCompare({ base: 'eg', comp: 'fg', method, cell: 1 }, { keep: false }));
+    const before = volumes(p);
+    const check = (q, step) => {
+      const label = use + ' ' + step, { surface, report } = q.eg(), fg = q.graded().surface;
+      if (step === 'undo') ok(!q.state.surface.edits?.length, label + ' removes the line');
+      else {
+        ok(JSON.stringify(q.state.surface.edits) === JSON.stringify([line]), label + ' keeps the authored line');
+        ok(dormant(report.edits?.[0]) && report.notes.includes(I18N.t('se.note.none-left')), label + ' reports the rejected deletion', report.edits);
+      }
+      ok(near(surface.elevationAt(50, 50, 0), use === 'existing' ? 102 : 100) && near(fg?.elevationAt(50, 50, 0), 102)
+        && near(surface.stats().area2d, 10000) && near(fg.stats().area2d, 10000), label + ' keeps the ground and proposal intact');
+      volumes(q).forEach((v, i) => {
+        ok(before[i].ok && v.ok && ['area', 'cut', 'fill'].every((k) => near(v[k], before[i][k])),
+          label + ' preserves ' + before[i].method + ' area, cut and fill', [before[i].fill, v.fill]);
+      });
+    };
+    p.change('Delete by line', (s) => { s.surface.edits = [line]; });
+    check(p, 'edit');
+    p.undo(); check(p, 'undo');
+    p.redo(); check(p, 'redo');
+    check(reopen(p), 'reopen');
+    if (use === 'pad') {
+      p.change('More ground points and a pad clear of the line', (s) => {
+        s.surface.edits.push(...square(30, 70).map((pt) => ({ k: 'add', ...pt, z: 100 })));
+        s.pads[0].pts = square(8, 22);
+      });
+      const q = reopen(p);
+      ok(q.eg().report.edits[0].state === 'applied' && q.eg().surface.elevationAt(49, 50, 0) === null
+        && q.graded().surface?.elevationAt(49, 50, 0) === null, 'the same line takes effect on both surfaces once it deletes only some faces');
+    }
+  }
+
+  // Two individual deletions cover the flipped mesh. Falling back to the original faces still keeps the point edits.
+  const points = [...corners.slice(0, 3), { x: 25, y: 50, z: 130 }];
+  const moves = [{ k: 'rm', x: 25, y: 50 }, { k: 'add', x: 0, y: 100, z: 100 }];
+  const S = SE.buildEdited({ points }, moves).surface;
+  const flip = { k: 'flip', ...SE.flipAt(S, 49.9, 50) };
+  const F = SE.buildEdited({ points }, [...moves, flip]).surface;
+  const erase = [[10, 35], [90, 65]].map(([x, y]) => ({ k: 'tri', pts: SE.triangleAt(F, x, y).pts }));
+  const { surface, report } = SE.buildEdited({ points }, [...moves, flip, ...erase]);
+  ok(String(F.tris) !== String(S.tris) && String(surface.tris) === String(S.tris) && report.edits.slice(2).every(dormant),
+    'the rejected flip and triangle deletions match the returned faces', report.edits);
+  ok(report.edits.slice(0, 2).every((e) => e.state === 'applied' && e.n === 1) && near(surface.elevationAt(25, 50), 100),
+    'the point removal and addition remain applied');
+}
+
 // ------------------------------------------------------------------------------------------------ station and offset
 section('Station and offset input');
 if (!SO) ok(false, 'station-offset.js not found');
