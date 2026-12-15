@@ -26,7 +26,9 @@ const admin = (cmd) => JSON.parse(execFileSync('sudo', ['-u', 'www-data', 'php',
 const plane = (x, y) => 100 + 0.02 * x + 0.01 * y;
 const pts = []; { let n = 1; for (let x = 0; x <= 400; x += 50) for (let y = 0; y <= 300; y += 50) pts.push([String(n++), x, y, plane(x, y), 'G']); }
 const MAIN = { id: 'a1', name: 'Main St', start: 1000, pis: [{ x: 0, y: 150, r: 0 }, { x: 400, y: 150, r: 0 }], pvis: [{ sta: 1000, z: 103, L: 0 }, { sta: 1400, z: 107, L: 0 }] };
-const text = JSON.stringify({ format: 'civilcraft-project', version: 1, name: 'civcp485', units: 'ft', points: pts, seq: 900, alignments: [MAIN], pads: [], features: [] });
+const JUMP = { id: 'a2', name: 'Forward', start: 0, pis: [{ x: 0, y: 150 }, { x: 1000, y: 150 }], pvis: [{ sta: 0, z: 100 }, { sta: 1000, z: 110 }], eqs: [{ internal: 100, ahead: 500 }] };
+const REPEAT = { ...MAIN, id: 'a3', name: 'Backward', pis: [...MAIN.pis].reverse(), eqs: [{ internal: 1200, ahead: 1100 }] };
+const text = JSON.stringify({ format: 'civilcraft-project', version: 1, name: 'civcp485', units: 'ft', points: pts, seq: 900, alignments: [MAIN, JUMP, REPEAT], pads: [], features: [] });
 admin('up'); const sess = admin('session');
 const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--host-resolver-rules=MAP getcadcraft.com 127.0.0.1', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const problems = [];
@@ -140,6 +142,28 @@ try {
   ok(await count() === n2 + 4 && await E(() => window.civilcraft.project.undoStack.length) === steps0 + 1, 'four points, ONE undo step');
   await E(() => window.civilcraft.command('undo')); await page.waitForTimeout(300);
   ok(await count() === n2, 'one Undo takes all four back');
+  // A displayed station after a jump must move both the plan point and the profile sample.
+  await way('so'); await page.selectOption('[data-cp-f="al"]', 'a2'); await fill('sta', '6+00'); await fill('off', '20');
+  await page.press('[data-cp-f="sta"]', 'Enter');
+  p = (await last())[0];
+  ok(near(p.x, 200) && near(p.y, 130) && near(p.z, 102), '6+00 is 200 along the line and profile', p);
+  const gap = async (key) => {
+    const version = await E(() => window.civilcraft.project.version);
+    await fill(key, '2+00'); await page.press('[data-cp-f="' + key + '"]', 'Enter');
+    ok(/gap/.test(await where()) && await page.locator('[data-cp-accept]').isDisabled() && await E(() => window.civilcraft.project.version) === version, key + ' in a station gap places nothing');
+  };
+  await gap('sta');
+  await way('iv'); await page.selectOption('[data-cp-f="al"]', 'a2'); await fill('sta2', '6+00'); await fill('step', '50');
+  await gap('sta1');
+  await fill('sta1', '0+50'); await gap('sta2');
+  await fill('sta1', '5+50'); await fill('sta2', '6+00');
+  const n3 = await count();
+  await page.press('[data-cp-f="step"]', 'Enter');
+  const pair = await last(2);
+  ok(await count() === n3 + 2 && near(pair[0].x, 150) && near(pair[0].z, 101.5) && near(pair[1].x, 200) && near(pair[1].z, 102), 'both interval endpoints use internal stations', pair);
+  await page.selectOption('[data-cp-f="al"]', 'a3'); await fill('sta1', '11+50'); await fill('sta2', '11+50');
+  const repeated = await where();
+  ok((repeated.match(/Point /g) || []).length === 3 && /x 250\.000[\s\S]*x 150\.000/.test(repeated), 'from the first 11+50 to the last, going west', repeated);
   await way('bt'); await fill('p1', '1'); await fill('p2', '9'); await fill('count', '3');
   ok((await where()).match(/Point /g).length === 3, 'between two points, 3 points: ' + (await where()).replace(/\n/g, ' | '));
   await shot('05-between.png');

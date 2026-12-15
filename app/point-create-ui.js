@@ -98,14 +98,20 @@ export function createPointCreate(ctx) {
       const prof = P().designProfile(h.a), zAt = prof?.ok ? (s) => prof.elevationAt(s) : null;
       const offs = v(way === 'so' ? 'off' : 'off').trim() === '' ? 0 : SO.readOffset(v('off'));
       if (offs === null) return bad('off');
+      const first = v(way === 'so' ? 'sta' : 'sta1'), shown = SO.readStation(first, U());
+      if (shown === null) return bad('sta');
+      const sta = h.al.internal(shown);
+      if (sta === null) return { error: t('cv.sta.gap', { sta: first.trim() }) };
       if (way === 'so') {
-        const sta = SO.readStation(v('sta'), U()); if (sta === null) return bad('sta');
         const r = PC.stationOffsetPoint(h.al, sta, offs); if (!r.ok) return bad(r.why === 'range' ? 'range' : 'sta');
         rows = [{ x: r.x, y: r.y, z, sta, prof: zAt ? zAt(sta) : null }];
       } else {
-        const s1 = SO.readStation(v('sta1'), U()), s2 = SO.readStation(v('sta2'), U()), st = dist(v('step'));
-        if (s1 === null || s2 === null) return bad('sta'); if (st === null) return bad('step');
-        const r = PC.atInterval(h.al, s1, s2, st, offs, zAt); if (!r.ok) return bad(r.why);
+        const last = SO.readStation(v('sta2'), U()), st = dist(v('step'));
+        if (last === null) return bad('sta');
+        const end = h.al.internal(last, true);   // A repeated label ends the range at its last occurrence, as in staking.
+        if (end === null) return { error: t('cv.sta.gap', { sta: v('sta2').trim() }) };
+        if (st === null) return bad('step');
+        const r = PC.atInterval(h.al, sta, end, st, offs, zAt); if (!r.ok) return bad(r.why);
         rows = r.rows.map((q) => ({ x: q.x, y: q.y, z, sta: q.sta, prof: q.z }));
       }
       rows = rows.map((r) => (r.z === null && fin(r.prof) ? { ...r, z: r.prof } : r));

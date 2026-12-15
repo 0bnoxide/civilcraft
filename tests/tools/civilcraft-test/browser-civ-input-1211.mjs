@@ -25,7 +25,8 @@ const admin = (cmd) => JSON.parse(execFileSync('sudo', ['-u', 'www-data', 'php',
 const plane = (x, y) => 100 + 0.02 * x + 0.01 * y;
 const pts = []; { let n = 1; for (let x = 0; x <= 400; x += 50) for (let y = 0; y <= 300; y += 50) pts.push([String(n++), x, y, plane(x, y), 'G']); }
 const MAIN = { id: 'a1', name: 'Main St', start: 1000, pis: [{ x: 0, y: 150, r: 0 }, { x: 400, y: 150, r: 0 }], pvis: [{ sta: 1000, z: 103, L: 0 }, { sta: 1400, z: 107, L: 0 }] };
-const proj = (name) => JSON.stringify({ format: 'civilcraft-project', version: 1, name, units: 'ft', points: pts, seq: 900, alignments: [MAIN], pads: [], features: [] });
+const JUMP = { ...MAIN, id: 'a2', name: 'Forward', eqs: [{ internal: 1100, ahead: 1150 }] };
+const proj = (name) => JSON.stringify({ format: 'civilcraft-project', version: 1, name, units: 'ft', points: pts, seq: 900, alignments: [MAIN, JUMP], pads: [], features: [] });
 admin('up'); const sess = admin('session');
 const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--disable-blink-features=AutomationControlled', '--host-resolver-rules=MAP getcadcraft.com 127.0.0.1', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
 const problems = [];
@@ -89,6 +90,18 @@ async function run(tag, query) {
   ok(/Elevation 412\.500/.test(await status()), 'the status line says the elevation: ' + await status());
   await page.fill('[data-so-z]', 'abc'); await page.press('[data-so-z]', 'Enter'); await page.waitForTimeout(200);
   ok(await state((p) => p.points.length) === n0 + 2 && /not a number/.test(await status()), 'a checked box with a bad elevation places nothing and says so');
+  await page.selectOption('[data-so-al]', 'a2');
+  ok(/14\+50\.00/.test(await page.textContent('[data-so-range]')), 'the range ends at the displayed station');
+  ok(/Station 13\+01\.00/.test(await page.textContent('[data-so-where]')), 'northing and easting show the displayed station');
+  await page.click('[data-so-mode="sta"]');
+  const version = await state((p) => p.version);
+  await so('11+25', '20', 410);
+  ok(await state((p) => p.version) === version && /gap/.test(await status()), 'Enter on a skipped station leaves the project unchanged');
+  await so('12+50', '20', 410);
+  dp = await state((p) => p.points.at(-1));
+  ok(near(dp.x, 200) && near(dp.y, 130) && near(dp.z, 410) && /12\+50\.00/.test(await status()), 'the command takes the internal position and reports the typed station', dp);
+  await page.selectOption('[data-so-al]', 'a1');
+  await page.click('[data-so-mode="ne"]');
   // mode is remembered
   ok(await E(() => localStorage.getItem('cc-civil-input-mode')) === 'ne', 'the choice is remembered');
   await cmd('station-offset'); await page.waitForTimeout(150);

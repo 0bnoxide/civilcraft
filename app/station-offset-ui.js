@@ -53,7 +53,7 @@ export function createStationOffset(ctx) {
   function refreshNote() {
     if (!note) return;
     const al = built();
-    note.textContent = al ? t('so.range', { a: formatStation(al.start, ctx.units()), b: formatStation(al.end, ctx.units()) }) : alist().length ? t('so.bad') : mode === 'ne' ? '' : t('so.none');
+    note.textContent = al ? t('so.range', { a: formatStation(al.start, ctx.units()), b: formatStation(al.display(al.end), ctx.units()) }) : alist().length ? t('so.bad') : mode === 'ne' ? '' : t('so.none');
   }
   /** The typed elevation: { on, z } with z a number, or null when the box is off; `bad` when it is on and not a number. */
   function readZ() {
@@ -70,10 +70,12 @@ export function createStationOffset(ctx) {
     if (mode === 'sta') {
       if (al && staIn && staIn.value.trim()) {
         const sta = SO.readStation(staIn.value, ctx.units()), o = offIn.value.trim() === '' ? 0 : SO.readOffset(offIn.value);
+        const internal = al.internal(sta);
         if (sta === null) where.textContent = t('so.err.sta');
+        else if (internal === null) where.textContent = t('cv.sta.gap', { sta: staIn.value.trim() });
         else if (o === null) where.textContent = t('so.err.off');
         else {
-          const r = SO.pointAt(al, sta, o);
+          const r = SO.pointAt(al, internal, o);
           if (!r.ok) where.textContent = t(r.why === 'range' ? 'so.err.range' : 'so.err.sta');
           else { pt = { x: r.x, y: r.y, sta, off: o }; where.textContent = t('ci.where.sta', { n: fixed(r.y, 3), e: fixed(r.x, 3) }); }
         }
@@ -86,8 +88,8 @@ export function createStationOffset(ctx) {
         pt = { x: e, y: n };
         const r = al ? SO.stationOffsetOf(al, e, n) : null;
         if (r?.ok) {
-          pt.sta = r.sta; pt.off = r.off;
-          where.textContent = t(r.outside ? 'ci.where.ne.out' : 'ci.where.ne', { sta: formatStation(r.sta, ctx.units()), off: fixed(Math.abs(r.off), 2), side: t(Math.abs(r.off) < 0.005 ? 'ci.side.on' : r.off > 0 ? 'ci.side.r' : 'ci.side.l') });
+          pt.sta = al.display(r.sta); pt.off = r.off;
+          where.textContent = t(r.outside ? 'ci.where.ne.out' : 'ci.where.ne', { sta: formatStation(pt.sta, ctx.units()), off: fixed(Math.abs(r.off), 2), side: t(Math.abs(r.off) < 0.005 ? 'ci.side.on' : r.off > 0 ? 'ci.side.r' : 'ci.side.l') });
         } else where.textContent = t('ci.where.ne.none');
       }
     }
