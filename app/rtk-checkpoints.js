@@ -87,69 +87,53 @@ const blocked = (code, field) => ({ report: null, diagnostics: [field ? { code, 
 const absent = v => v == null || v === '';
 const refKeys = ['horizontalCrs', 'xyUnit', 'zUnit', 'verticalDatum'];
 
-// Screen for an identifier only. Never compare the stripped labels or use them in reports.
-const datumDescriptors = new Set([
-  'vertical', 'datum', 'vdatum', 'verticaldatum', 'reference', 'coordinate', 'system', 'crs', 'vcrs', 'z',
-  'height', 'heights', 'ht', 'elevation', 'elevations', 'elev', 'ellipsoidal', 'orthometric', 'geoid',
-  'units', 'unit', 'mm', 'cm', 'm', 'metre', 'meter', 'metres', 'meters', 'ft', 'feet', 'foot', 'ftus', 'usft',
-  'us', 'intl', 'international', 'survey', 'local', 'assumed', 'arbitrary', 'site', 'project', 'custom', 'user',
-  'of', 'the', 'in', 'source', 'file', 'is', 'has', 'been', 'yet', 'to', 'be', 'by', 'info', 'information',
-]);
-const datumQualifiers = new Set(['benchmark', 'bench', 'bm', 'tbm', 'mark', 'level', 'ellipsoid']);
-const datumStatus = new Set([
-  'data', 'known', 'defined', 'available', 'applicable', 'specified', 'given', 'provided', 'supplied',
-  'recorded', 'assigned', 'declared', 'established', 'verified', 'determined', 'confirmed', 'set',
-  'stated', 'reported', 'entered', 'identified', 'selected', 'resolved', 'named', 'listed', 'documented',
-  'decided', 'advised', 'valid', 'invalid', 'sure',
-]);
-function datumPlaceholder(word) {
-  return /^(?:x+|na|nil|null|none|no|not|unk|tb[acd]|pending|other|default|placeholder|missing|blank|empty)$/.test(word) ||
-    datumStatus.has(word.replace(/^(?:un|notyet|not|no|tobe)/, ''));
-}
+// Recognized vertical declaration spellings for read-only QA. No vertical CRS registry is bundled.
+// Comparing aliases leaves all values unchanged. Only NAVD88 accepts the US geoid models below.
+const namedDatums = [
+  ['navd88', /^(?:navd[ -]?88|north american vertical datum of 1988)$/],
+  ['ngvd29', /^(?:ngvd[ -]?29|national geodetic vertical datum of 1929)$/],
+  ['cgvd28', /^cgvd[ -]?28$/], ['cgvd2013', /^cgvd[ -]?2013$/],
+  ['ahd', /^(?:ahd|australian height datum)$/], ['odn', /^(?:odn|ordnance datum newlyn)$/],
+  ['nzvd2016', /^(?:nzvd|n\.z\.v\.d\.)[ -]?2016$/], ['dhhn2016', /^dhhn[ -]?2016$/],
+  ['wgs84 ellipsoid', /^wgs[ -]?84 ellipsoid(?:al)?$/],
+  ['egm96', /^egm[ -]?96$/], ['egm2008', /^egm[ -]?2008$/],
+];
 
-// The app's grid catalog contains no vertical CRS registry. Even a well-formed EPSG label is unverified.
-const verticalCode = /(?:^|[^\p{L}\p{N}])e[.\s_-]*p[.\s_-]*s[.\s_-]*g(?!\p{L})/iu;
-const unresolvedAbbreviation = /(?:^|[^\p{L}\p{N}])(?:t[.\s_-]*b[.\s_-]*[acd]|n[.\s_-]*a)(?![\p{L}\p{N}])/u;
-const unresolvedWords = new Set([
-  'or', 'vs', 'versus', 'either', 'not', 'nil', 'pending', 'tentative', 'uncertain', 'maybe',
-  'verify', 'confirm', 'check', 'unresolved', 'unsure', 'missing', 'none', 'null', 'invalid', 'placeholder',
-]);
+// Preserve local identifying text, including the site, punctuation and leading zeros.
+// An ID is one letter or a number with a short prefix, optional letter and numeric subdivision.
+const sitePrefix = /^(?:local(?: datum)?|assumed|[a-z]{2,24} (?:creek|river|road|hill|park|bridge|lake)) /;
+const benchmark = /^(?:t?bm|bench ?mark)(?: (?:no\.?|number))?(?: ?[-:#] ?| |(?=\d))(?:[a-z]|(?:[a-z]{1,2}-?)?\d{1,8}[a-z]?(?:\/\d{1,4})?)$/;
+const geoid = /^geoid[ -]?(03|09|12a|12b|18)$/;
+const annotation = /(?:\(([^()]+)\)|\[([^\[\]]+)\]|\/ *(geoid[ -]?\d{2}[ab]?)| ((?:us survey |us |international )?[a-z.]+))$/;
 
-function unresolvedDatum(text, words) {
-  // A slash can be part of an ID such as BM-17/2. Multiple numbered vertical datums or benchmarks are ambiguous.
-  if (unresolvedAbbreviation.test(text) || /[?|;]|\s\/|\/(?!\d)|\bto[\s_-]+be\b/.test(text) ||
-      text.match(/\b[a-z]+vd[ -]*\d+\b/g)?.length > 1 ||
-      text.match(/\b(?:t?bm|bench[ -]?mark)\b/g)?.length > 1) return true;
-
-  // A separate "unknown" qualifier differs from a place name such as Unknown Creek BM 1.
-  if (/\bunknown\b\s*[^\p{L}\p{N}\s]/u.test(text)) return true;
-  return words.some((word, i) => {
-    if (word === 'unknown') {
-      const next = words[i + 1];
-      return !next || datumDescriptors.has(next) || datumQualifiers.has(next);
+// Consume the entire declaration. The only permitted base forms are the listed datums,
+// identified BM/TBM marks (optionally site-qualified), and local level IDs such as Level-A.
+function verticalReference(raw) {
+  if (typeof raw !== 'string' || raw.length > 200 || /\p{C}/u.test(raw)) return null;
+  const name = raw.trim().replace(/\s+/g, ' ');
+  let text = name.toLowerCase().replace(/\bu\.s\./g, 'us');
+  // Permit an explicit column-style prefix, e.g. "Height (m): NAVD88".
+  text = text.replace(/^(height|elevation|elev\.?)( \([^()]+\)| \[[^\[\]]+\])? *: *(.+)$/, '$3 $1$2');
+  let unit = '', model = '', height = false;
+  // Peel off at most one of each annotation. A complete benchmark wins over a bare unit (TBM M).
+  for (let n = 0; n <= 3; n++) {
+    const system = namedDatums.find(([, pattern]) => pattern.test(text))?.[0];
+    if (system || benchmark.test(text.replace(sitePrefix, '')) || /^level-[a-z]$/.test(text)) {
+      if (model && system !== 'navd88') return null;
+      return { name, unit, id: (system || text) + '/' + model };
     }
-    if (word === 'no') return !datumQualifiers.has(words[i - 1]); // BM No. R42
-    return unresolvedWords.has(word) || (/^(?:un|not|tobe)/.test(word) && datumPlaceholder(word));
-  });
-}
-
-function namedDatum(name) {
-  const text = name.normalize('NFKC').toLowerCase().replace(/\bu\.s\./g, 'us');
-  const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
-  if (unresolvedDatum(text, words)) return false;
-
-  // A bare letter can be the ID even if it looks like a unit, axis or placeholder. TBM M differs from TBM (m).
-  if (/\b(?:t?bm|bench[ -]?mark)(?:[ .:-]+(?:no|number)\b)?[ .:#-]+\p{L}(?![\p{L}\p{N}])/u.test(text)) return true;
-
-  const parts = words.filter(word => !datumDescriptors.has(word) && !datumQualifiers.has(word));
-  // Rejoin punctuated abbreviations (N/A, T.B.C.) and check compact metadata such as DatumUnknown.
-  const id = parts.filter(word => !datumPlaceholder(word)).join('')
-    .replace(/(?:vertical)?datum|heights?|elevations?/g, '');
-  if (!id || datumPlaceholder(id) || /^\d+(?:mm|cm|m|ft|ftus|usft|feet|foot|met(?:er|re)s?)$/.test(id)) return false;
-  if (id.length > 1 && /\p{L}/u.test(id)) return true;
-  // A number or letter needs an explicit qualifier, such as BM No. 17 or Level-A.
-  return words.some(word => datumQualifiers.has(word)) &&
-    parts.every(word => word === 'no' || !datumPlaceholder(word));
+    const match = annotation.exec(text);
+    if (!match || n === 3) return null;
+    text = text.slice(0, match.index).trimEnd();
+    const tag = (match[1] || match[2] || match[3] || match[4]).trim();
+    const version = geoid.exec(tag)?.[1];
+    if (version && !model) model = version;
+    else if (!height && /^(?:height|elevation|elev\.?)$/.test(tag)) height = true;
+    else if (!unit && /^(?:m|met(?:er|re)s?)$/.test(tag)) unit = 'm';
+    else if (!unit && /^(?:international )?(?:ft|feet|foot)$/.test(tag)) unit = 'ft';
+    else if (!unit && /^(?:us(?: survey)?[ -]?(?:ft|feet|foot)|ft[ -]?us)$/.test(tag)) unit = 'ftUS';
+    else return null;
+  }
 }
 
 function canonical(key, value) {
@@ -157,10 +141,6 @@ function canonical(key, value) {
     if (typeof value !== 'string' && typeof value !== 'number') return null;
     const code = /^(?:EPSG:\s*)?([1-9]\d{2,5})$/i.exec(String(value).trim());
     return code && 'EPSG:' + code[1];
-  }
-  if (key === 'verticalDatum') {
-    if (typeof value !== 'string' || /\p{C}/u.test(value) || !namedDatum(value)) return null;
-    return value.trim().replace(/\s+/g, ' ').replace(/ height$/i, '');
   }
   return ['m', 'ft', 'ftUS'].includes(value) ? value : null;
 }
@@ -197,6 +177,7 @@ function referenceFor(project, tin, parsed, options) {
   const vertical = verticalNames(tin?.sourceVertical);
   const target = { horizontalCrs: c?.code, xyUnit: unit, zUnit: unit, verticalDatum: vertical[0] };
   const operatorDeclared = [], reference = {};
+  let verticalId;
   for (const [side, known, supplied] of [['surface', target, options.surfaceReference], ['checkpoint', parsed.reference, options.checkpointReference]]) {
     if (Object.keys(supplied ?? {}).some(key => !refKeys.includes(key))) return blocked('frame', side);
     for (const key of refKeys) {
@@ -209,8 +190,15 @@ function referenceFor(project, tin, parsed, options) {
         values.push(...vertical.slice(1), ...[s.landXmlSource, source, source?.coordinateSystem].flatMap(verticalNames));
       }
       for (const raw of values) {
-        if (key === 'verticalDatum' && typeof raw === 'string' && verticalCode.test(raw.normalize('NFKC'))) {
-          return blocked('frame', field);
+        if (key === 'verticalDatum') {
+          const datum = verticalReference(raw);
+          if (!datum) return blocked('unverifiedDatum', field);
+          if ((datum.unit && datum.unit !== reference.zUnit) || (verticalId && datum.id !== verticalId)) {
+            return blocked('conflict', field);
+          }
+          verticalId = datum.id;
+          reference.verticalDatum = datum.name;
+          continue;
         }
         const value = canonical(key, raw);
         if (!value) return blocked('invalid', field);
