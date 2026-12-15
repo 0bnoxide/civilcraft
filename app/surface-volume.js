@@ -15,7 +15,7 @@
  *
  *   compareSurfaces(base, comp, { method, cell, region: [[{x,y}…]…] | null, shrink, swell, keep }) →
  *     { ok, method, cut, fill, net, cutArea, fillArea, area, maxCut, maxFill, cell?, cells?, pieces: [{ xy: [x,y,x,y…], d: [..] }], zero: [[x1,y1,x2,y2]…], truncated, usable, haul, netAfterShrink, … }
- *     or { ok: false, why: 'empty' | 'outline' | 'nosurface' | 'invalid' }. `shrink` (percent of the cut lost when it is compacted in fill) and `swell` (percent a cut grows when dug,
+ *     or { ok: false, why: 'empty' | 'outline' | 'nosurface' | 'invalid' | 'narrow' }. `shrink` (percent of the cut lost when it is compacted in fill) and `swell` (percent a cut grows when dug,
  *     loose volume to haul) are typed by the person; they change `usable`, `netAfterShrink` and `loose` only, never cut and fill in place.
  *   bands(maxAbs) → { step, edges } the depth bands the volume surface is colored by (a tidy step, up to 4 bands each side)
  *   volumeCsv(rec, res, labels) → text; parseCsv(text) → rows
@@ -285,17 +285,22 @@ function gridMethod(base, comp, region, cellIn, keep) {
     if (centers && c * c > 0 && i1 > i0 && j1 > j0 && (i1 - i0) * (j1 - j0) <= 4e6) break;
     c *= 2; raised = true;
   }
-  // A coarser grid may miss a thin strip entirely. Skip outside centers before building a TIN lookup index.
   if (raised) {
-    if ((i0 + 0.5) * c < b.minX) i0++;
-    if ((i1 - 0.5) * c > b.maxX) i1--;
-    if ((j0 + 0.5) * c < b.minY) j0++;
-    if ((j1 - 0.5) * c > b.maxY) j1--;
+    // A single coarser row must represent two finer rows, both by width and by their actual centers.
+    const half = c / 2;
+    const tooNarrow = (lo, hi) => {
+      if (lo + c <= hi) return false;
+      const first = Math.ceil(lo / half - 0.5);
+      return Math.round((hi - lo) / half) < 2 || (first + 1.5) * half > hi;
+    };
+    if (tooNarrow(b.minX, b.maxX) || tooNarrow(b.minY, b.maxY)) {
+      return { ok: false, why: 'narrow', cell: c, cells: 0, raised, message: t('sv.err.narrow') };
+    }
   }
   const cut = new Sum(), fill = new Sum();
   let cells = 0, nc = 0, nf = 0, maxCut = 0, maxFill = 0, truncated = false;
   const pieces = [], A = c * c;
-  for (let j = j0; i0 < i1 && j < j1; j++) {
+  for (let j = j0; j < j1; j++) {
     const y = (j + 0.5) * c;
     for (let i = i0; i < i1; i++) {
       const x = (i + 0.5) * c;

@@ -13178,6 +13178,7 @@
   "sv.err.same": "Choose two different surfaces.",
   "sv.err.nosurface": "One of the two surfaces is not there (it was removed, or nothing grades yet).",
   "sv.err.empty": "The two surfaces and the outline share no ground.",
+  "sv.err.narrow": "The overlap is too narrow for the larger grid cells this comparison requires. Choose Triangle prisms or a smaller comparison area.",
   "sv.err.outline": "The outline crosses itself, so it cannot be used.",
   "sv.err.nooutline": "The outline chosen is not in the project any more.",
   "sv.bad.cell": "The cell size is not a length: type 5 or 2.5, or leave it empty for an automatic size.",
