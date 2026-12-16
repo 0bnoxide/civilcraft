@@ -167,7 +167,7 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
     used.add(id);
     let nm = cleanName(p.name) || defaultName + ' ' + (list.length + 2);
     seen?.add(key(nm, pvis));
-    if (names.has(nm.toLowerCase())) { let n = 2; while (names.has((nm + ' ' + n).toLowerCase())) n++; nm = nm + ' ' + n; }
+    nm = availableProfileName(nm, names);
     names.add(nm.toLowerCase());
     const ifcSource = cleanIfcSource(p.ifcSource);
     const lxSourceName = cleanName(p.lxSourceName);
@@ -209,7 +209,11 @@ export function importProfiles(list, defaultName) {
   const src = (list || []).slice(0, 1 + MAX_LEGACY_ALTERNATES);
   if (!src.length) return { pvis: [] };
   const names = new Set(), out = { pvis: src[0].pvis };
-  const uniq = (raw, fallback) => { let nm = cleanName(raw) || fallback; if (names.has(nm.toLowerCase())) { let n = 2; while (names.has((nm + ' ' + n).toLowerCase())) n++; nm += ' ' + n; } names.add(nm.toLowerCase()); return nm; };
+  const uniq = (raw, fallback) => {
+    const name = availableProfileName(cleanName(raw) || fallback, names);
+    names.add(name.toLowerCase());
+    return name;
+  };
   if (src.length > MAX_PROFILES) out.migratedProfileOverflow = true;
   const first = uniq(src[0].name, defaultName);
   if (cleanName(src[0].name)) out.profName = first;

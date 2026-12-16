@@ -61,7 +61,8 @@ import { buildAlignment, cleanEquations } from './alignment.js';   // 0.7.1 71.2
 import { railDefaults, cleanRail } from './rail.js';
 import { activeId, addProfile, cleanProfileKeys, cleanProfileName, MAX_MIGRATED_ALTERNATES, uniqueName } from './profiles.js';
 import { MAX_MORE_PROFILES } from './project.js';
-import { buildProfile } from './profile.js';
+import { buildProfile, distinctProfileStations } from './profile.js';
+import { verticalSegments } from './ifc-civil-model.js';
 import { readFrame, readAlignments, readPviRows, readPviTable, segEnd, KIND_OF, layoutToPis as layoutToPisX, layoutToPvis as layoutToPvisX } from './ifc/align-read.js';   // 2026-11: the alignment reader is shared (lib/ifc)
 
 export { segEnd, KIND_OF };
@@ -100,7 +101,7 @@ function fullProfiles(fr, list, rowAt) {   // rowAt(start) → a table row (file
     const txt = a.from === 'layout' && a.gid ? byGid.get(a.gid) : null;
     if (txt == null || txt === '') continue;
     const tab = readPviTable(txt, rowAt(a.start));
-    if (!tab.length) {
+    if (!tab.length || !distinctProfileStations(tab)) {
       // The layout may be clipped. It cannot stand in for a damaged full profile.
       a.pvis = [];
       continue;
@@ -114,7 +115,15 @@ function fullProfiles(fr, list, rowAt) {   // rowAt(start) → a table row (file
       if (!(hi - lo > 1e-9)) continue;
       let worst = 0;
       for (let i = 0; i <= 64; i++) { const s = lo + (hi - lo) * i / 64, u = lay.elevationAt(s), v = full.elevationAt(s); worst = Math.max(worst, u === null || v === null ? Infinity : Math.abs(u - v)); }
-      if (!(worst <= 0.01)) continue;
+      if (!(worst <= 0.01)) {
+        // The writer approximates circles with parabolas in the 4.3 layout. Trust the exact
+        // table only when replaying that approximation reproduces the received layout.
+        if (!full.curves.some((c) => c.circ)) continue;
+        const segments = verticalSegments(full, buildAlignment(a));
+        const expected = layoutToPvis(segments?.map((s) => ({ ...s, d0: s.sta - a.start })), a.start).pvis;
+        if (expected.length !== a.pvis.length || !expected.every((p, i) =>
+          ['sta', 'z', 'L'].every((k) => Math.abs(p[k] - a.pvis[i][k]) < 1e-5))) continue;
+      }
     }
     a.pvis = tab;
   }
@@ -320,9 +329,9 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     }
   }
   // Slice 4: the other design profiles CivilCraft wrote in CadCraft_Alignment.MoreProfiles (whole PVI tables, in project units of the file)
-  const byK = ([sta, z, L]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k });   // a PVI table row (file units) → project units
+  const byK = ([sta, z, L, R]) => ({ sta: sta * k, z: z * k, L: (L || 0) * k, ...(R ? { R: R * k } : {}) });   // a PVI table row (file units) → project units
   // an IFC 4.3 file's PVI tables in its layout's terms: stations along the map-scaled alignment, heights as vSegsOf reads them
-  const onMap = (start) => ([sta, z, L]) => ({ sta: start + (sta - start / k) * LEN, z: (z * zs + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN });
+  const onMap = (start) => ([sta, z, L, R]) => ({ sta: start + (sta - start / k) * LEN, z: (z * zs + (geo?.height || 0)) * mapToProject, L: (L || 0) * LEN, ...(R ? { R: R * LEN } : {}) });
   const skippedProfiles = new Set(), declaredPrimaries = new Set();
   const skipProfile = (a, name) => {
     (a.omittedProfileNames ||= []).push(cleanProfileName(name) || null);
@@ -344,7 +353,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
     return rows.flatMap((x) => {
       const name = typeof x?.name === 'string' ? x.name.trim().slice(0, 120) : '';
       const pvis = readPviRows(x?.pvis, row);
-      if (pvis.length) return [{ name: name || t('lx.def.profile'), pvis }];
+      if (pvis.length && distinctProfileStations(pvis)) return [{ name: name || t('lx.def.profile'), pvis }];
       skipProfile(a, name);
       return [];
     });
@@ -394,7 +403,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
         continue;
       }
       const pv = layoutToPvis(vSegsOf(lay), start);
-      if (pv.pvis.length >= 2) more.push({ name: name || t('lx.def.profile'), pvis: pv.pvis });
+      if (pv.pvis.length >= 2 && distinctProfileStations(pv.pvis)) more.push({ name: name || t('lx.def.profile'), pvis: pv.pvis });
       else skipProfile(a, name);
     }
     keepProfiles(a, more, remainingNames);
@@ -406,6 +415,7 @@ export function readCivilIfc(bytes, { units = null, foot = null, maxRefTriangles
   out.alignments = al.alignments; notes.push(...al.notes.filter((n) => !childNotes.has(n)));
   fullProfiles(fr, out.alignments, onMap);
   for (const a of out.alignments) {
+    if (!distinctProfileStations(a.pvis)) a.pvis = [];
     if (a.pvis.length < 2 && declaredPrimaries.has(a)) {
       skipProfile(a, a.profName);
       delete a.profName;

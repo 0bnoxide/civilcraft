@@ -59,6 +59,27 @@ for (const schema of SCHEMAS) {
   const imported = exchange(source, schema);
   const fresh = () => { const p = make(); apply(p, imported); return p; };
 
+  await test(schema + ' circular grades keep their radii and identity on replay', () => {
+    const p = road('Base', 100);
+    add(align(p), 'Circular', 110);
+    const crest = (z) => [{ sta: 0, z, L: 0 }, { sta: 50, z: z + 10, L: 0, R: 100 }, { sta: 100, z, L: 0 }];
+    align(p).pvis = crest(90);
+    align(p).profiles[0].pvis = crest(100);
+    const text = write(civilIfcModel(p), schema);
+    const data = parse(text);
+    const feet = readCivilIfc(new TextEncoder().encode(text), { units: 'ft', foot: 'ft' }).alignments[0];
+    for (const grade of [feet, feet.moreProfiles[0]]) assert.ok(Math.abs(grade.pvis[1].R * 0.3048 - 100) < 1e-6);
+    if (schema.startsWith('IFC4X3')) {
+      const stale = text.replace('0,90,0;50,100,0,100;', '0,90,0;50,105,0,100;');
+      assert.notEqual(stale, text);
+      assert.ok(Math.abs(parse(stale).alignments[0].pvis[1].z - 100) < 1e-5, 'a conflicting property table cannot override the layout');
+    }
+    assert.deepEqual(data.alignments[0].moreProfiles[0].pvis, crest(100));
+    assert.deepEqual(data.alignments[0].pvis, crest(90));
+    assert.deepEqual(apply(p, data).alSame, ['Test road']);
+    assert.deepEqual(align(reopen(p)).profiles[0].pvis, crest(100));
+  });
+
   await test(schema + ' immediate Add, exports and restation', async () => {
     const p = fresh(), a = align(p);
     const id = add(a, 'Draft', 120);

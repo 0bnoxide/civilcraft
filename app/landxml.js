@@ -41,6 +41,7 @@ import { METRES_PER, formatStation, footOf, footOfLinearUnit, LANDXML_FOOT } fro
 import { cutLists } from './landxml-lists.js';   // 0.11 PERF.33: the TIN's <Pnts> / <Faces> read as a stream, no element tree
 import { TextChunks } from './chunks.js';   // PERF.26: lib/textout/chunks.js, copied by tools/textout/sync.mjs
 import { groupKey } from './points.js';
+import { distinctProfileStations } from './profile.js';
 import { cubicParamFor, buildAlignment, spiralAt, spiralConstants } from './alignment.js';   // 0.7.1 71.26: rail transitions in and out; CV.1: the curves' stations for a Cant read back
 
 /** 0.7.1 71.26: LandXML spiType ↔ alignment.js transition kinds (other spiral types are named and skipped on reading). */
@@ -690,7 +691,7 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
           if (c.name === 'UnsymParaCurve' || (c.name === 'CircCurve' && !(R > 0))) approximated = true;
           pvis.push({ sta: v[0], z: v[1], L, ...(R > 0 ? { R } : {}) });
         }
-        if (!incomplete && pvis.length >= 2) {
+        if (!incomplete && pvis.length >= 2 && distinctProfileStations(pvis)) {
           rec.profiles.push({ name: pa.attrs.name || t('lx.def.profile'), pvis });
           if (approximated) note(t('lx.vc.other'));
         } else (rec.omittedProfileNames ||= []).push(pa.attrs.name || null);

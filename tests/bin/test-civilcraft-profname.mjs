@@ -126,7 +126,7 @@ async function assistantExportXml() {
   await tool.run({});
   return type === 'application/xml' ? xml : null;
 }
-const { addProfile, setActive } = await mod('profiles.js');
+const { addProfile, setActive, importProfiles } = await mod('profiles.js');
 const terrain = (z) => ({
   pts: [[0, 0], [200, 0], [200, 160], [0, 160]].map(([x, y]) => ({ x, y, z })),
   faces: [[0, 1, 2], [0, 2, 3]],
@@ -178,6 +178,20 @@ ma.profId = 'p6';
 ma.profColor = 'green';
 ma.profiles = [{ id: 'p7', name: 'Alternate grade', color: 'orange', pvis: grades(104) }];
 const long = 'L'.repeat(120);
+{
+  const a = importProfiles([100, 110].map((z) => ({ name: long, pvis: grades(z) })), t('prof.default'));
+  const expected = long.slice(0, 118) + ' 2';
+  ok(a.profiles[0].name === expected, 'a duplicate imported name reserves room for its suffix');
+  const file = structuredClone(savedFork), al = file.alignments[0];
+  delete al.moreProfiles;
+  Object.assign(al, a);
+  al.profiles[0].name = long;
+  const p = Project.fromJSON(file).project, road = p.state.alignments[0];
+  ok(road.profiles[0].name === expected, 'a saved duplicate is repaired within the name limit');
+  setActive(road, 'p2', t('prof.default'));
+  const back = Project.fromJSON(p.toJSON()).project.state.alignments[0];
+  ok(back.profName === expected && back.pvis[0].z === 110 && back.profiles[0].name === long && back.profiles[0].pvis[0].z === 100, 'switch and reopen retain the original name owners');
+}
 ma.moreProfiles.push({ name: 'Main grade', pvis: grades(103) },
   { name: 'ALTERNATE GRADE', pvis: grades(105) },
   { name: 'alternate grade', pvis: grades(105) },

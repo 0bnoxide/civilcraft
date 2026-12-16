@@ -240,9 +240,9 @@ export function readFrame(f, units = null) {
 
 // Reject the whole declared profile if any row would change shape when discarded or coerced.
 export function readPviRows(rows, toPvi) {
-  if (!Array.isArray(rows) || rows.length < 2 || rows.some((r) => !Array.isArray(r) || r.length < 2 || r.length > 3 || !r.every(fin))) return [];
+  if (!Array.isArray(rows) || rows.length < 2 || rows.some((r) => !Array.isArray(r) || r.length < 2 || r.length > 4 || !r.every(fin) || (r.length === 4 && r[3] <= 0))) return [];
   const pvis = rows.map(toPvi);
-  return pvis.every(({ sta, z, L }) => fin(sta) && fin(z) && fin(L)) ? pvis : [];
+  return pvis.every(({ sta, z, L, R }) => fin(sta) && fin(z) && fin(L) && (R === undefined || fin(R))) ? pvis : [];
 }
 
 export function readPviTable(text, toPvi) {
@@ -356,7 +356,7 @@ export function readAlignments(f, { units = null, t = enT, layout = false, frame
     const c = sets.CadCraft_Alignment;
     if (!c || typeof c.PIs !== 'string' || used.has(id) || f.schemaName === 'IFC4X3') continue;
     const pis = c.PIs.split(';').filter(Boolean).map((row) => row.split(',')).map(([x, y, r, a, b, tr, ca]) => ({ x: +x * k, y: +y * k, r: (+r || 0) * k, ...(+a ? { ls1: +a * k } : {}), ...(+b ? { ls2: +b * k } : {}), ...(tr && tr !== 'clothoid' ? { tr } : {}), ...(+ca ? { cant: +ca } : {}) }));   // tr, cant: 71.26 / B
-    const pvis = readPviTable(c.PVIs, ([sta, z, L = 0]) => ({ sta: sta * k, z: z * k, L: L * k }));
+    const pvis = readPviTable(c.PVIs, ([sta, z, L = 0, R]) => ({ sta: sta * k, z: z * k, L: L * k, ...(R ? { R: R * k } : {}) }));
     if (pis.length < 2 || pis.some((p) => !fin(p.x) || !fin(p.y))) continue;
     let rail = null;
     try { rail = c.RailSettings && hooks.rail ? hooks.rail(JSON.parse(c.RailSettings), pu) : null; } catch { rail = null; }

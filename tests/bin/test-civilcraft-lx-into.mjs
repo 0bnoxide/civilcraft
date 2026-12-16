@@ -898,7 +898,7 @@ async function pointIntegrityFixture() {
 
 for (const format of profileFormats) {
   for (const primary of [true, false]) {
-    test(format + ' rejects an entire ' + (primary ? 'primary' : 'alternate') + ' with an invalid middle point', async () => {
+    for (const duplicate of [false, true]) test(format + ' rejects an entire ' + (primary ? 'primary' : 'alternate') + (duplicate ? ' with repeated stations' : ' with an invalid middle point'), async () => {
       const h = await pointIntegrityFixture();
       const { ctx, alignment, current, road, importFile, openLandXml } = h;
       const before = structuredClone(current());
@@ -909,19 +909,19 @@ for (const format of profileFormats) {
       let damaged;
       if (format === 'LandXML') {
         const xml = landXmlOf(healthy);
-        damaged = xml.replace('<PVI>50 113</PVI>', '<PVI>50 invalid</PVI>');
+        damaged = xml.replace('<PVI>50 113</PVI>', duplicate ? '<PVI>0 113</PVI>' : '<PVI>50 invalid</PVI>');
         assert.notEqual(damaged, xml);
       } else if (primary) {
         // A shorter IFC 4.3 layout cannot recover the point missing from the declared table.
         const endpoints = road(100);
         alignment(endpoints).pvis = [threePoints(113)[0], threePoints(113)[2]];
         const { text } = writeCivilIfc(civilIfcModel(endpoints), { schema: format });
-        damaged = text.replace(/('PVIs',\$,IFCTEXT\(')[^']*('\))/, (_, head, tail) => head + '0,100,0;50,,0;100,102,0' + tail);
+        damaged = text.replace(/('PVIs',\$,IFCTEXT\(')[^']*('\))/, (_, head, tail) => head + (duplicate ? '0,100,0;0,113,0;100,102,0' : '0,100,0;50,,0;100,102,0') + tail);
         assert.notEqual(damaged, text);
       } else {
         const { text } = writeCivilIfc(civilIfcModel(healthy), { schema: format });
         damaged = editIfcProfileTable(text, (rows) => {
-          rows.find((p) => p.name === label).pvis[1][1] = 'invalid';
+          rows.find((p) => p.name === label).pvis[1] = duplicate ? [0, 113, 0] : [50, 'invalid', 0];
           return JSON.stringify(rows);
         });
       }
