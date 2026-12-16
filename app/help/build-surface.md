@@ -57,6 +57,27 @@ Things to know:
 - It can only take away: a boundary that reaches past the points is cut back to their outline, with the note "The boundary reaches past the points; it was cut back to their outline."
 - Its corners take their elevations from the surface, so the edge follows the ground exactly.
 - Hide (inner) boundaries are not available yet.
+- To change a boundary you have drawn, see **Change the boundary** below.
+
+## Change the boundary
+
+Choose {{ui:Edit boundary}} (Surfaces tab, Edit surface group), or click the boundary line itself with the Select tool. The boundary is drawn heavy and each corner is a square with its number.
+
+- **Move a corner:** drag it. Or type new easting and northing values for the corner in **Properties**.
+- **Add a corner:** in **Properties** click {{ui:Add a corner}}, then click on a side of the boundary. The corner lands on that side, where you clicked. Click again for more, and press {{key:Esc}} to stop.
+- **Take a corner out:** click the small X on its row in **Properties**. A boundary keeps at least 3 corners.
+
+A move or a removal that would make the boundary cross itself is refused, and the corner stays where it was. Each change is one undo step ({{key:Mod+Z}}), and the surface follows the new outline at once.
+
+To change the triangles inside the boundary, see **Edit the surface triangles**.
+
+## Remove the boundary, or make one from the surface's edge
+
+- {{ui:Remove boundary}} (Surfaces tab, or type {{cmd:REMOVEBOUNDARY}}) takes the boundary off the existing ground. The surface is triangulated again to its own limits, in one undo step. Saved surface edits that no longer fit stay saved and are listed in the Edit surface panel, as they were when the boundary cut them off.
+- {{ui:Extract boundary}} (type {{cmd:EXTRACTBOUNDARY}}) works only on a surface with **no** boundary; with one present it says so and does nothing (use Remove boundary first). It makes a boundary from the outer edge of the surface as it is triangulated now: the true outer loop of the triangles, not a box round it, so an L-shaped site or a site trimmed by the longest triangle edge gets its own shape. Corners that lie on a straight side are left out. The surface does not change. Then {{ui:Edit boundary}} moves, adds and takes out corners. One undo step.
+- A surface in several separate pieces: a boundary is one outline, so the command asks first and uses the largest piece (the others would be cut off). Holes inside the surface are not part of a boundary.
+- If the edge has a great many corners, the boundary's Properties show **Fewer corners within**: type a distance and a corner goes only when it is within that distance of the line between its neighbors and the new side stays inside the triangles. It is off until you type a distance.
+- On a terrain, the Terrains explorer menu has the same two items: Extract boundary makes a closed feature line from the terrain's outer edge and sets it as the terrain's boundary; Remove boundary takes the boundary off the terrain and leaves the line in the drawing. A surface read from a file as triangles has no boundary of its own.
 
 ## Trim long outside triangles
 
@@ -79,6 +100,10 @@ Under the surface facts, a box lists what the builder did. With an ochre bar on 
 | "The points are all on one line: no triangles." | The points have no width, for example a single traverse line. |
 | "The boundary does not overlap the points." | The boundary is somewhere else, often a units or coordinate mix-up. |
 | "No triangles are left inside the boundary." | The boundary is too small or misplaced. |
+
+## Surface settings wait for Apply
+
+The surface settings (**Longest outside edge**, the ground method, **Grid step** and the method's own values) rebuild the whole existing ground. So a change to them waits: the box keeps what you typed, a note says "Changes waiting", and the surface, contours and every figure stay as they were. Press {{ui:Apply}} to make all the waiting changes in one undo step and one rebuild; {{ui:Discard changes}} drops them. Turn on **Apply each change at once** (here or in Settings) to rebuild on every change, as before. Waiting changes are kept only for this session: closing the project forgets them.
 
 ## A surface read from LandXML
 

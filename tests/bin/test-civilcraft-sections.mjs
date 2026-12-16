@@ -79,6 +79,33 @@ section('stations and sample lines');
   ok(SE.sampleStations(AL.buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1e6, y: 0 }] }), { step: 1 }).length === SE.MAX_SECTIONS, 'capped at ' + SE.MAX_SECTIONS + ' sections');
 }
 
+section('a new start station keeps manual cuts in place');
+{
+  const { restation } = await mod('restation.js');
+  const p = flatSite(105);
+  p.change('Sample lines', (s) => {
+    const a = s.alignments[0];
+    a.pvis.splice(1, 0, { sta: 137.5, z: 105, L: 0 });
+    a.sampling = SE.cleanSampling({ step: 50, left: 31, right: 47, extra: [0, 37.5, 137.5, 1000] });
+  });
+  p.change('Start station', (s) => { s.alignments[0].start = 80; restation(s, 'a1', 80); });
+  const reopened = PJ.Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project;
+  for (const q of [p, reopened]) {
+    const when = q === p ? 'after the edit' : 'after reopening';
+    const a = q.state.alignments[0], cuts = q.sections(a).sections;
+    const at = (sta) => cuts.find((c) => c.sta === sta);
+    ok(a.sampling.extra.join() === '80,117.5,217.5,1080', 'all manual stations shift, including both ends, ' + when);
+    ok(at(117.5)?.c.x === 37.5, 'the first interior cut survives ' + when);
+    const cut = at(a.pvis[1].sta);
+    ok(a.pvis[1].sta === 217.5 && cut?.c.x === 137.5 && cut.a.y === 31 && cut.b.y === -47, 'the cut stays on the PVI with its left and right widths ' + when);
+    ok(!at(137.5), 'no stray cut at the old station ' + when);
+    ok(at(100)?.c.x === 20, 'regular cuts stay on whole multiples ' + when);
+  }
+  p.undo();
+  const a = p.state.alignments[0];
+  ok(a.start === 0 && a.pvis[1].sta === 137.5 && a.sampling.extra.join() === '0,37.5,137.5,1000', 'one undo restores the start, PVI and manual cuts');
+}
+
 section('cutFill: areas between two lines');
 {
   const run = (...pts) => [pts.map(([o, z]) => ({ o, z }))];

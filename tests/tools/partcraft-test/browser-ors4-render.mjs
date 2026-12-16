@@ -147,6 +147,23 @@ export async function run(h) {
   await page.waitForFunction(() => { const S = window.partcraft.WS.getWorkspace('render')._state; return !S.running && S.last; }, null, { timeout: 30000 });
   ok(/Turntable stopped after \d+ of 400 frames\. Nothing was saved\./.test(await status()) && !(await page.$('[data-pcrender-card]')), 'Stop ends it: "' + (await status()).trim() + '"');
 
+  console.log('\n== MW.158 turntable as a looping GIF (the whole of it: browser-mw158-gif.mjs)');
+  await page.selectOption('[data-pcrender-format]', 'gif');
+  ok(/at most 480 px.*15 frames a second/.test(await page.textContent('[data-pcrender-gif-note]')), 'GIF chosen: the panel says the width limit and the rate');
+  await state((S) => { S.override = { w: 96, h: 64, frames: 8, fps: 12, passes: 4 }; S.last = null; });
+  await page.click('[data-pcrender-turn]');
+  await page.waitForFunction(() => { const S = window.partcraft.WS.getWorkspace('render')._state; return !S.running && S.last && document.querySelector('[data-pcrender-gif]'); }, null, { timeout: 90000 });
+  const gb = fs.readFileSync(await download(() => page.click('[data-pcrender-save]')));
+  ok(gb.slice(0, 6).toString() === 'GIF89a' && gb.readUInt16LE(6) === 96 && gb.readUInt16LE(8) === 64 && /8 frames, 96 × 64 pixels, [\d.]+ MB/.test(await page.textContent('[data-pcrender-say]')), `the card shows the GIF and Save gives it (${gb.length} bytes)`);
+  await page.click('[data-pcrender-close]');
+  await state((S) => { S.override = { w: 96, h: 64, frames: 400, fps: 12, passes: 4 }; S.last = null; });
+  await page.click('[data-pcrender-turn]');
+  await page.waitForFunction(() => /Frame [2-9]\d* of 400/.test(document.querySelector('[data-pcrender-say]')?.textContent || ''), null, { timeout: 60000 });
+  await page.click('[data-pcrender-stop]');
+  await page.waitForFunction(() => { const S = window.partcraft.WS.getWorkspace('render')._state; return !S.running && S.last; }, null, { timeout: 30000 });
+  ok(/Turntable stopped after \d+ of 400 frames\. Nothing was saved\./.test(await status()) && !(await page.$('[data-pcrender-card]')), 'Stop in the middle of a GIF: nothing offered');
+  await page.selectOption('[data-pcrender-format]', 'webm');
+
   console.log('\n== All render settings (the shared Render dialog)');
   await page.click('[data-pcrender-all]');
   await page.waitForSelector('dialog.cc-render[open]');
@@ -206,6 +223,42 @@ export async function run(h) {
   ok(r.passes === 16 && c.shades > 20, `the assembly renders (${r.passes} passes, ${c.shades} shades, ${(r.ms / 1000).toFixed(1)} s)`);
   await shot('ors4-render-6-assembly');
   await page.click('[data-pcrender-close]');
+
+  console.log('\n== FX.1091 Frame, and the exploded view as shown');
+  ok(await page.$eval('[data-pcrender-frame]', (e) => e.value === 'fill' && [...e.options].map((o) => o.value).join() === 'fill,sphere'), 'Camera section: Frame offers "Fill the picture" and "Whole model, room to turn", Fill at the start');
+  ok(!(await page.$('[data-pcrender-exploded]')), 'no exploded view shown: no exploded switch');
+  await page.selectOption('[data-pcrender-frame]', 'sphere');
+  ok((await pc(() => JSON.parse(localStorage.getItem('cc-pc-render')).choices.frame)) === 'sphere', 'the Frame choice is kept with the other Render settings');
+  const sph = await (async () => { await renderNow(); return colours(); })();
+  await page.click('[data-pcrender-close]');
+  await page.selectOption('[data-pcrender-frame]', 'fill');
+  await renderNow();
+  const fil = await colours();
+  ok(fil.shades > 20 && sph.shades > 20 && JSON.stringify(fil.mid) !== JSON.stringify(sph.mid), `both frames render, and they frame differently (middle ${rgb(sph.mid)} sphere, ${rgb(fil.mid)} fill)`);
+  await page.click('[data-pcrender-close]');
+  await page.selectOption('[data-workspace]', 'design');
+  if (!(await page.$('[data-explode-auto="radial"]'))) { await page.evaluate(() => document.activeElement?.blur?.()); await page.keyboard.press('Escape'); }   // Escape clears the selected part: the assembly's own panel (explode views) shows
+  await page.waitForSelector('[data-explode-auto="radial"]');
+  await page.click('[data-explode-auto="radial"]');
+  await page.waitForFunction(() => document.querySelector('[data-explode-slider]'));
+  await page.selectOption('[data-workspace]', 'render');
+  await page.waitForSelector('[data-pcrender-exploded]');
+  ok(await page.$eval('[data-pcrender-exploded]', (e) => e.checked) && /exploded view/i.test(await page.textContent('[data-pcrender-exploded-note]')), 'an exploded view is shown: the switch is on, with its note');
+  await renderNow();
+  const exOn = await colours();
+  await page.click('[data-pcrender-close]');
+  await page.click('[data-pcrender-exploded]');
+  ok((await pc(() => JSON.parse(localStorage.getItem('cc-pc-render')).choices.exploded)) === false, 'the switch is kept when turned off');
+  await renderNow();
+  const exOff = await colours();
+  ok(JSON.stringify(exOn.mid) !== JSON.stringify(exOff.mid), `on, the picture shows the exploded view; off, the assembled one (middle ${rgb(exOn.mid)} / ${rgb(exOff.mid)})`);
+  await page.click('[data-pcrender-close]');
+  await page.click('[data-pcrender-exploded]');
+  await page.selectOption('[data-workspace]', 'design');
+  await page.selectOption('[data-explode-view]', '');
+  await page.selectOption('[data-workspace]', 'render');
+  ok(!(await page.$('[data-pcrender-exploded]')), 'the exploded view turned off in the Assembly view: the switch goes');
+  await shot('ors4-render-6b-frame-exploded');
 
   if (HQ) {
     console.log('\n== path traced (SwiftShader: WebGL on the processor, a very small picture)');

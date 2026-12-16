@@ -195,32 +195,46 @@ section('A feature group and a missing object');
   ok(typeof p.graded === 'function' && (p.graded(), true), 'the proposed surface still builds');
 }
 
-section('Overlapping parts: the terrain is the surface the proposed surface lays in (the later part on top)');
+section('Overlapping terrain pads');
 {
-  const GP = await imp('gis-poly.js');
-  const p = site();
-  // Pad A 40..80 at 110 (slopes to 10..110); Pad B 70..110 at 106 (slopes from x 52): B is laid after A, so B wins from x 52 on
-  p.change('pad', (s) => s.pads.push(pad('pd1', 'Pad A', 40, 40, 80, 80, 110)));
+  const { overlappingPads } = await import(pathToFileURL(path.join(REPO, 'fixtures/terrain/overlapping-pads.mjs')).href);
+  const { ground, earlier, later } = overlappingPads();
+  const p = new Project();
+  p.setPoints(ground, 'ground');
+  p.change('Pad A', (s) => { s.pads.push(earlier); s.proposedFrom = 'terrains'; });
   mk(p);
-  p.change('mode', (s) => { s.proposedFrom = 'terrains'; });
-  ok(near(zg(p, 45, 60), 110), 'Pad A alone has a flat top at 110');
-  p.change('add B after A', (s) => {
-    s.pads.push(pad('pd2', 'Pad B', 70, 40, 110, 80, 106));
+  ok(near(zg(p, 45, 60), 110), 'Pad A alone reads 110 on its top');
+  p.change('Pad B after Pad A', (s) => {
+    s.pads.push(later);
     s.terrains[0].objects.push({ kind: 'pad', id: 'pd2' });
   });
-  const B = p.terrainBuilt(p.state.terrains[0]), sf = B.surface;
-  ok(B.parts.length === 2, 'two parts', B.notes);
-  for (const [x, y, z, what] of [[75, 60, 106, 'Pad B\'s top over Pad A\'s top'], [61, 60, 103, 'Pad B\'s slope over Pad A\'s top (106 − 9/3)']]) {
-    ok(near(sf.elevationAt(x, y), z, 1e-6) && near(zg(p, x, y), z, 1e-6), what + ': terrain and proposed surface both ' + z, [sf.elevationAt(x, y), zg(p, x, y)]);
+  const GP = await imp('gis-poly.js');
+  const B = p.terrainBuilt(p.state.terrains[0]);
+  ok(B.parts.length === 2, 'both pads contribute to the terrain', B.notes);
+  // The independent footprint union counts the overlap once, regardless of how the TIN is split.
+  const outline = (part) => {
+    const r = part.outer.map(({ x, y }) => [x, y]);
+    return [[...r, r[0]]];
+  };
+  const [a, b] = B.parts.map(outline), area = GP.area(GP.union([a], [b]));
+  ok(near(B.stats.area2d, area), 'terrain area equals the footprint union', [B.stats.area2d, area]);
+  // Pad B's 3:1 slope starts at x=52. A holds up to the join, B wins inside it.
+  const probes = [[25, 105], [45, 110], [51.979, 110], [52.001, 100 + 0.001 / 3], [61, 103], [75, 106]];
+  for (const [x, z] of probes) {
+    const terrain = B.surface.elevationAt(x, 60), proposed = zg(p, x, 60);
+    ok(near(terrain, z) && near(proposed, z), 'terrain and proposed surface at x=' + x + ' both read ' + z, [terrain, proposed]);
   }
-  for (const [x, z, what] of [[25, 105, "Pad A's slope away from Pad B"], [45, 110, "Pad A's remaining top"],
-    [51.9, 110, "Pad A's top just outside Pad B"], [52.1, 100 + 0.1 / 3, "Pad B's slope just inside its daylight"]]) {
-    const values = [sf.elevationAt(x, 60), zg(p, x, 60)];
-    ok(values.every((v) => near(v, z)), what + ': terrain and proposed surface both match', values);
-  }
-  const ring = (P) => { const r = P.outer.map((q) => [q.x, q.y]); return [[...r, r[0]]]; };
-  const [A1, A2] = B.parts.map(ring), both = GP.area(GP.union([A1], [A2]));
-  ok(near(B.stats.area2d, both, 0.5), 'its plan area is the two footprints counted once: ' + B.stats.area2d.toFixed(2) + ' vs ' + both.toFixed(2));
+  ok(probes.every(([x]) => near(p.eg().surface.elevationAt(x, 60), 100)) && near(zg(p, 150, 60), 100),
+    'the existing ground and the proposed surface beyond the pads stay at 100');
+
+  p.change('raise Pad B beyond a possible tie', (s) => {
+    s.pads[1].z = 180;
+    s.pads[1].pts.forEach((q) => { q.z = 180; });
+  });
+  ok(p.terrainBuilt(p.state.terrains[0]).parts.length === 1 && near(zg(p, 45, 60), 110),
+    'an untied later pad leaves the earlier terrain in place');
+
+  p.undo();
   p.change('hole in Pad B', (s) => {
     s.parcels = [{ id: 'r1', name: 'Opening', pts: [[60, 55], [64, 55], [64, 65], [60, 65]].map(([x, y]) => ({ x, y })) }];
     s.merge = { order: {}, clips: [{ id: 'cl1', name: 'Opening', shape: { kind: 'parcel', id: 'r1' }, mode: 'out', targets: ['pd2'] }] };
@@ -235,7 +249,7 @@ section('Overlapping parts: the terrain is the surface the proposed surface lays
     'an exterior clip preserves the opening and stops the later part at the work limit', [zg(p, 61, 60), zg(p, 115, 60), zg(p, 125, 60)]);
 }
 
-section('An earlier terrain with nonplanar faces');
+section('Terrain faces and an authored design line');
 {
   const p = site();
   const outline = { id: 'f1', name: 'Warped outline', closed: true, use: 'off',
@@ -243,51 +257,51 @@ section('An earlier terrain with nonplanar faces');
   p.change('outline', (s) => { s.features.push(outline); s.proposedFrom = 'terrains'; });
   mk(p, { objects: [], features: ['f1'], boundary: 'f1' });
   const original = p.terrainBuilt(p.state.terrains[0]).surface;
-  p.change('overlap', (s) => {
-    s.pads.push(pad('pd2', 'Pad B', 70, 40, 110, 80, 106));
-    s.terrains.push({ id: 'tn2', name: 'Pad B', on: true, features: [], points: [], boundary: null, holes: [], objects: [{ kind: 'pad', id: 'pd2' }] });
-  });
-  for (const x of [35, 50]) {
-    const prior = original.elevationAt(x, 55), proposed = zg(p, x, 55);
-    ok(near(proposed, prior), 'the earlier face at (' + x + ', 55) keeps its source elevation', [prior, proposed]);
-  }
-  ok(near(zg(p, 75, 55), 106), 'the later terrain still wins in the overlap');
+  p.change('overlap', (s) => { s.pads.push(pad('pd2', 'Pad B', 70, 40, 110, 80, 106)); });
+  mk(p, { id: 'tn2', name: 'Pad B', objects: [{ kind: 'pad', id: 'pd2' }] });
+  const earlierFaces = [35, 50].map((x) => [original.elevationAt(x, 55), zg(p, x, 55)]);
+  ok(earlierFaces.every(([before, after]) => near(before, after)) && near(zg(p, 75, 55), 106),
+    'overlap preserves the earlier face elevations and the later top', earlierFaces);
 
-  const line = { id: 'f2', name: 'Open design line', closed: false, use: 'design',
-    pts: [{ x: 30, y: 49.34, z: 125 }, { x: 70, y: 74.88, z: 125 }] };
-  p.change('open design line over the warped terrain', (s) => {
+  p.change('authored line', (s) => {
     delete s.proposedFrom;
     s.pads = [];
     s.terrains.pop();
-    s.features.push(line);
+    s.features.push({ id: 'f2', name: 'Open design line', closed: false, use: 'design',
+      pts: [{ x: 30, y: 49.34, z: 125 }, { x: 70, y: 74.88, z: 125 }] });
   });
-  const elevations = Array.from({ length: 101 }, (_, i) => zg(p, 30 + 40 * i / 100, 49.34 + 25.54 * i / 100));
-  ok(elevations.every((z) => near(z, 125)), 'an authored open design line keeps its elevation through terrain face edges', elevations.slice(0, 5));
+  const line = Array.from({ length: 101 }, (_, i) => zg(p, 30 + 40 * i / 100, 49.34 + 25.54 * i / 100));
+  ok(line.every((z) => near(z, 125)), 'an authored line keeps its elevation through terrain face edges', line.slice(0, 5));
 }
 
-section('A later terrain with an acute corner');
+section('Acute joins and a clipped opening');
 {
   const p = site();
   const shape = (id, z, coordinates) => ({ id, name: id, closed: true, use: 'off', pts: coordinates.map(([x, y]) => ({ x, y, z })) });
-  p.change('two terrain outlines', (s) => {
+  p.change('two outlines', (s) => {
     s.proposedFrom = 'terrains';
     s.features.push(shape('f1', 110, [[10, 10], [180, 10], [180, 150], [10, 150]]),
       shape('f2', 106, [[20, 60], [90, 54], [90, 66]]));
   });
   mk(p, { name: 'Earlier platform', features: ['f1'], boundary: 'f1', objects: [] });
   mk(p, { id: 'tn2', name: 'Acute platform', features: ['f2'], boundary: 'f2', objects: [] });
-  const levels = [zg(p, 40, 50), zg(p, 40, 70), zg(p, 40, 60)];
-  ok(near(levels[0], 110) && near(levels[1], 110) && near(levels[2], 106),
-    'both sides of the acute corner hold the earlier top, and the later part wins inside', levels);
+  const outside = [zg(p, 40, 50), zg(p, 40, 70)];
+  ok(outside.every((z) => near(z, 110)) && near(zg(p, 40, 60), 106), 'an acute outer join holds both sides of the earlier top', outside);
+
   p.change('acute opening', (s) => {
     s.features.push(shape('f3', 106, [[14, 35], [100, 35], [100, 85], [14, 85]]));
     s.terrains[1].features = ['f3'];
     s.terrains[1].boundary = 'f3';
     s.terrains[1].holes = ['f2'];
   });
-  const opening = [zg(p, 40, 60), zg(p, 60, 60), zg(p, 40, 50)];
-  ok(near(opening[0], 110) && near(opening[1], 110) && near(opening[2], 106),
-    'the earlier top remains visible through an acute opening', opening);
+  ok(near(zg(p, 40, 60), 110) && near(zg(p, 60, 60), 110) && near(zg(p, 40, 50), 106),
+    'an acute opening exposes the earlier top', [zg(p, 40, 60), zg(p, 60, 60), zg(p, 40, 50)]);
+  p.change('clip only the later terrain', (s) => {
+    s.parcels = [{ id: 'r1', name: 'Work limit', pts: [[0, 0], [96, 0], [96, 160], [0, 160]].map(([x, y]) => ({ x, y })) }];
+    s.merge = { order: {}, clips: [{ id: 'cl1', name: 'Work limit', shape: { kind: 'parcel', id: 'r1' }, mode: 'in', targets: ['tn2'] }] };
+  });
+  ok(near(zg(p, 40, 60), 110) && near(zg(p, 94, 55), 106) && near(zg(p, 98, 55), 110),
+    'clipping the later terrain preserves its opening and the previous surface beyond the work limit', [zg(p, 40, 60), zg(p, 94, 55), zg(p, 98, 55)]);
 }
 
 section('A clip boundary cuts a terrain of more than one piece');
@@ -317,6 +331,44 @@ section('An object in pieces (a corridor with junction corners): each piece keep
   const P = p.objectPart('pad', 'pd1');
   ok(P.surface && near(P.surface.elevationAt(50, 50), 104, 1e-6) && near(P.surface.elevationAt(75, 45), 103, 1e-6), 'both pieces are in the object\'s surface (104 on the main one, 103 on the corner)', P.surface && [P.surface.elevationAt(50, 50), P.surface.elevationAt(75, 45)]);
   ok(P.surface.elevationAt(65, 45) === null && P.parts?.length === 2, 'nothing between them, and each is a part of its own', P.surface.elevationAt(65, 45));
+}
+
+section('Existing, Design and Independent terrain roles');
+{
+  const p = site();
+  const pts = [[20, 20], [120, 20], [120, 120], [20, 120]].map(([x, y]) => ({ x, y, z: 108 }));
+  p.change('platform', (s) => s.features.push({ id: 'f1', name: 'Platform', closed: true, use: 'off', pts }));
+  mk(p, { use: 'existing', objects: [], features: ['f1'], boundary: 'f1' });
+  const check = (q, eg, fg, what) => {
+    const ground = q.eg().surface.elevationAt(70, 70), design = q.graded().surface?.elevationAt(70, 70);
+    ok(near(ground, eg) && (fg == null ? design == null : near(design, fg)), what, [ground, design]);
+  };
+  const reopen = () => Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project;
+  check(p, 108, null, 'an Existing terrain changes ground only');
+  check(reopen(), 108, null, 'Existing survives reopen');
+  const eg = p.eg();
+  ok(eg.terrainsIn?.[0] === 'tn1' && eg.layerPts?.length && eg.layerBl?.length, 'layered ground carries the final points and breaklines');
+  p.change('Design', (s) => { s.terrains[0].use = 'design'; });
+  check(p, 100, 108, 'Design changes the proposed surface only');
+  check(reopen(), 100, 108, 'Design survives reopen');
+  const { compareTinVolumes } = await imp('grading.js');
+  const volume = await compareTinVolumes(p.eg().surface, p.terrainBuilt(p.state.terrains[0]).surface);
+  ok(volume.status === 'ok' && near(volume.coveredArea, 10000) && near(volume.cut, 0) && near(volume.fill, 80000),
+    '100 by 100 platform raised 8 feet gives 80000 cubic feet of fill', volume);
+  p.change('Independent', (s) => { s.terrains[0].use = 'independent'; });
+  check(p, 100, null, 'Independent contributes to neither surface');
+  check(reopen(), 100, null, 'Independent survives reopen');
+  p.undo();
+  check(p, 100, 108, 'undo restores Design');
+  p.undo();
+  check(p, 108, null, 'undo restores Existing');
+}
+
+section('Terrain modules load together');
+{
+  const grading = await imp('grading.js'), merge = await imp('surface-merge.js'), tn = await imp('terrains.js');
+  ok([grading.gradedSurface, merge.clipPatch, tn.buildTerrain, TO.joinParts].every((fn) => typeof fn === 'function'),
+    'grading, merge, terrain and object modules expose the shared entry points');
 }
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');

@@ -227,3 +227,63 @@ test('the masked elevation preview samples valid elevations despite stale embedd
   const src = await open(maskIFD(cached, width, height, new Set([0])));
   assert.deepEqual(await sampleStats(src), { min: 0, max: 100, sampled: true });
 });
+
+test('valid zeros survive with a mask unless zero itself is the numeric NoData value', async () => {
+  const values = flat(5, 5);
+  values[0] = 0;
+  values[4] = NODATA;
+  values[12] = 145;
+  const bytes = await dem(5, 5, values, { nodata: true });
+  const src = await open(maskIFD(bytes, 5, 5, new Set([12])));
+  const { z } = await readWindow(src, { step: 2 });
+  assert.deepEqual([z[0], z[2], z[4]], [0, NaN, NaN]);
+
+  // Inline the two-byte ASCII tag "0\0" in the writer's GDAL_NODATA entry.
+  const dir = bytes.readUInt32LE(4), end = dir + 2 + bytes.readUInt16LE(dir) * 12;
+  let entry = dir + 2;
+  while (entry < end && bytes.readUInt16LE(entry) !== 42113) entry += 12;
+  assert.ok(entry < end);
+  bytes.writeUInt32LE(2, entry + 4);
+  bytes.writeUInt32LE(0x30, entry + 8);
+  const zero = await open(maskIFD(bytes, 5, 5, new Set([12])));
+  assert.equal(zero.nodata, 0);
+  assert.equal((await readWindow(zero)).z[0], NaN);
+});
+
+test('a map image bypasses elevation mask validation and keeps its pixels', async () => {
+  const { readGeoImage, probeTiff } = await mod('raster.js');
+  // Reuse the georeferencing, but make the strip a 2 x 2, 8-bit grayscale image.
+  const bytes = Buffer.from(await writeDemTiff({
+    width: 2, height: 2, values: flat(2, 2), gt: [10, 1, 0, 20, 0, -1], tiled: false, compress: 'none',
+  }));
+  const dir = bytes.readUInt32LE(4), end = dir + 2 + bytes.readUInt16LE(dir) * 12;
+  for (let entry = dir + 2; entry < end; entry += 12) {
+    const tag = bytes.readUInt16LE(entry);
+    if (tag === 258) bytes.writeUInt16LE(8, entry + 8);    // BitsPerSample
+    if (tag === 339) bytes.writeUInt16LE(1, entry + 8);    // SampleFormat
+    if (tag === 279) bytes.writeUInt32LE(4, entry + 8);    // StripByteCounts
+    if (tag === 273) bytes.set([0, 50, 100, 255], bytes.readUInt32LE(entry + 8));
+  }
+  const file = new File([maskIFD(bytes, 2, 2, new Set([1]), { fillOrder: 2 })], 'map.tif');
+  assert.equal((await probeTiff(file)).image, true);
+  const { rgba, bbox } = await readGeoImage(file);
+  assert.deepEqual(bbox, [10, 18, 12, 20]);
+  assert.deepEqual([...rgba], [0, 0, 0, 255, 50, 50, 50, 255, 100, 100, 100, 255, 255, 255, 255, 255]);
+});
+
+test('classic USGS .dem dispatch preserves north-first rows, zero, void and stride', async () => {
+  const header = Buffer.alloc(1024, 32);
+  const field = (col, length, value) => header.write(String(value).padStart(length), col - 1, length, 'ascii');
+  [1, 1, 1, 15].forEach((v, i) => field(145 + 6 * i, 6, v)); // level, pattern, UTM, zone
+  [2, 2, 4].forEach((v, i) => field(529 + 6 * i, 6, v)); // horizontal and vertical metres, four sides
+  [500000, 5000000, 500000, 5000002, 500002, 5000002, 500002, 5000000, 0, 9]
+    .forEach((v, i) => field(547 + 24 * i, 24, v + '.0D+00'));
+  for (const col of [817, 829, 841]) field(col, 12, '1.0D+00');
+  const columns = ['7 4 0', '8 -32767 2', '9 6 3'].map((z, i) =>
+    [1, i + 1, 3, 1, 500000 + i, 5000000, 0, 0, 9, z].join(' '));
+  const src = await openRaster([new File([header, columns.join('\n')], 'synthetic.dem')]);
+  assert.deepEqual([src.kind, src.width, src.height, src.cell], ['dem', 3, 3, 1]);
+  assert.deepEqual([...(await readWindow(src)).z], [0, 2, 3, 4, NaN, 6, 7, 8, 9]);
+  assert.deepEqual([...(await readWindow(src, { step: 2 })).z], [0, 3, 7, 9]);
+  assert.deepEqual(await sampleStats(src), { min: 0, max: 9, sampled: false });
+});
