@@ -115,6 +115,20 @@ section('saved comparisons follow the surfaces when switching ground');
   ok(Project.fromJSON(q.toJSON()).project.volResult(missing)?.why === 'nosurface', 'a missing ground stays unresolved instead of comparing a surface with itself');
 }
 
+section('a ground edit belongs to the demoted surface');
+{
+  const p = new Project(), a = grid(0, 0, 1, 0, 0);
+  p.setTin('ground', a, (s) => { s.surface.edits = [{ k: 'tri', pts: a.faces[0].map((i) => a.pts[i]) }]; });
+  const [b, c] = p.addExtraSurfaces('add', [{ name: 'B', ...grid(0, 0, 1, 1, 0) }, { name: 'C', ...grid(0, 0, 1, 2, 0) }]);
+  const volumes = ['eg', b].map((base) => p.addVolSurface('keep', { base, comp: c }));
+  const check = (q, stage) => ok(volumes.every((id) => Math.abs(q.volResult(id)?.net - 100) < 1e-6), stage + ': edited half and untouched whole each give 100 fill');
+  check(p, 'before');
+  p.useExtraAsGround(b); check(p, 'after');
+  p.undo(); check(p, 'undo');
+  p.redo(); check(p, 'redo');
+  check(Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project, 'reopen');
+}
+
 section('limits and untrusted files');
 {
   const many = Array.from({ length: XS.MAX_EXTRA + 6 }, (_, i) => ({ id: 'sf' + (i + 1), name: 'S' + i, tin: { pts: C.pts, faces: C.faces } }));

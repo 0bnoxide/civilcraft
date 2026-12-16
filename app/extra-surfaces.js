@@ -33,6 +33,7 @@
 
 import { t } from './i18n.js';
 import { surfaceFromFaces } from './tin.js';
+import { editTin } from './surface-edit.js';
 import { cleanText } from './project-rows.js';
 import { cleanTinVerticalSource } from './landxml.js';
 
@@ -212,6 +213,11 @@ export function installExtraSurfaces(Project) {
     // the ground now: its TIN, or the surface built from its points (a TIN of that one, kept as an extra; the points stay in the project)
     const sf0 = this.state.surface, was = sf0.tin, fromPts = !was, wasName = sf0.name || t('surface.eg');
     let old = was ? { pts: was.pts, faces: was.faces, from: was.from, sourceVertical: was.sourceVertical } : null;
+    // Extras store finished faces. Apply the old TIN's edits before the swap, without baking in project terrain layers.
+    if (was && sf0.edits?.length) {
+      const edited = editTin(surfaceFromFaces(was), sf0.edits);
+      if (edited.report.edits.some((e) => e.state === 'applied')) Object.assign(old, edited.surface.toFaces());
+    }
     if (!old && g.surface) old = g.surface.toFaces();
     const kept = !!(old && cleanTin(old));
     // the old ground joins the extras: over one extra's point limit cleanTin would cut it short; over the extras' total it would be dropped the next time the project opens
@@ -244,6 +250,7 @@ export function installExtraSurfaces(Project) {
         v.comp = comp;
       }
       if (list.length) st.surfaces = list; else delete st.surfaces;
+      delete sf.edits;   // the promoted TIN must not inherit the old ground's deletions or flips
       sf.name = meta.name;
       if (meta.desc) sf.desc = meta.desc; else delete sf.desc;
       if (!fromPts) { sf.breaklines = meta.breaklines || []; sf.boundary = meta.boundary || null; }
