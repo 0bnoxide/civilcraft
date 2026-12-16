@@ -59,7 +59,7 @@ function harness(project = new Project(), confirmDiscard = async () => true) {
   });
   const assistant = civilTools({ project: () => ctx.project, download: files.download }).find((tool) => tool.name === 'landxml_export');
   return {
-    ctx, dialogs,
+    ctx, dialogs, statuses,
     async open(xml) { await files.openFile(new File([xml], 'survey.xml')); await setImmediate(); },
     async outputs() {
       files.exportLandXml();
@@ -343,7 +343,9 @@ for (const [label, xml, sampled] of [
     const notes = h.ctx.lastReport.filter((s) => s.includes('"Spur"') && s.includes('"' + ground.name + '"'));
     assert.equal(notes.length, 1);
     assert.match(notes[0], /not retained/i);
-    assert.match(notes[0], sampled ? /sampled from the project surface/i : /no ground profile is available/i);
+    assert.match(notes[0], sampled ? /sampled from the project surface/i : /no ground profile was available/i);
+    assert.match(notes[0], /when the file opened/i);
+    assert.match(h.statuses.at(-1), /^The supplied ground profile was not retained\./);
     await h.reopenPair();
     const [a] = h.ctx.project.state.alignments;
     assert.equal(h.ctx.project.alignment(a).display(1050), 1070);
@@ -360,6 +362,7 @@ test('ProfSurf import dialog accounts for the choice of project ground and Open 
   const h = harness();
   await h.open(fixture(null));
   assert.doesNotMatch(h.ctx.lastReport.join(' '), /ground profile/i);
+  assert.doesNotMatch(h.statuses.at(-1), /ground profile/i);
   const xml = profileXml(false).replace(/<Alignment [\s\S]*?<\/Alignment>/, (spur) =>
     spur + spur.replaceAll('Spur', 'Loop').replace('name="Survey"', 'name="Bore"'));
   await h.open(xml);
@@ -367,5 +370,42 @@ test('ProfSurf import dialog accounts for the choice of project ground and Open 
   // The dialog only shows the first 12 notes. Keep all affected alignments in one.
   assert(options.notes.some((s) => /"Spur".*"Survey".*"Loop".*"Bore".*selected ground surface/i.test(s)));
   await options.asNew();
-  assert.match(h.ctx.lastReport.join(' '), /"Spur".*"Survey".*no ground profile is available/i);
+  assert.match(h.ctx.lastReport.join(' '), /"Spur".*"Survey".*no ground profile was available when the file opened/i);
+});
+
+test('ProfSurf report still describes Open after importing ground into that project', async () => {
+  const { applyIfcImport } = await mod('ifc-civil-read.js');
+  const h = harness();
+  await h.open(profileXml(false));
+  const project = h.ctx.project;
+  assert.equal(project.egProfile(project.state.alignments[0]).length, 0);
+  await h.open(fixture(null));
+  applyIfcImport(project, h.dialogs[0].data, { eg: 0, refs: false, from: null });
+  assert.equal(project.egProfile(project.state.alignments[0]).at(-1).z, 100.5);
+  assert.match(h.ctx.lastReport.join(' '), /"Survey".*no ground profile was available when the file opened/i);
+});
+
+test('ProfSurf keeps distinct long names and counts repeated runs once in both notices', async () => {
+  const prefix = 'A'.repeat(120);
+  const xml = profileXml(false, prefix + ' East').replace(/<ProfSurf [\s\S]*?<\/ProfSurf>/,
+    (run) => run + run + run.replace(' East', ' West'));
+  const h = harness();
+  await h.open(xml);
+  const note = h.ctx.lastReport.find((s) => s.includes('not retained'));
+  assert.match(note, /ground profiles .* East.* West.*were not retained/);
+  assert.equal(note.match(/ East/g).length, 1);
+  assert.match(h.statuses.at(-1), /^The supplied ground profiles were not retained\./);
+  await h.open(xml);
+  assert.match(h.dialogs[0].options.notes.join(' '), /"Spur".* East.* West/);
+});
+
+test('ProfSurf keys are valid and the English fallback uses the actual profile count', async () => {
+  const i18n = await mod('i18n.js');
+  const keys = ['cv.lx.profsurf.none', 'cv.lx.profsurf.sampled', 'cv.lx.profsurf.status', 'lx.in.profsurf.item', 'lx.in.profsurf'];
+  for (const key of keys) assert(i18n.isKey(key) && i18n.has(key), key);
+  const { strings } = i18n.catalog();
+  for (const key of keys.slice(0, 3)) {
+    assert.match(i18n.choosePlural(strings[key], 1, 'ja'), /ground profile .*was not retained/);
+    assert.match(i18n.choosePlural(strings[key], 21, 'ru'), /ground profiles .*were not retained/);
+  }
 });
