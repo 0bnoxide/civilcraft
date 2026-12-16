@@ -745,7 +745,7 @@
     "cv.surf.use.toobig": "Status when the swap is refused because the old ground has more points than one extra surface may hold, so it could not be kept whole.",
     "cv.lx.surfaces.kept": "Note after opening a LandXML file with several surfaces; {name} = the one opened as the existing ground, {n} = how many more were kept, {list} = their names (quoted, comma-separated).",
     "cv.lx.surfaces.dropped": "Note after opening a LandXML file with more surfaces than are kept; {n} = how many were not opened.",
-    "cv.lx.profsurf.status": "Short warning at the start of LandXML Open status for {n} omitted ground profiles. Use exact singular for the English fallback.",
+    "cv.lx.profsurf.status": "Dismissible warning above the drawing after LandXML Open for {n} omitted ground profiles. Use exact singular for the English fallback.",
     "cv.lx.profsurf.sampled": "LandXML Open report. {name} is the alignment, {list} the quoted names of {n} supplied ground profiles. The project surface provides the elevations.",
     "cv.lx.profsurf.none": "LandXML Open report. {name} is the alignment, {list} the quoted names of {n} supplied ground profiles. No usable ground profile can be sampled.",
     "lx.in.profsurf.item": "An alignment {name} and its supplied ground profile names {list} in the LandXML import dialog.",

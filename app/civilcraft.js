@@ -887,7 +887,15 @@ function init(root) {
   }
   var shellM = null;   // eslint-disable-line no-var
   let gridProject = null;
-  function rebind() {
+  // A subsequent GIS message can replace Open's status before the first paint.
+  const openWarning = el('span', { role: 'status' });
+  const openBanner = el('div', { className: 'cv-report cv-open-warning', hidden: true }, openWarning,
+    el('button', { type: 'button', className: 'cv-x', 'aria-label': t('ui.close'), onclick: () => { openBanner.hidden = true; refocus(); } },
+      el('i', { className: 'bi bi-x-lg', 'aria-hidden': 'true' })));
+  ui.plan.before(openBanner);
+  function rebind(warning = '') {
+    openBanner.hidden = !warning;
+    openWarning.textContent = warning;
     if (ST.project !== gridProject) {
       gridProject?.useCrsGrids(null);
       const opened = ST.project;

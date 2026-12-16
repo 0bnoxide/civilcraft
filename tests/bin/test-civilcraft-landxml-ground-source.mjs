@@ -46,7 +46,7 @@ const withWkt = (xml, wkt) => xml.replace('<CoordinateSystem ', '<CoordinateSyst
 function harness(project = new Project(), confirmDiscard = async () => true) {
   const downloads = [], statuses = [], dialogs = [];
   const ctx = {
-    project, eg: () => ctx.project.eg(), view: { fit() {}, invalidateScene() {} }, busy() {}, rebind() {}, refresh() {},
+    project, eg: () => ctx.project.eg(), view: { fit() {}, invalidateScene() {} }, busy() {}, rebind(warning = '') { ctx.openWarning = warning; }, refresh() {},
     say: (msg) => statuses.push(msg), confirmDiscard,
     gisLoad: async () => {}, gisReg: { extents: [], landxmlCrs: (cs, file, p) => { p.state.crs = crsFromEntry(byCode(cs.epsgCode)); } },
     fileHost: { kind: 'browser', download: (blob, name) => downloads.push(new File([blob], name)) },
@@ -345,8 +345,9 @@ for (const [label, xml, sampled] of [
     assert.match(notes[0], /not retained/i);
     assert.match(notes[0], sampled ? /sampled from the project surface/i : /no ground profile was available/i);
     assert.match(notes[0], /when the file opened/i);
-    assert.match(h.statuses.at(-1), /^The supplied ground profile was not retained\./);
+    assert.equal(h.ctx.openWarning, 'The supplied ground profile was not retained.');
     await h.reopenPair();
+    assert.equal(h.ctx.openWarning, '');
     const [a] = h.ctx.project.state.alignments;
     assert.equal(h.ctx.project.alignment(a).display(1050), 1070);
     for (const { xml: output } of Object.values(await h.outputs())) {
@@ -358,11 +359,20 @@ for (const [label, xml, sampled] of [
   });
 }
 
+test('ProfSurf Open warning survives a subsequent GIS status', async () => {
+  const h = harness();
+  h.ctx.gisReg.landxmlCrs = (cs) => h.ctx.say('Unrecognized coordinate system: ' + cs.name);
+  await h.open(profileXml(true).replace('<Project ', '<CoordinateSystem name="Site Grid"/><Project '));
+  assert.equal(h.statuses.at(-1), 'Unrecognized coordinate system: Site Grid');
+  assert.equal(h.ctx.openWarning, 'The supplied ground profile was not retained.');
+});
+
 test('ProfSurf import dialog accounts for the choice of project ground and Open as new uses the file alone', async () => {
   const h = harness();
   await h.open(fixture(null));
   assert.doesNotMatch(h.ctx.lastReport.join(' '), /ground profile/i);
   assert.doesNotMatch(h.statuses.at(-1), /ground profile/i);
+  assert.equal(h.ctx.openWarning, '');
   const xml = profileXml(false).replace(/<Alignment [\s\S]*?<\/Alignment>/, (spur) =>
     spur + spur.replaceAll('Spur', 'Loop').replace('name="Survey"', 'name="Bore"'));
   await h.open(xml);
@@ -394,7 +404,7 @@ test('ProfSurf keeps distinct long names and counts repeated runs once in both n
   const note = h.ctx.lastReport.find((s) => s.includes('not retained'));
   assert.match(note, /ground profiles .* East.* West.*were not retained/);
   assert.equal(note.match(/ East/g).length, 1);
-  assert.match(h.statuses.at(-1), /^The supplied ground profiles were not retained\./);
+  assert.equal(h.ctx.openWarning, 'The supplied ground profiles were not retained.');
   await h.open(xml);
   assert.match(h.dialogs[0].options.notes.join(' '), /"Spur".* East.* West/);
 });

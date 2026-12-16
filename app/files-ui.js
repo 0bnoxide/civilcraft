@@ -329,11 +329,11 @@ export function mountFiles(ctx) {
     p.undoStack = [];
     if (ctx.project !== before || before.version !== version || before.documentGeneration !== generation) return;
     performance.mark?.('cv-open:surface');
-    ctx.project = p; rebind(); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
+    const warning = omittedGround ? t('cv.lx.profsurf.status', { n: omittedGround }) : '';
+    ctx.project = p; rebind(warning); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
     refresh(); fitAll();
     performance.mark?.('cv-open:shown');
-    const warning = omittedGround ? t('cv.lx.profsurf.status', { n: omittedGround }) + ' ' : '';
-    say(warning + t('cv.lx.opened', { file: name, points: t('cv.pts.n', { n: d.points.length, count: num(d.points.length) }), surfaces: t('cv.surfaces.n', { n: d.surfaces.length }), alignments: t('cv.als.n', { n: d.alignments.length }) }) + (crsNote ? ' ' + crsNote : ''));
+    say(t('cv.lx.opened', { file: name, points: t('cv.pts.n', { n: d.points.length, count: num(d.points.length) }), surfaces: t('cv.surfaces.n', { n: d.surfaces.length }), alignments: t('cv.als.n', { n: d.alignments.length }) }) + (crsNote ? ' ' + crsNote : ''));
     // GIS: the file's <CoordinateSystem> is offered as the project's system (gis-vector-ui.js)
     if (cs && !crsNote) gisLoad().then(() => ctx.gisReg.landxmlCrs?.(cs, name, p)).catch(() => {});
   }
