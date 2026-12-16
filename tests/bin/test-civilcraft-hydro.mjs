@@ -136,6 +136,63 @@ section('inlet capture at each pipe’s rainfall intensity');
   near(p3.Q, (0.5 * a.E + capturedCA) * p3.i / 360, 1e-12, 'the junction counts each intercepted share once');
 }
 
+section('only contributing pipes carry concentration time');
+{
+  const IN = await mod('inlet.js'), n = net();
+  n.structures[1].x = 1000; n.structures[2].x = 1200;
+  n.catchments = n.catchments.map((c, i) => ({ ...c, pts: sq(1000 * i, 0, 200), C: 0.9, tc: i ? 10 : 100 }));
+  const run = () => HY.rationalFlows(n, 'ft', { velocity: () => 1 });
+  const grate = { ...IN.INLET_DEFAULTS(), W: 10, Vo: 0, gutter: { Sx: 0.08, SL: 0.4, n: 0.009 } };
+  n.structures[0].inlet = grate;
+  const dry = run(), first = dry.pipes.get('p1'), second = dry.pipes.get('p2');
+  ok(first.Q === 0 && first.Qr > 0 && dry.inlets.get('s1').captured === 0, 'complete splash-over leaves a dry pipe');
+  near(second.tc, 10, 1e-12, 'the dry branch adds neither its 100 minutes nor its travel');
+  near(second.Q, 5.243163, 1e-6, 'the local catchment retains its own design flow');
+  ok(HY.sizePipes(n, dry)[1].dia === 15, 'the receiving pipe still needs 15 inches');
+  n.structures[0].inlet = { ...grate, to: 's2' };
+  near(run().pipes.get('p2').tc, 100, 1e-12, 'surface bypass carries the donor duration without parallel pipe travel');
+  n.structures[0].inlet = { ...IN.INLET_DEFAULTS(), clog: 0.99 };
+  const partial = run();
+  ok(partial.pipes.get('p1').Q > 0, 'a heavily clogged inlet still captures runoff');
+  near(partial.pipes.get('p2').tc, 100 + 1000 / 60, 1e-12, 'even a small capture carries its full travel time');
+
+  // Near total splash-over, even a positive capture smaller than a rounding error in the gross flow is real.
+  n.structures[0].inlet = { ...grate, Vo: dry.inlets.get('s1').V - (1 - 4e-15) / 0.09, clog: 0.99 };
+  const tiny = run();
+  ok(tiny.inlets.get('s1').captured > 0 && tiny.pipes.get('p1').Q > 0, 'retain a tiny positive capture without a cutoff');
+  near(tiny.pipes.get('p2').tc, 100 + 1000 / 60, 1e-12, 'near-total bypass still carries travel time');
+
+  // S1 passes both its local runoff and S4's surface bypass onward. Gross minus bypass can round above zero.
+  n.structures[0].inlet = grate;
+  n.structures.push({ id: 's4', x: -100, y: 0, inlet: { ...IN.INLET_DEFAULTS(), clog: 0.5, to: 's1' } });
+  n.catchments.push({ id: 'k4', to: 's4', pts: sq(-100, 0, 76), C: 0.65, tc: 35 });
+  const mixed = run();
+  ok(mixed.inlets.get('s1').bypassIn > 0 && mixed.pipes.get('p1').Q === 0, 'complete bypass of mixed runoff leaves exactly zero');
+  near(mixed.pipes.get('p2').tc, 10, 1e-12, 'no residual contribution from a dry relay');
+  delete n.structures[3].inlet;
+  n.pipes.push({ id: 'p4', from: 's4', to: 's1' });
+  const through = run();
+  near(through.pipes.get('p2').tc, 35 + 1100 / 60, 1e-12, 'incoming pipe runoff travels through a fully bypassing inlet');
+}
+
+section('recombined bypass at a pipe capacity boundary');
+{
+  const IN = await mod('inlet.js');
+  // Fixtures tuned to 12-inch capacity and one representable step above it. Use the clean path as the exact control.
+  for (const [length, C, tc, drop, clog] of [[364.31396289175956, 0.9, 60, 5, 0.3], [228.06340370244806, 0.8, 20, 6, 0.2]]) {
+    const n = net(15, 12);
+    n.structures[1].x = 1000; n.structures[2].x = 1200;
+    n.pipes[0].invDn = n.pipes[0].invUp - drop;
+    n.catchments = [{ ...n.catchments[0], C, tc, pts: [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: length }, { x: 0, y: length }] }];
+    const clean = HY.rationalFlows(n), dia = HY.sizePipes(n, clean)[1].dia;
+    n.structures[0].inlet = { ...IN.INLET_DEFAULTS(), gutter: { Sx: 0.04, SL: 0.02, n: 0.016 }, W: 10, Vo: 10, clog, to: 's2' };
+    const split = HY.rationalFlows(n);
+    ok(split.inlets.get('s1').bypass > 0 && split.pipes.get('p1').Q > 0, 'both paths contribute');
+    ok(split.pipes.get('p2').Q === clean.pipes.get('p2').Q, 'rejoining preserves the exact downstream flow');
+    ok(HY.sizePipes(n, split)[1].dia === dia, `both select ${dia} inches`);
+  }
+}
+
 section('duration carried by surface bypass');
 {
   const IN = await mod('inlet.js'), n = net();

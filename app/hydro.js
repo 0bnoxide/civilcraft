@@ -7,8 +7,8 @@
  *   net.hydro = { idf: { a, b, c }, n, kj, tailwater (null = none), minTc }   placeholders, not a standard
  *   i = a / (tc + b)^c   (in/h for feet projects, mm/h for metre projects)
  *   Q = C·i·A summed downstream: at each structure ΣCA = its catchments' C·A + what its incoming pipes carry; the time of
- *   concentration is the longest of local catchment tc, captured surface bypass tc (no added surface travel), and incoming
- *   pipe tc + travel time (length / full-flow velocity, or HYDRO_DEFAULTS.vAssumed while a pipe has no slope).
+ *   concentration is the longest of local catchment tc, captured surface bypass tc (no added surface travel), and
+ *   incoming tc + travel time for pipes carrying runoff (length / full-flow velocity, or HYDRO_DEFAULTS.vAssumed without slope).
  *   Q = ΣCA·i(tc) in cfs (A in acres, the 1.008 is left out as usual) or m³/s (A in hectares, Q = ΣCA·i / 360).
  *
  * V20 — pipe sizing (Manning) and the hydraulic and energy grade lines
@@ -182,17 +182,22 @@ export function rationalFlows(net, units = 'ft', { velocity = null } = {}) {
   const ord = order(net || { pipes: [] });
   if (!ord) { problems.push({ id: null, kind: 'network', msg: t('hy.loop') }); return { structs, pipes, problems, hydro: h }; }
   const inl = inletFlows(net, own, h, units, problems), adjAt = new Map();   // net C·A bypassed upstream
-  // A receiver without an inlet takes the whole bypass. A grate passing it all on contributes none to the pipe.
-  for (const [id, received] of inl.incoming) {
-    const s = structs.get(id);
-    if (s && received.CA > 0 && inl.res.get(id)?.captured !== 0) s.tc = Math.max(s.tc, received.tc);
+  // Track captured area independently. Gross minus bypass can round to zero for a tiny capture or leave a residual on a dry pipe.
+  const retainedCA = new Map();
+  for (const [id, s] of structs) {
+    const received = inl.incoming.get(id);
+    const ca = (s.CA + (received?.CA || 0)) * (inl.res.get(id)?.E ?? 1);
+    retainedCA.set(id, ca);
+    if (received && ca > 0) s.tc = Math.max(s.CA > 0 ? s.tc : 0, received.tc);
   }
   for (const p of ord) {
     const up = structs.get(p.from), dn = structs.get(p.to);
     if (!up || !dn) continue;
     const tc = Math.max(up.tc, h.minTc), i = idf(tc, h), divisor = units === 'm' ? 360 : 1;
     const adj = (adjAt.get(p.from) || 0) - (inl.incoming.get(p.from)?.CA || 0) + (inl.outCA.get(p.from) || 0);
-    const Qr = up.CA * i / divisor, Q = adj ? Math.max(0, up.CA - adj) * i / divisor : Qr;
+    // Keep the original arithmetic for wet paths, including exact capacity ties when bypass rejoins.
+    const kept = retainedCA.get(p.from), adjusted = up.CA - adj;
+    const Qr = up.CA * i / divisor, Q = (kept > 0 && adjusted > 0 ? adjusted : kept) * i / divisor;
     if (adj) adjAt.set(p.to, (adjAt.get(p.to) || 0) + adj);
     const a = byId.get(p.from), b = byId.get(p.to), len = Math.hypot(b.x - a.x, b.y - a.y);
     const S = fin(p.invUp) && fin(p.invDn) && len > 0 ? (p.invUp - p.invDn) / len : 0;
@@ -200,7 +205,11 @@ export function rationalFlows(net, units = 'ft', { velocity = null } = {}) {
     const travel = len / Math.max(v > 0 ? v : h.vAssumed, 1e-6) / 60;   // minutes
     pipes.set(p.id, { CA: up.CA, tc, i, Q, travel, len, S, ...(adj ? { Qr } : {}) });
     dn.CA += up.CA;
-    dn.tc = Math.max(dn.tc, tc + travel);
+    if (kept > 0) {
+      const prior = retainedCA.get(p.to);
+      dn.tc = Math.max(prior > 0 ? dn.tc : 0, tc + travel);
+      retainedCA.set(p.to, prior + kept);
+    }
   }
   return { structs, pipes, problems, hydro: h, ...(inl.res.size ? { inlets: inl.res } : {}) };
 }
