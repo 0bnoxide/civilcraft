@@ -171,6 +171,67 @@ head('an offset alignment');
   ok(it.targets.every((g) => g.found === 17), 'found at every section');
 }
 
+head('offset elevations between plan vertices');
+{
+  const p = site(), from = { kind: 'offset', id: 'oa1' };
+  const crest = [{ sta: 44, z: 100 }, { sta: 45, z: 110 }, { sta: 46, z: 100 }];
+  p.change('offset target', (s) => {
+    s.alignments[0].corridor.step = 5;
+    s.alignments[1] = line('a2', 'Parent', 0, null, { pis: [{ x: 0, y: 0 }, { x: 100, y: 0 }],
+      pvis: [{ sta: 0, z: 100 }, ...crest, { sta: 100, z: 100 }] });
+    s.offsetAlignments = [{ id: 'oa1', name: 'Right 10', parent: 'a2', hz: [{ sta: 0, off: 10 }] }];
+  });
+  setT(p, [R('width', from), R('elev', from)]);
+  const hit = (x) => CO.sectionHit({ x, y: 0 }, 0, -1, p.targetLine(from));
+  const edge = (q) => item(q).sections.find((s) => s.sta === 45).R[1];
+  for (const source of ['parent', 'offset']) {
+    if (source === 'offset') p.change('own profile and stationing', (s) => {
+      s.alignments[1].pvis = [];
+      Object.assign(s.offsetAlignments[0], { start: 1000, vt: crest });
+    });
+    const pts = p.targetLine(from);
+    ok(pts.length === 11 && pts[4].x === 40 && pts[5].x === 50 && near(hit(45).t, 10), source + ' keeps the same plan chord and width');
+    ok(near(edge(p).y, -10) && near(edge(p).z, 110) && near(hit(45.5).z, 105), source + ' controls the crest and falling grade');
+    const back = PJ.Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project;
+    ok(near(edge(back).y, -10) && near(edge(back).z, 110), source + ' controls the edge after reopen');
+  }
+  ok(near(hit(44.001).z, 100.01) && Number.isNaN(hit(46.001).z), 'the partial offset profile stops outside its range');
+  ok([44 - 5e-10, 44, 46, 46 + 5e-10].every((x) => Number.isNaN(hit(x).z)), 'keep the sampled missing grade throughout the evaluator endpoint allowance');
+  ok(near(hit(44 + 1e-8).z, 100.0000001) && Number.isNaN(hit(44 - 1e-8).z), 'distinguish nearby resolved inside and outside crossings');
+  const plan = TL.offsetLine({ ok: true, start: 0, end: 10, polyline: () => [{ x: 0, y: -8, sta: 0 }, { x: 10, y: -8, sta: 10 }] });
+  const widthOnly = CO.sectionHit({ x: 5, y: 0 }, 0, -1, plan);
+  ok(widthOnly.t === 8 && Number.isNaN(widthOnly.z), 'an unavailable offset evaluator retains width only');
+  p.change('underlying parent limit', (s) => { s.alignments[1].pvis = [{ sta: 0, z: 90 }, { sta: 45, z: 90 }]; });
+  ok(near(hit(43).z, 90) && near(hit(45).z, 110), 'an active offset overrides the parent even at a hidden parent limit');
+  p.change('vertical curve', (s) => {
+    s.alignments[1].pvis = [];
+    s.offsetAlignments[0].vt = [{ sta: 0, z: 100 }, { sta: 50, z: 110, L: 40 }, { sta: 100, z: 100 }];
+  });
+  ok(near(edge(p).z, 107.875), 'the crossing follows the offset parabola between samples');
+  p.change('no profile', (s) => { delete s.offsetAlignments[0].vt; });
+  ok(near(edge(p).y, -10) && near(edge(p).z, 99.8) && item(p).targets[1].found === 0, 'a plan-only offset sets width and retains the lane slope');
+  p.change('invalid offset', (s) => { s.offsetAlignments[0].vt = [{ sta: 45, z: 110 }]; });
+  ok(p.targetLine(from) === null && near(edge(p).y, -12), 'an invalid offset leaves the assembly unchanged');
+}
+
+head('a short offset profile ends just before a survey-coordinate vertex');
+{
+  const p = site(), from = { kind: 'offset', id: 'oa1' };
+  const xy = (x, y) => ({ x: 500000 + x, y: 9000000 + y });
+  for (const sta of [20, 30]) {
+    p.change('grade stops short', (s) => {
+      s.alignments[0] = line('a1', 'Northwest', 0, 105, { pis: [xy(sta + 8, -65), xy(sta - 32, 31)] });
+      s.alignments[1] = line('a2', 'East', 0, 100, { pis: [xy(0, 0), xy(30, 0)] });
+      s.offsetAlignments = [{ id: 'oa1', parent: 'a2', hz: [{ sta: 0, off: 12 }], vt: [{ sta: 0, z: 110 }, { sta: sta - 1e-8, z: 110 }] }];
+    });
+    const a = p.alignment(p.state.alignments[0]).pointAt(52), pts = p.targetLine(from);
+    const hit = (line) => CO.sectionHit(a, Math.sin(a.dir), -Math.cos(a.dir), line);
+    const h = hit(pts), plain = hit(pts.map(({ x, y, z }) => ({ x, y, z })));
+    ok(near(h.t, 13) && h.t === plain.t && h.z === 100 && h.z === plain.z, 'the parent grade applies at station ' + sta, h);
+    if (sta === 20) ok(hit(pts.slice(1, 3)).z === 100 && hit(pts.slice(2)).z === 100, 'both adjacent chords keep the outside grade');
+  }
+}
+
 head('a target that is deleted later');
 {
   const p = site();

@@ -36,8 +36,21 @@ export function alignmentLine(al, prof, units = 'ft') {
 }
 export function offsetLine(oa, units = 'ft') {
   if (!oa?.ok) return null;
-  const pl = oa.polyline(segOf(oa.end - oa.start, units), Math.PI / 360);
-  return pl.map((p) => ({ x: p.x, y: p.y, z: oa.elevationAt(p.sta) ?? NaN }));
+  if (typeof oa.elevationAt !== 'function') return alignmentLine(oa, null, units);
+  // Vertical tables use parent stations. Only an active profile limit can
+  // change the grade source, and the offset's own table takes precedence.
+  // Match the inclusive 1e-9 allowance in elevationAtParent and Profile.elevationAt
+  // before converting to offset stations, where distances can change.
+  const band = 1e-9, offsetLimits = [];
+  for (const profile of [oa.own, oa.pp]) {
+    if (!profile) continue;
+    for (const s of [profile.start, profile.end]) {
+      if (s + band < oa.S0 || s - band > oa.S1) continue;
+      if (profile === oa.pp && oa.own && s >= oa.own.start && s <= oa.own.end) continue;
+      offsetLimits.push([oa.stationOfParent(s - band), oa.stationOfParent(s + band)]);
+    }
+  }
+  return alignmentLine(oa, { ok: true, offsetLimits, elevationAt: (sta) => oa.elevationAt(sta) }, units);
 }
 
 function segDist(pts, p) {

@@ -212,14 +212,23 @@ export function sectionHit(p, ux, uy, line) {
     const wx = a.x - p.x, wy = a.y - p.y;
     const t = (wx * dy - wy * dx) / den, u = (wx * uy - wy * ux) / den;
     if (t <= 1e-9 || u < -1e-12 || u > 1 + 1e-12) continue;
-    if (!best || t < best.t) best = { t, a, b, u: Math.min(1, Math.max(0, u)) };
+    if (!best || t < best.t) best = { t, a, b, den, u: Math.min(1, Math.max(0, u)) };
   }
   if (!best) return null;
-  const { t, a, b, u } = best;
-  const profile = a.alignmentProfile;
-  if (!profile || profile !== b.alignmentProfile) return { t, z: a.z + u * (b.z - a.z) };
+  const { t, a, b, den, u } = best;
+  const profile = a.alignmentProfile, sampled = a.z + u * (b.z - a.z);
+  if (!profile || profile !== b.alignmentProfile) return { t, z: sampled };
 
   let sta = a.sta + u * (b.sta - a.sta);
+  if (profile.offsetLimits) {
+    // Project coordinate roundoff onto the winning chord in station units.
+    // Where the crossing cannot be distinguished from a profile limit, keep
+    // the original sampled elevation (including missing Z). Never move the hit.
+    const position = Number.EPSILON * (Math.hypot(p.x, p.y) + Math.max(Math.hypot(a.x, a.y), Math.hypot(b.x, b.y)));
+    const uncertainty = position * Math.abs((b.sta - a.sta) / den) + Number.EPSILON * Math.max(Math.abs(a.sta), Math.abs(b.sta));
+    if (profile.offsetLimits.some(([lo, hi]) => sta + uncertainty >= lo && sta - uncertainty <= hi)) return { t, z: sampled };
+    return { t, z: profile.elevationAt(sta) ?? NaN };
+  }
   // At large survey coordinates a profile limit can round just outside its range.
   // Allow coordinate roundoff normal to the section ray, without moving the plan hit.
   const rounding = Number.EPSILON * (Math.abs(p.x * uy) + Math.abs(p.y * ux));
