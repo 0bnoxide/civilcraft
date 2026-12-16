@@ -249,6 +249,7 @@ function prismMethod(A, B, region, keep, visit = null) {
       }
     }
   }
+  if (!count) return { ok: false, why: 'empty' };
   return { ok: true, method: 'prism', cut: cut.v, fill: fill.v, cutArea: cutA.v, fillArea: fillA.v, maxCut, maxFill, count, pieces, zero, truncated };
 }
 

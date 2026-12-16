@@ -107,6 +107,19 @@ section('Outlines');
   ok(near(rh.fill, 50) && near(rh.area, 50), 'only where both exist is counted (the overlap of 5 x 10)', [rh.fill, rh.area]);
 }
 
+section('Prism overlap inside intersecting bounds');
+{
+  const base = surf([[0, 0, 0], [10, 0, 0], [0, 10, 0]], [[0, 1, 2]]);
+  const upper = (x) => surf([[10, 10, 1], [x, 10, 1], [10, x, 1]], [[0, 1, 2]]);
+  const empty = (r) => !r.ok && r.why === 'empty' && r.net === undefined;
+  ok(empty(SV.compareSurfaces(base, upper(6))), 'disjoint triangles have no common ground');
+  ok(empty(SV.compareSurfaces(base, upper(0))), 'a shared edge has no area');
+  ok(empty(SV.walkPieces(base, upper(6), () => {})), '3D also reports no common ground');
+  ok(SV.compareSurfaces(base, base, { keep: false }).net === 0, 'unchanged ground is valid without stored pieces');
+  const overlap = upper(-2);   // the strip between x + y = 8 and x + y = 10
+  ok(near(SV.compareSurfaces(base, overlap).net, 18) && near(SV.compareSurfaces(overlap, base).net, -18), 'positive overlap keeps its sign');
+}
+
 section('Grid cells');
 {
   const base = flat(0), comp = square((x) => 0.1 * x - 0.5);
