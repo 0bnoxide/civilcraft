@@ -134,6 +134,9 @@ section('Grid traversal limits');
   ok(bins.nx * bins.ny === 1 && strip.locate(1, 0.0001), 'a skinny triangle stays searchable without building an oversized lookup grid');
   const thin = grid(500000, 5000000.49, 12, 0.02, 1);
   ok(thin.ok && thin.cell === 1 && thin.cells === 12 && thin.fill === 12, 'a thin strip containing grid centers keeps its requested resolution');
+  const coarseMiss = grid(0, 0, 10, 10, 25);
+  ok(!coarseMiss.ok && coarseMiss.why === 'empty' && coarseMiss.fill == null && coarseMiss.message.includes('smaller cell size'),
+    'a manual grid with no samples cannot report zero fill', coarseMiss);
   const auto = grid(0, 0, 10, 10);
   ok(auto.ok && auto.cell === 0.02 && auto.cells === 250000 && auto.fill === 100, 'Auto keeps its usual grid target');
   for (const r of [grid(0, 0, 1e8, 0.001), grid(0, 0, 0.01, 40000, 0)]) {

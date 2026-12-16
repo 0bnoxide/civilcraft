@@ -304,7 +304,7 @@ function gridMethod(base, comp, region, cellIn, keep) {
       }
     }
   }
-  if (auto && !cells) return { ok: false, why: 'empty', message: t('sv.err.nosample') };
+  if (!cells) return { ok: false, why: 'empty', message: t('sv.err.nosample') };
   return { ok: true, method: 'grid', cut: cut.v, fill: fill.v, cutArea: nc * A, fillArea: nf * A, maxCut, maxFill, cell: c, cells, raised: false, pieces, zero: [], truncated };
 }
 

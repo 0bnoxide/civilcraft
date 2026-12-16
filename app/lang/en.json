@@ -13178,7 +13178,7 @@
   "sv.err.same": "Choose two different surfaces.",
   "sv.err.nosurface": "One of the two surfaces is not there (it was removed, or nothing grades yet).",
   "sv.err.empty": "The two surfaces and the outline share no ground.",
-  "sv.err.nosample": "No automatic grid center falls on both surfaces inside the comparison area. Enter a smaller cell size or choose Triangle prisms.",
+  "sv.err.nosample": "No grid center falls on both surfaces inside the comparison area. Enter a smaller cell size or choose Triangle prisms.",
   "sv.err.narrow": "Auto needs room for at least two cells in each direction. Enter a smaller cell size or choose Triangle prisms.",
   "sv.err.limit": "This grid exceeds the 4,000,000 cell limit including partial edge cells. Choose a larger cell size, a smaller outline or Triangle prisms.",
   "sv.err.precision": "The cell size is too small for these coordinates. Choose a larger cell size or Triangle prisms.",
