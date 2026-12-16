@@ -203,6 +203,13 @@ summary.cv-toggle::-webkit-details-marker { display: none; }
 .cv-dialog { width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; }
 [data-tin-dialog] .cv-actions > label { min-width: 0; max-width: 100%; }
 [data-tin-dialog] .cv-select { display: block; max-width: 100%; }
+[data-rtk-dialog] :disabled { opacity: .6; cursor: default; }
+[data-rtk-dialog] details { margin: .65rem 0; }
+[data-rtk-dialog] summary { font-weight: 600; }
+[data-rtk-dialog] .cv-table :is(td, th):last-child { padding-left: .5rem; }
+[data-rtk-dialog] :is(td, dd, .cv-report) { overflow-wrap: anywhere; }
+[data-rtk-rows] td:first-child { width: auto; min-width: 5rem; }
+[data-rtk-rows] td.num { white-space: nowrap; }
 .cv-dlg { display: flex; flex-direction: column; max-height: calc(100vh - 2.5rem); }
 .cv-dlg-head { justify-content: space-between; }
 .cv-dlg-body { overflow: auto; min-height: 0; }
