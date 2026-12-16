@@ -39,7 +39,8 @@ export function createFence(ctx) {
     const closed = g.closed === true || g.kind === 'parcel';
     const patch = item ? F.typeFromItem(item, U()) : null;   // a Library fence type: its sizes first, a size typed in the window wins
     const typed = (k) => Number(form[k]) > 0;
-    const rec = { id: P().nextId('fc'), name: g.name || '', pts: g.pts.map((p) => ({ x: p.x, y: p.y })), closed, ...(patch || {}), style: patch?.style && !form.styleSet ? patch.style : form.style, terrain: patch?.terrain && !form.terrainSet ? patch.terrain : form.terrain, gates: [] };
+    if (form.smooth && withGate) { ctx.say(t('fc.err.gatecurve')); return; }   // MW.377: a gate stands on a straight part only
+    const rec = { id: P().nextId('fc'), name: g.name || '', pts: g.pts.map((p) => ({ x: p.x, y: p.y })), closed, ...(form.smooth && g.pts.length >= 3 ? { smooth: true } : {}), ...(patch || {}), style: patch?.style && !form.styleSet ? patch.style : form.style, terrain: patch?.terrain && !form.terrainSet ? patch.terrain : form.terrain, gates: [] };
     for (const k of ['height', 'postSpacing']) if (typed(k) || !patch || patch[k] === undefined) rec[k] = v(k);
     if (withGate) { const w = v('gateWidth'), s = longestMiddle(rec.pts, closed, w); if (s !== null) rec.gates.push({ s, width: w, name: '' }); else ctx.say(t('fc.err.gate')); }
     const c = F.clean(rec, U());
@@ -67,7 +68,7 @@ export function createFence(ctx) {
         el('p', { className: 'cv-note', 'data-fc-sum': '' }, t('fc.sum', { len: fixed(S.length, 1), u, posts: lay.posts.length, kinds, panels: lay.panels.length, gates: lay.gates.length, steps: S.steps, area: fixed(S.panelArea, 1) })),
         lay.problems.length ? el('ul', { className: 'cv-note', 'data-fc-problems': '' }, ...lay.problems.map((p) => el('li', {}, problemText(p, lay)))) : '',
         el('div', { className: 'cv-row' }, el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-fc-gate': rec.id, onclick: () => { const w = F.defaults(u).gateWidth, s = longestMiddle(rec.pts, rec.closed, w); if (s === null) { ctx.say(t('fc.err.gate')); return; } edit(t('fc.undo.edit'), (l) => { const r = l.find((x) => x.id === rec.id); r.gates = [...(r.gates || []), { s, width: w, name: '' }].slice(0, 200); }); render(); ctx.refresh(); } }, t('fc.addgate')),
-          rec.gates.length ? el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-fc-nogate': rec.id, onclick: () => { edit(t('fc.undo.edit'), (l) => { l.find((x) => x.id === rec.id).gates = []; }); render(); ctx.refresh(); } }, t('fc.nogates')) : '',
+          rec.gates.length ? el('button', { type: 'button', className: 'btn-line btn-sm-cc btn-danger', 'data-fc-nogate': rec.id, onclick: () => { edit(t('fc.undo.edit'), (l) => { l.find((x) => x.id === rec.id).gates = []; }); render(); ctx.refresh(); } }, t('fc.nogates')) : '',
           el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-fc-csv': rec.id, onclick: () => csv(rec) }, t('fc.csv'))));
     });
     body.replaceChildren(cards.length ? el('div', {}, ...cards) : el('p', { className: 'cv-note' }, t('fc.none')));
@@ -118,7 +119,7 @@ export function createFence(ctx) {
       el('div', { className: 'cv-dlg-head' }, el('h2', { className: 'cv-h', id: id + '-h' }, t('fc.title')), close),
       el('div', { className: 'cv-dlg-body' }, el('p', { className: 'cv-note' }, t('fc.lede')),
         el('div', { className: 'cv-row' }, el('label', {}, t('fc.f.type'), ' ', typeSel), file, typeNote),
-        el('div', { className: 'cv-row' }, style, terr, fld('height', d.height), fld('postSpacing', d.postSpacing), fld('gateWidth', d.gateWidth)),
+        el('div', { className: 'cv-row' }, el('label', {}, el('input', { type: 'checkbox', 'data-fc-smooth': '', onchange: (e) => { form.smooth = e.target.checked; } }), ' ' + t('fc.f.smooth')), style, terr, fld('height', d.height), fld('postSpacing', d.postSpacing), fld('gateWidth', d.gateWidth)),
         el('div', { className: 'cv-row' }, el('button', { type: 'button', className: 'btn-plot btn-sm-cc', 'data-fc-fromsel': '', onclick: () => make(false) }, t('fc.fromsel')), el('button', { type: 'button', className: 'btn-line btn-sm-cc', 'data-fc-fromsel-gate': '', onclick: () => make(true) }, t('fc.fromsel.gate'))),
         el('p', { className: 'cv-note' }, t('fc.defaults')), el('div', { 'data-fc-body': '' }))));
     close.onclick = () => dlg.close();

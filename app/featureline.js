@@ -58,6 +58,8 @@ import { t } from './i18n.js';
 import { cleanLink } from './landscape/links.js';   // 0.8 LA.2 outputs (landscape-finish_PART_4): a feature line made from a line keeps its link
 
 export const USES = ['eg', 'design', 'off'];
+/** 0.14 FX.958: the kinds of linework the Drawing tab makes (drawing.js); a drawn shape is a construction feature line carrying one of these as `shape`. */
+export const SHAPES = ['line', 'polyline', 'arc', 'circle', 'rect'];
 export const MAX_VERTICES = 10000;
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -74,14 +76,15 @@ export function cleanFeature(o, units = 'ft') {
   });
   if (pts.length < 2) return null;
   const d = FEATURE_DEFAULTS(units);
-  const closed = o.closed === true && (pts.length >= 3 || (pts.length === 2 && pts.every((p) => p.b)));   // two arcs make a circle
   // a bulge needs a segment with length after it (and none after the last vertex of an open line)
-  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; if (p.b && ((!closed && i === pts.length - 1) || !(segLen(p, q) > 1e-12))) delete p.b; });
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; if (p.b && ((o.closed !== true && i === pts.length - 1) || !(segLen(p, q) > 1e-12))) delete p.b; });
+  const closed = o.closed === true && (pts.length >= 3 || pts.some((p) => p.b));   // one arc and its chord also enclose an area
   return {
     id: /^f\d{1,16}$/.test(String(o.id)) ? String(o.id) : null,
     name: String(o.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) || t('toolbar.feature'),
     pts, closed,
     use: o.construction === true ? 'off' : USES.includes(o.use) ? o.use : d.use,   // 0.13 FX.800: a construction line is 'off' for every older build
+    ...(SHAPES.includes(o.shape) ? { shape: o.shape } : {}),   // 0.14 FX.958: drawn on the Drawing tab (older builds ignore it)
     ...(o.construction === true ? { construction: true, ...(o.was === 'eg' || o.was === 'design' ? { was: o.was } : {}) } : {}),
     daylight: o.daylight === true,
     ...(fin(o.stroke) && o.stroke >= 0 && o.stroke < 1e6 ? { stroke: o.stroke } : {}),   // 0.12 CV.5: stroking interval; absent = the default, 0 = off (older builds ignore it)
@@ -452,7 +455,7 @@ export const gradeLabel = (g) => (fin(g) ? (g >= 0 ? '+' : '') + (g * 100).toFix
 // ---- feature lines in a profile view (0.5 WL.20) ----
 const TAU = Math.PI * 2;
 /** Where plan segment a→b crosses one alignment element: [{ t (0…1 along the segment), sta }]. */
-function crossElement(e, a, b) {
+export function crossElement(e, a, b) {
   const out = [], dx = b.x - a.x, dy = b.y - a.y;
   if (e.type === 'line') {
     const ex = e.p1.x - e.p0.x, ey = e.p1.y - e.p0.y, den = dx * ey - dy * ex;
@@ -487,7 +490,7 @@ function arcFrac(A, th) {
   return Math.min(1, sw / S);
 }
 /** Where a feature line's ARC segment A crosses one alignment element: [{ t (0…1 along the arc), sta }] (0.6 WL.24). */
-function crossArcElement(e, A) {
+export function crossArcElement(e, A) {
   const out = [];
   if (e.type === 'line') {   // |p0 + w·d − C| = r
     const dx = e.p1.x - e.p0.x, dy = e.p1.y - e.p0.y, fx = e.p0.x - A.cx, fy = e.p0.y - A.cy;

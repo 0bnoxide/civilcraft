@@ -83,6 +83,52 @@ section('switching the existing ground');
   ok(q.state.surface.tin && q.extraList().length === 1 && q.extraBuilt(q.extraList()[0].id).surface.stats().points === 25, 'the points ground is kept as a TIN extra');
 }
 
+section('saved comparisons follow the surfaces when switching ground');
+{
+  const p = new Project(); p.state.units = 'm';
+  p.setTin('ground', A, (st) => { st.surface.name = 'Original'; });
+  const [b, c, d] = p.addExtraSurfaces('add', [{ name: 'Stripped', ...B }, { name: 'Other', ...C }, { name: 'Copy', ...A }]);
+  const pairs = [['eg', b, -8000], [b, 'eg', 8000], ['eg', c, -9000], [c, 'eg', 9000], [b, c, -4500], [c, b, 4500], [c, d, 9000]];
+  const ids = pairs.map(([base, comp], i) => p.addVolSurface('keep', { base, comp, name: 'Pair ' + i, method: i % 2 ? 'grid' : 'prism', cell: 2, shrink: 10, swell: 25, spots: true, show: i !== 0 }));
+  const before = structuredClone(p.volSurfaces()), steps = p.undoStack.length;
+  function check(q, original, stripped, stage) {
+    const ref = (key) => key === 'eg' ? original : key === b ? stripped : key;
+    const expected = before.map((v) => ({ ...v, base: ref(v.base), comp: ref(v.comp) }));
+    ok(JSON.stringify(q.volSurfaces()) === JSON.stringify(expected), stage + ': both references, order and options', q.volSurfaces());
+    ok(ids.every((id, i) => Math.abs(q.volResult(id)?.net - pairs[i][2]) < 1e-6), stage + ': signed volumes in both directions');
+  }
+  check(p, 'eg', b, 'before');
+  p.useExtraAsGround(b);
+  const a = p.extraList().find((m) => m.name === 'Original').id;
+  ok(p.undoStack.length === steps + 1, 'the switch and all saved comparisons share one step');
+  check(p, a, 'eg', 'after');
+  p.undo(); check(p, 'eg', b, 'undo');
+  p.redo(); check(p, a, 'eg', 'redo');
+  check(Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project, a, 'eg', 'reopen');
+
+  const q = new Project();
+  const [x, y] = q.addExtraSurfaces('add', [{ name: 'A', ...A }, { name: 'B', ...B }]);
+  const id = q.addVolSurface('keep', { base: x, comp: y });
+  const missing = q.addVolSurface('keep', { base: 'eg', comp: x });
+  q.useExtraAsGround(x);
+  ok(q.volSurfaces()[0].base === 'eg' && Math.abs(q.volResult(id).net + 8000) < 1e-6, 'two extras stay comparable when there was no ground');
+  ok(Project.fromJSON(q.toJSON()).project.volResult(missing)?.why === 'nosurface', 'a missing ground stays unresolved instead of comparing a surface with itself');
+}
+
+section('a ground edit belongs to the demoted surface');
+{
+  const p = new Project(), a = grid(0, 0, 1, 0, 0);
+  p.setTin('ground', a, (s) => { s.surface.edits = [{ k: 'tri', pts: a.faces[0].map((i) => a.pts[i]) }]; });
+  const [b, c] = p.addExtraSurfaces('add', [{ name: 'B', ...grid(0, 0, 1, 1, 0) }, { name: 'C', ...grid(0, 0, 1, 2, 0) }]);
+  const volumes = ['eg', b].map((base) => p.addVolSurface('keep', { base, comp: c }));
+  const check = (q, stage) => ok(volumes.every((id) => Math.abs(q.volResult(id)?.net - 100) < 1e-6), stage + ': edited half and untouched whole each give 100 fill');
+  check(p, 'before');
+  p.useExtraAsGround(b); check(p, 'after');
+  p.undo(); check(p, 'undo');
+  p.redo(); check(p, 'redo');
+  check(Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project, 'reopen');
+}
+
 section('limits and untrusted files');
 {
   const many = Array.from({ length: XS.MAX_EXTRA + 6 }, (_, i) => ({ id: 'sf' + (i + 1), name: 'S' + i, tin: { pts: C.pts, faces: C.faces } }));
@@ -148,7 +194,7 @@ section('IFC: export the extra surfaces, import them back');
     ok(r.surfaces.find((s) => s.name === 'Proposed stockpile').kind === 'terrain', schema + ': an extra named "Proposed…" still reads as a terrain surface');
     const q = new Project(); q.state.units = 'm';
     const res = RD.applyIfcImport(q, r, { eg: r.surfaces.findIndex((s) => s.kind === 'eg'), refs: true, file: 'x.ifc' });
-    ok(res.kept === 2 && q.extraList().length === 2 && q.undoStack.length === 1, schema + ': import keeps two extra surfaces in ONE undo step', { res, undo: q.undoStack.length });
+    ok(res.kept === 2 && res.extra === 2 && q.extraList().length === 2 && q.undoStack.length === 1, schema + ': import keeps two extra surfaces in ONE undo step', { res, undo: q.undoStack.length });
     ok(q.extraList().every((m) => m.from === 'ifc') && q.extraBuilt(q.extraList()[0].id).surface, schema + ': built and marked as from IFC');
     ok((q.ifcRefs || []).every((x) => x.cls !== 'surface'), schema + ': they are no longer reference-only');
     const re = Project.fromJSON(JSON.parse(JSON.stringify(q.toJSON()))).project;
@@ -166,6 +212,9 @@ section('IFC: export the extra surfaces, import them back');
   RD.applyIfcImport(q, r, { eg: -1, refs: false, file: 'y.ifc' });
   ok(q.state.surface.name === 'Mine' && q.extraList().length === 3, 'no ground chosen: the project\'s ground stays, all three come in as extras', q.extraList().map((m) => m.name));
   // refs off for surfaces: the old behaviour is still there
+  const q3 = new Project(); q3.state.units = 'm';
+  const refs = RD.applyIfcImport(q3, r, { eg: 0, refs: true, surfaces: false, file: 'z.ifc' });
+  ok(refs.extra === 0 && refs.kept === 0 && !q3.extraList().length && q3.ifcRefs.some((x) => x.cls === 'surface'), 'surfaces: false keeps the other surfaces as reference only');
   const q2 = new Project(); q2.state.units = 'm';
   const rr = RD.applyIfcImport(q2, r, { eg: 0, refs: true, keep: false, file: 'z.ifc' });
   ok(rr.kept === 0 && q2.extraList().length === 0 && q2.ifcRefs.some((x) => x.cls === 'surface'), 'keep: false keeps the other surfaces as reference only');

@@ -96,6 +96,8 @@ export function writeIfcAlignments(ctx) {
     return w.ent('IfcSegmentedReferenceCurve', { Segments: L(curve), SelfIntersect: '.F.', BaseCurve: grad });
   }
 
+  // A circular grade needs its radius. Keep the original three fields for ordinary PVIs.
+  const pviRow = (p) => [p.sta, p.z, p.L || 0, ...(p.R > 0 ? [p.R] : [])].map((v) => +(+v).toFixed(6));
   // ---- alignments
   const alOut = new Map();   // alignment id → { el (IfcAlignment / its stand-in), curve (basis curve, 4.3) }
   for (const a of model.alignments) {
@@ -104,10 +106,10 @@ export function writeIfcAlignments(ctx) {
     // i18n-ignore: IFC file data (pset values)
     const props = [['StartStation', a.start, 'len'], ['EndStation', a.end, 'len'], ['Length', a.length, 'len'], ['ProjectUnits', projectUnits, 'label'],
       ['PIs', a.pis.map((p) => [...[p.x, p.y, p.r || 0, p.ls1 || p.ls || 0, p.ls2 || p.ls || 0].map((v) => +(+v).toFixed(6)), ...(p.tr || p.cant ? [p.tr || '', +(+(p.cant || 0)).toFixed(3)] : [])].join(',')).join(';'), 'text'],   // + transition kind and cant (mm): 71.26 / B
-      ['PVIs', a.pvis.map((p) => [p.sta, p.z, p.L || 0].map((v) => +(+v).toFixed(6)).join(',')).join(';'), 'text'],
+      ['PVIs', a.pvis.map((p) => pviRow(p).join(',')).join(';'), 'text'],
       ['CurveCount', a.h.filter((s) => s.type !== 'LINE').length, 'int'], ...designProps(a.design), ['RailSettings', a.rail ? JSON.stringify(a.rail) : null, 'text'],
       // Slice 4: the design profile's name and the alignment's other design profiles (name and PVI table each), so every schema keeps them
-      ['ProfileName', a.pvis.length >= 2 ? a.profName : null, 'label'], ['MoreProfiles', a.more?.length ? JSON.stringify(a.more.map((m) => ({ name: m.name, pvis: m.pvis.map((p) => [p.sta, p.z, p.L || 0].map((v) => +(+v).toFixed(6))) }))) : null, 'text']];
+      ['ProfileName', a.pvis.length >= 2 ? a.profName : null, 'label'], ['MoreProfiles', a.more?.length ? JSON.stringify(a.more.map((m) => ({ name: m.name, pvis: m.pvis.map(pviRow) }))) : null, 'text']];
     if (!X4) {
       // IFC4 / IFC2x3: an element with the 3D centreline as a polyline (and the PI / PVI tables in its pset)
       const p3 = a.poly.filter((q) => fin(q.z)), reps = [];
@@ -278,7 +280,7 @@ function scaled(a, k) {
   return {
     ...a, start: a.start * k, end: a.end * k, length: a.length * k,
     h: a.h.map((s) => sc(s, ['x', 'y', 'r0', 'r1', 'len', 'sta', 'Lp'])), v: a.v ? a.v.map((s) => sc(s, ['sta', 'len', 'z0'])).map((s) => ({ ...s, g0: s.g0, g1: s.g1 })) : null,
-    pis: (a.pis || []).map((p) => sc(p, ['x', 'y', 'r', 'ls1', 'ls2'])), pvis: (a.pvis || []).map((p) => sc(p, ['sta', 'z', 'L'])),
+    pis: (a.pis || []).map((p) => sc(p, ['x', 'y', 'r', 'ls1', 'ls2'])), pvis: (a.pvis || []).map((p) => sc(p, ['sta', 'z', 'L', 'R'])),
     poly: (a.poly || []).map((q) => sc(q, ['x', 'y', 'z', 'sta'])), superEvents: (a.superEvents || []).map((e) => sc(e, ['sta'])),
     cant: a.cant ? { ...a.cant, segments: a.cant.segments.map((q) => sc(q, ['start', 'length'])), curves: (a.cant.curves || []).map((q) => sc(q, ['sc', 'cs'])) } : null,
   };

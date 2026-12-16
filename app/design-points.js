@@ -46,34 +46,52 @@ export function cleanRange(o) {
 }
 
 const whole = /^[0-9]{1,15}$/;
-/** The highest whole-number name in the table; with a range, also the highest inside it and the highest outside it. One pass, kept for this version of the table. */
+/** Keep one exact-name index per table version, independent of the size or number of ranges. */
 const SCAN = new WeakMap();
-function scan(table, range) {
-  const key = range ? range.from + ':' + (range.to ?? '') : '';
+function scan(table, range, count) {
   let c = SCAN.get(table);
-  if (!c || c.version !== table.version) SCAN.set(table, (c = { version: table.version, max: null, by: new Map() }));
-  if (c.max === null) { let m = 0; for (const n of table.names()) if (whole.test(n)) { const v = Number(n); if (v > m) m = v; } c.max = m; }
-  if (range && !c.by.has(key)) {
+  if (c && c.version !== table.version) c = null;
+  const key = range ? range.from + ':' + (range.to ?? '') : '';
+  if (c?.key !== key) {
     let top = -1, out = 0;
-    for (const n of table.names()) if (whole.test(n)) { const v = Number(n); if (v >= range.from && (range.to === null || v <= range.to)) { if (v > top) top = v; } else if (v > out) out = v; }
-    c.by.set(key, { top, out });
+    for (const n of c?.names || table.names()) if (whole.test(n)) {
+      const v = Number(n);
+      if (range && v >= range.from && (range.to === null || v <= range.to)) top = Math.max(top, v);
+      else out = Math.max(out, v);
+    }
+    c = { version: table.version, key, top, out, gap: range?.from, names: c?.names };
+    SCAN.set(table, c);
   }
-  return range ? { max: c.max, ...c.by.get(key) } : { max: c.max, top: -1, out: c.max };
+  // A single placement above the maximum needs only one lookup. Batches and wraps can need many.
+  if (count > 1 || (range && range.to === c.top)) c.names ??= table.nameSet?.() ?? new Set(table.names());
+  return c;
 }
-const taken = (table, n) => table.indexOfName(String(n)) >= 0;
+
+function taken(table, name) {
+  const c = SCAN.get(table);
+  return c?.names && c.version === table.version ? c.names.has(name) : table.indexOfName(name) >= 0;
+}
 
 export function nextNumber(table, { range = null } = {}) {
+  return designNumbers(table, range).next().value;
+}
+
+/** Offer each number once: above the highest in range, then gaps below, then the survey sequence. */
+export function* designNumbers(table, range, count = 1) {
   const T = table && typeof table.indexOfName === 'function' ? table : { names: function* () { for (const p of table || []) yield p.n; }, indexOfName: (n) => (table || []).findIndex((p) => p.n === n), version: 0 };
-  const R = cleanRange(range), s = scan(T, R);
+  const R = cleanRange(range), s = scan(T, R, count);
   if (R) {
-    let v = s.top >= 0 ? s.top + 1 : R.from;
-    while (taken(T, v) && (R.to === null || v <= R.to)) v++;
-    if (R.to === null || v <= R.to) return { n: String(v), inRange: true };
-    for (v = R.from; v <= R.to; v++) if (!taken(T, v)) return { n: String(v), inRange: true };   // the end was reached: a free number lower down
+    const first = s.top >= 0 ? s.top + 1 : R.from;
+    for (let v = first; R.to === null || v <= R.to; v++) if (!taken(T, String(v))) yield { n: String(v), inRange: true };
+    // Remember only the occupied prefix. A preview must leave the first gap available.
+    while (s.gap < first && taken(T, String(s.gap))) s.gap++;
+    for (let v = s.gap; v < first; v++) if (!taken(T, String(v))) yield { n: String(v), inRange: true };
   }
-  let v = s.out + 1;   // the survey rule, counting only numbers outside the design range
-  while (taken(T, v)) v++;
-  return { n: String(v), inRange: !R };
+  for (let v = s.out + 1; ; v++) {
+    // The whole range is now taken, including numbers reserved by this batch.
+    if (R && v >= R.from && v <= R.to) v = R.to + 1;
+    if (!taken(T, String(v))) yield { n: String(v), inRange: !R };
+  }
 }
 
 export function checkDesignPoint(table, spec = {}, range = null) {
@@ -90,7 +108,7 @@ export function checkDesignPoint(table, spec = {}, range = null) {
   let n = String(spec.n ?? '').replace(CTRL, '').trim();
   if (!n) n = nextNumber(table, { range }).n;
   else if (n.length > 40) errors.n = t('pt.edit.n.long');
-  else if (table.indexOfName(n) >= 0) errors.n = t('pt.edit.n.taken', { n });
+  else if (taken(table, n)) errors.n = t('pt.edit.n.taken', { n });
   if (Object.keys(errors).length) return { ok: false, errors, message: Object.values(errors)[0] };
   return { ok: true, point: { n, x, y, z, d, blk: designBlk() }, errors: {}, message: '' };
 }

@@ -255,7 +255,7 @@ export function menubar(E) {
     const menus = el('div', { className: 'vw-menus', role: 'menubar', 'aria-label': T('shell.ws.vector.menubar') });
     const title = el('span', { className: 'vw-title' });
     const sh = (sel, cls, label) => el('button', { type: 'button', className: 'ws-shell-btn', 'data-ws-shell': sel, 'aria-label': label, title: label }, blockIcon({ bi: cls, block: 'menubar' }));
-    const right = o.shell === false ? null : el('div', { className: 'vw-right' }, sh('[data-help-open]', 'bi-question-circle', word('shell.ws.help', 'Help')), sh('[data-settings-open]', 'bi-gear', word('shell.ws.settings', 'Settings')));
+    const right = o.shell === false ? null : el('div', { className: 'vw-right' }, sh('[data-ws-report]', 'bi-bug', word('shell.about.report', 'Report a problem')), sh('[data-help-open]', 'bi-question-circle', word('shell.ws.help', 'Help')), sh('[data-settings-open]', 'bi-gear', word('shell.ws.settings', 'Settings')));
     const bar = el('nav', { className: 'vw-menubar ws-block', 'data-ws-blk': 'menubar', 'aria-label': T('shell.ws.vector.menubar') }, menus, title, right);
     host.append(bar);
     const part = { el: bar, menus, title, sig: null, checked: 0, o };
@@ -284,7 +284,11 @@ export function menubar(E) {
     if (!I()) { part.ready = () => { if (part.el.isConnected) { build(part, true); E.soon(); } }; window.addEventListener('cc-input-ready', part.ready, { once: true }); }   // the registry boots after some layouts mount
     return part;
   }
-  function refresh(part, s) { build(part); part.title.textContent = (s.name || '') + (s.dirty ? ' *' : ''); }
+  function refresh(part, s) {
+    build(part);
+    let node = null; try { const n = !part.el.closest('.blk-tb-dock') && typeof E.A.titleNode === 'function' ? E.A.titleNode(s) : null; node = n && n.nodeType === 1 ? n : null; } catch (e) { node = null; }   // the adapter draws its own title place (SuperCad Studio: project > file > app) or hands null; inside the title bar block's dock this title is hidden and the block's label holds the node (one node, one place)
+    if (node) { if (part.title.firstChild !== node || part.title.childNodes.length !== 1) part.title.replaceChildren(node); } else part.title.textContent = (s.name || '') + (s.dirty ? ' *' : '');
+  }
   function destroy(part) { close(); document.removeEventListener('pointerdown', part.away, true); if (part.ready) window.removeEventListener('cc-input-ready', part.ready); window.removeEventListener('keydown', part.esc, true); }
   return { mount, refresh, destroy, close };
 }

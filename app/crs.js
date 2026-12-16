@@ -254,6 +254,18 @@ function probePoints(def, geographic) {
   return [[lon0, lat], [lon0 + 0.5, lat + 0.5], [lon0 - 0.5, lat + 0.25]];
 }
 
+/** LandXML <CoordinateSystem> (landxml.js coordinateSystem) → { crs, why }: the EPSG code from the catalog, else the WKT
+ *  through crsFromPrj, else a catalog system of exactly that name; crs null with the reason when none fits. */
+export function crsFromLandXml(cs) {
+  if (!cs) return { crs: null, why: t('gread.lx.none') };
+  if (cs.epsgCode) { const e = byCode(cs.epsgCode); if (e) return { crs: crsFromEntry(e), why: '' }; }
+  if (cs.ogcWktCode) { try { return { crs: crsFromPrj(cs.ogcWktCode).crs, why: '' }; } catch { /* next */ } }
+  if (cs.name) { const e = search(cs.name, { limit: 5 }).find((x) => x.name.toLowerCase() === cs.name.toLowerCase()); if (e) return { crs: crsFromEntry(e), why: '' }; }
+  return { crs: null, why: cs.epsgCode ? t('gread.lx.epsg', { code: cs.epsgCode }) : t('gread.lx.name', { name: cs.name || t('gread.lx.noname') }) };
+}
+
+export const sameGridCrs = (a, b) => a.code && b.code ? a.code === b.code : a.proj4 === b.proj4;
+
 export function crsProblem(crs, projectUnits = 'ft') {
   if (!crs) return null;
   if (!crs.proj4) return t('crs.p.nodef');

@@ -58,6 +58,25 @@ export function cleanAreaGrid(g) {
   return out;
 }
 
+/** 0.15 FX.1070 (untrusted): one clip boundary. `loose` = a draft or a pending copy: the shape may be missing (not chosen yet). null = not a clip. */
+export function cleanClipLoose(c, loose = true) {
+  if (!c || typeof c !== 'object' || !/^cl\d+$/.test(String(c.id))) return null;
+  const shape = c.shape && ['feature', 'parcel', 'pad', 'group'].includes(c.shape.kind) && okId(c.shape.id) ? { kind: c.shape.kind, id: c.shape.id } : null;
+  if (!shape && !loose) return null;
+  const targets = Array.isArray(c.targets) ? [...new Set(c.targets.filter(okId))].slice(0, 200) : null;
+  const grid = cleanAreaGrid(c.grid);
+  return { id: c.id, name: String(c.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) || c.id, ...(shape ? { shape } : {}), mode: c.mode === 'in' ? 'in' : c.mode === 'ground' ? 'ground' : 'out', targets: targets && targets.length ? targets : null, ...(grid ? { grid } : {}) };
+}
+/** 0.15 FX.1070 (untrusted): the clip boundaries that are not applied yet (the file's own key, never read by an older build). */
+export function cleanMergeDrafts(list, taken = []) {
+  const seen = new Set(taken), out = [];
+  for (const c of Array.isArray(list) ? list.slice(0, MAX_CLIPS) : []) {
+    const k = cleanClipLoose(c, true);
+    if (!k || seen.has(k.id)) continue;
+    seen.add(k.id); out.push({ ...k, draft: true });
+  }
+  return out;
+}
 export function cleanMerge(obj) {
   if (!obj || typeof obj !== 'object') return null;
   const order = {};
@@ -65,11 +84,11 @@ export function cleanMerge(obj) {
   const clips = [];
   const seen = new Set();
   for (const c of Array.isArray(obj.clips) ? obj.clips.slice(0, MAX_CLIPS) : []) {
-    if (!c || typeof c !== 'object' || !/^cl\d+$/.test(String(c.id)) || seen.has(c.id)) continue;
-    if (!c.shape || !['feature', 'parcel', 'pad', 'group'].includes(c.shape.kind) || !okId(c.shape.id)) continue;
-    seen.add(c.id);
-    const targets = Array.isArray(c.targets) ? [...new Set(c.targets.filter(okId))].slice(0, 200) : null;
-    clips.push({ id: c.id, name: String(c.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) || c.id, shape: { kind: c.shape.kind, id: c.shape.id }, mode: c.mode === 'in' ? 'in' : c.mode === 'ground' ? 'ground' : 'out', targets: targets && targets.length ? targets : null, ...(cleanAreaGrid(c.grid) ? { grid: cleanAreaGrid(c.grid) } : {}) });
+    const k = cleanClipLoose(c, false);
+    if (!k || seen.has(k.id)) continue;
+    seen.add(k.id);
+    if (c.pend) { const q = cleanClipLoose({ ...c.pend, id: k.id }, true); if (q) { delete q.id; k.pend = q; } }   // 0.15 FX.1070: pending changes
+    clips.push(k);
   }
   return Object.keys(order).length || clips.length ? { order, clips } : null;
 }
@@ -90,11 +109,12 @@ export function sortItems(items, merge) {
   return [...body, ...tail];
 }
 
-export function clipsFor(merge, id, shapeOf) {
+export function clipsFor(merge, id, shapeOf, alsoIds = []) {   // 0.13 FX.845: alsoIds = the feature groups a line belongs to (a clip of the group cuts its lines too)
   const keep = [], out = [], ids = [];
+  const mine = [id, ...alsoIds];
   for (const c of merge?.clips || []) {
     if (c.mode === 'ground') continue;   // 0.13 D9.6: only a ground method, no cut
-    if (c.targets && !c.targets.includes(id)) continue;
+    if (c.targets && !mine.some((x) => c.targets.includes(x))) continue;
     if (c.shape.kind !== 'parcel' && c.shape.id === id) continue;   // never by its own outline
     const s = dedupe(shapeOf(c.shape) || []);
     if (s.length < 3 || !(Math.abs(polyArea(s)) > 1e-9)) continue;
@@ -368,4 +388,16 @@ export function visibleRuns(pts, closed, { own = null, later = [] } = {}) {
     return !lat.some((r) => pointInPoly(x, y, r) && !nearRing({ x, y }, r, 1e-6));
   };
   return splitRuns(line, rings, keep);
+}
+
+/** 0.13 FX.845: an open design line's breaklines cut by a clip (the runs inside every "keep" shape and outside every "cut" shape stay). */
+export function clipBreaklines(pt, clip) {
+  const bl = [];
+  for (const b of pt.breaklines || []) {
+    let runs = [b.pts];
+    for (const r of clip.keep) runs = runs.flatMap((rn) => visibleRuns(rn, false, { own: [r], later: [] }));
+    runs = runs.flatMap((rn) => visibleRuns(rn, false, { own: null, later: clip.out }));
+    for (const rn of runs) if (rn.length >= 2) bl.push({ ...b, pts: rn });
+  }
+  return { breaklines: bl, info: { ...(pt.info || {}), clip: { by: clip.ids } } };
 }

@@ -64,7 +64,7 @@ export function filterPoints(points, a) {
 /** The project as LandXML, as Export › LandXML writes it (civilcraft.js exportLandXml): points, the existing ground and the
  *  graded surface, alignments with their ground and design profiles, feature lines, the pipe network. */
 export function landXmlOf(project, { date } = {}) {
-  return projectLandXml(project, { date }).xml.string();
+  return projectLandXml(project, { date: date ?? undefined }).xml.string();
 }
 
 const PATH = { type: 'string', minLength: 1, maxLength: 4096, description: 'Studio: a file inside the folders the person allowed (Settings › CivilCraft › Assistants › Folders); without it the file downloads as the button would.' };
@@ -257,11 +257,11 @@ function moreTools(app, P, findAl) {
     },
     {
       name: 'landxml_export', group: 'export', title: 'Export LandXML',
-      description: 'The site as LandXML 1.2 (points, existing and graded surfaces, alignments with ground and design profiles, feature lines, the pipe network), as Export › LandXML writes it.',
+      description: 'The site as LandXML 1.2 (points, existing ground, graded and saved extra surfaces, alignments with ground and named design profiles, feature lines, the pipe network), as Export › LandXML writes it.',
       inputSchema: { type: 'object', properties: { path: PATH, overwrite: { description: 'true replaces an existing file at the path (default false: an existing file is never overwritten).', type: 'boolean', default: false } }, additionalProperties: false },
       run: async (a) => {
         const p = P();
-        if (!p.points.length && !p.eg().surface && !p.state.alignments.length && !(p.state.features || []).length) throw new Error('The site has nothing to export yet.');
+        if (!p.points.length && !p.eg().surface && !p.state.alignments.length && !(p.state.features || []).length && !p.extraList().length) throw new Error('The site has nothing to export yet.');
         if (a.path && !/\.xml$/i.test(a.path)) throw new Error('LandXML is written to a .xml file.');
         const { xml, warning } = projectLandXml(p);
         const bytes = new TextEncoder().encode(xml.string());

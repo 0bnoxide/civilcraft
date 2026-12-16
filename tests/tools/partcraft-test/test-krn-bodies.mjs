@@ -172,6 +172,16 @@ export async function runKrnBodiesTests({ ok, section, skip = (m) => console.log
       Object.assign(m, { mode: 'rotate', axis: { kind: 'fixed', o: [60, 0, 0], d: [0, 1, 0] }, angle: 90 });
       r = await xb(part);
       ok(allOk(r) && nearV(boxOf(body(r, Bx.id)), [60, 10, -80, 90, 40, 0], 1e-6) && rel(body(r, Bx.id).volume, 72000), 'rotate 90° about the line x 60, z 0 (+Y): [60,90]x[10,40]x[-80,0], volume unchanged');
+      // 0.14 MW.328: the same turn about the line through two points ((60,0,0) and (60,5,0): along +Y), and it survives save and load
+      Object.assign(m, { axis: { kind: 'world', axis: 'y' }, byPoints: true, from: { kind: 'fixed', p: [60, 0, 0] }, to: { kind: 'fixed', p: [60, 5, 0] } });
+      r = await xb(part);
+      ok(allOk(r) && nearV(boxOf(body(r, Bx.id)), [60, 10, -80, 90, 40, 0], 1e-6), 'rotate 90° about the line through two points: the same box as the axis form (' + why(r) + ')');
+      const back328 = P.readPart(P.toJSON(part)), m328 = back328.features.find((f) => f.id === m.id);
+      ok(m328.byPoints === true, 'byPoints is saved and read back');
+      r = await xb(back328);
+      ok(allOk(r) && nearV(boxOf(body(r, Bx.id)), [60, 10, -80, 90, 40, 0], 1e-6), 'save and load: the body is where it was left');
+      delete m.byPoints; Object.assign(m, { from: null, to: null });
+      ok(!('byPoints' in JSON.parse(P.toJSON(part)).features.find((f) => f.id === m.id)), 'a step that does not use it writes no byPoints (older builds read the file unchanged)');
       // the same axis taken from B's own edge (x 60, z 0, along y)
       const eB = (await xb({ ...part, rollback: P.indexOf(part, m.id) })).edges.find((x) => x.type === 'line' && near(x.a[0], 60) && near(x.b[0], 60) && near(x.a[2], 0) && near(x.b[2], 0));
       Object.assign(m, { axis: null, edge: B.edgeRef(eB) });
@@ -194,6 +204,9 @@ export async function runKrnBodiesTests({ ok, section, skip = (m) => console.log
       m.planes = [m.planes[0]]; r = await xb(part);
       ok(r.results.get(m.id).status === 'error' && /Pick the face/.test(r.results.get(m.id).message), 'align with one plane asks for the other');
     }
+
+    // ======================================================================================
+    await (await import('./mw183-cases.mjs')).runFrameCases({ ok, section, build: xb, S, P, BD, B, label: '(Exact Solids)' });   // 0.14 MW.183
 
     // ======================================================================================
     section('krn bodies: Scale body');
@@ -381,9 +394,27 @@ export async function runKrnBodiesTests({ ok, section, skip = (m) => console.log
       pp.orient = 'fixed'; r = await xb(part);
       ok(allOk(r) && pids.every((id, i) => nearV(centre(body(r, id)), [50 * Math.cos(i * PI / 6), 50 * Math.sin(i * PI / 6), 5], 1e-6) && near(body(r, id).bbox.max[0] - body(r, id).bbox.min[0], 10, 1e-6)), 'fixed orientation: the same centres, every copy square to the axes');
       ok(rel(r.stats.volume, 4000), 'four boxes: 4000');
+      pp.skip = [2]; r = await xb(part);   // 0.14 MW.540: bodies of a Path pattern, copy 2 left out
+      ok(allOk(r) && r.bodies.length === 3 && body(r, pids[1]) && !body(r, pids[2]) && body(r, pids[3]) && nearV(centre(body(r, pids[3])), [0, 50, 5], 1e-6), 'MW.540 bodies along the arc, copy 2 skipped: 3 bodies, copy 3 still at (0, 50)');
+      delete pp.skip;
       Object.assign(pp, { spacing: 'distance', d: 10 * PI, count: 3, orient: 'path' });
       r = await xb(part);
       ok(allOk(r) && [0, 1, 2].every((i) => nearV(centre(body(r, pids[i])), [50 * Math.cos(i * PI / 5), 50 * Math.sin(i * PI / 5), 5], 1e-6)), 'set distance 10π along r 50: copies every 36°');
+    // 0.14 MW.544 over a length: arc r 50 is 25π = 78.5398 long; length 40, 5 copies: step 10, copies at arc 0, 10, 20, 30, 40 = angle s/50 rad
+    Object.assign(pp, { spacing: 'length', d: 40, count: 5, orient: 'path' });
+    const pids5 = [pids[0], ...[1, 2, 3, 4].map((i) => `${pids[0]}@${pp.id}#${i}`)];
+    r = await xb(part);
+    ok(allOk(r) && [0, 1, 2, 3, 4].every((i) => nearV(centre(body(r, pids5[i])), [50 * Math.cos(10 * i / 50), 50 * Math.sin(10 * i / 50), 5], 1e-6)), 'over a length 40, 5 copies: centres at arc 0, 10, 20, 30, 40 (angle s/50)');
+    ok(near(Math.hypot(...[0, 1].map((k) => centre(body(r, pids5[4]))[k] - centre(body(r, pids5[0]))[k])), 100 * Math.sin(40 / 100), 1e-6), 'the last copy is a chord of 100 sin(0.4) from the first (arc 40 on r 50)');
+    pp.d = 100; r = await xb(part);
+    ok(r.results.get(pp.id).status === 'error' && /A length of 100 mm is longer than the path, which is 78\.5398/.test(r.results.get(pp.id).message) && /78\.5398/.test(r.results.get(pp.id).message), `a length of 100 on a path of 78.5398: "${r.results.get(pp.id).message}"`);
+    pp.d = 25 * PI; pp.count = 1; r = await xb(part);
+    ok(r.results.get(pp.id).status === 'error' && /Count of 2 or more/.test(r.results.get(pp.id).message), 'a length with Count 1 is refused in words');
+    pp.count = 4; pp.spacing = 'distance'; pp.d = 10 * PI; r = await xb(part);
+    ok(P.fileVersion(part) <= 44, 'a set distance does not raise the file version');
+    pp.spacing = 'length'; pp.d = 40; pp.count = 5;
+    ok(P.fileVersion(part) === 45 && JSON.parse(P.toJSON(part)).version === 45 && P.readPart(P.toJSON(part)).features.find((f) => f.id === pp.id).spacing === 'length', 'a part using a length says file version 45 and reads back');
+    Object.assign(pp, { spacing: 'distance', d: 10 * PI, count: 3 });
       pp.count = 4; r = await xb(part);
       ok(r.results.get(pp.id).status === 'error' && /need .* of path/.test(r.results.get(pp.id).message), `too many copies for the path: "${r.results.get(pp.id).message}"`);
     }
@@ -415,6 +446,31 @@ export async function runKrnBodiesTests({ ok, section, skip = (m) => console.log
       const angles = walls.map((f) => Math.atan2(f.axis.o[1], f.axis.o[0]) * 180 / PI).map((a) => Math.round(((a % 360) + 360) % 360 * 1e5) / 1e5).sort((a, b) => a - b);
       ok(walls.length === 6 && angles.every((a, i) => near(a, i * 60, 1e-4)), `the six boss walls on the r 40 circle every 60° (${angles.join(', ')})`);
       ok(r.faces.some((f) => f.name && f.name.includes(`@${pp.id}#5`)), 'copy faces are named …@' + pp.id + '#i');
+    }
+    {
+      // 0.14 MW.540: the same pattern with copies 2 and 4 skipped: 4 bosses (the original, 1, 3, 5) = 57600 + 4 * 45π; the walls keep their copy numbers
+      const part = P.newPart();
+      const s0 = sketchOn(part, front, (sk) => S.addRect(sk, [-60, -60], [60, 60]));
+      P.addFeature(part, 'extrude', { sketch: s0.id, depth: 4 });
+      const s1 = sketchOn(part, { kind: 'fixed', o: [0, 0, 4], n: [0, 0, 1] }, (sk) => S.addCircle(sk, [40, 0], 3));
+      const boss = P.addFeature(part, 'extrude', { sketch: s1.id, depth: 5 });
+      const s2 = sketchOn(part, front, (sk) => S.addCircle(sk, [0, 0], 40));
+      const pp = P.addFeature(part, 'pathpattern', { seeds: [boss.id], path: [{ sketch: s2.id }], count: 6, skip: [2, 4] });
+      const r = await xb(part);
+      ok(allOk(r) && rel(r.stats.volume, 120 * 120 * 4 + 4 * PI * 9 * 5, 1e-9), `MW.540 path pattern, copies 2 and 4 skipped: 4 bosses, 57600 + 180π (${r.stats.volume.toFixed(6)}; ${why(r) || 'built'})`);
+      const names = r.faces.map((f) => f.name || '').join('|');
+      ok(names.includes(`@${pp.id}#1`) && names.includes(`@${pp.id}#3`) && names.includes(`@${pp.id}#5`) && !names.includes(`@${pp.id}#2`) && !names.includes(`@${pp.id}#4`), 'copies 1, 3, 5 are named, 2 and 4 are not made');
+      const walls = r.faces.filter((f) => f.type === 'cylinder' && near(f.r, 3));
+      const angles = walls.map((f) => Math.atan2(f.axis.o[1], f.axis.o[0]) * 180 / PI).map((a) => Math.round(((a % 360) + 360) % 360 * 1e5) / 1e5).sort((a, b) => a - b);
+      ok(walls.length === 4 && [0, 60, 180, 300].every((a, i) => near(angles[i], a, 1e-4)), `the four boss walls stay at 0, 60, 180, 300 degrees (${angles.join(', ')})`);
+      ok(P.fileVersion(part) === 47 && P.VERSION >= 47, 'a Path pattern with a skip list says file version 47');
+      delete pp.skip; ok(P.fileVersion(part) < 47, 'without the list the version falls back');
+      pp.skip = [1, 3];
+      const back = P.readPart(P.toJSON(part));
+      ok(JSON.stringify(back.features.find((f) => f.type === 'pathpattern').skip) === '[1,3]' && JSON.parse(P.toJSON(part)).version === 47, 'the skip list survives save and open, file version 47');
+      const raw = JSON.parse(P.toJSON(part)); raw.features.find((f) => f.type === 'pathpattern').skip = [0, 'x'];
+      let refused = false; try { P.readPart(JSON.stringify(raw)); } catch (e) { refused = true; }
+      ok(refused, 'a damaged skip list on a Path pattern is refused, not dropped');
     }
 
     // ======================================================================================
@@ -449,6 +505,32 @@ export async function runKrnBodiesTests({ ok, section, skip = (m) => console.log
       ({ part } = bracket((sk) => { const a = S.addLine(sk, [10, 60], [40, 40]); S.addLine(sk, a.p2, [60, 10]); }, { flip: false }));
       r = await xb(part);
       ok(allOk(r) && rel(r.stats.volume, 76000 + 1500 * 4, 1e-9), `a bent chain fills its polygon: 76000 + 1500 x 4 (${r.stats.volume.toFixed(6)}; ${why(r) || 'built'})`);
+      // 0.14 MW.384: an arc about (75, 75) from (5, 60) to (60, 5) (it ends inside the walls and cuts their faces at (10, 45) and (45, 10)):
+      // the rib is the corner triangle 35 x 35 / 2 = 612.5 less the circular segment its chord (49.497 long) cuts off toward the corner
+      {
+        const cc = [75, 75], R = Math.hypot(70, 15), chord = Math.hypot(35, 35), th = 2 * Math.asin(chord / 2 / R), seg = R * R / 2 * (th - Math.sin(th)), area = 612.5 - seg;
+        ({ part, rb } = bracket((sk) => { S.addArc(sk, cc, [5, 60], [60, 5]); }, { flip: false }));
+        r = await xb(part);
+        ok(allOk(r) && rel(r.stats.volume, 76000 + area * 4, 1e-7), `an arc through both walls: 76000 + (612.5 - ${seg.toFixed(4)}) x 4 = ${(76000 + area * 4).toFixed(6)} (${r.stats.volume.toFixed(6)}; ${why(r) || 'built'})`);
+        ok(allOk(r) && r.faces.some((f) => f.name.startsWith(rb.id + '.rib:')), 'the arc rib has faces <id>.rib:<n>');
+        ({ part } = bracket((sk) => { S.addArc(sk, cc, [5, 60], [60, 5]); }, { flip: false, side: 'front', t: 6 }));
+        r = await xb(part);
+        ok(allOk(r) && rel(r.stats.volume, 76000 + area * 6, 1e-7), `thickness 6 in front: 76000 + area x 6 (${r.stats.volume.toFixed(6)})`);
+        // line + arc + line as one chain (the arc joins at its ends): the two lines carry on into the walls
+        ({ part } = bracket((sk) => { S.addArc(sk, cc, [5, 60], [60, 5]); }, { flip: true }));
+        r = await xb(part);
+        ok(!allOk(r) && /never meets the body/.test(why(r)), 'Flip on the arc rib: the other side never meets the body, refused');
+        ({ part } = bracket((sk) => { S.addArc(sk, [35, 35], [10, 35], [60, 35]); }, {}));
+        r = await xb(part);
+        ok(!allOk(r) && /turns back/.test(why(r)), `a half circle turns back across its chord: refused ("${why(r).slice(0, 70)}")`);
+        ({ part } = bracket((sk) => { S.addSpline(sk, [[10, 60], [30, 25], [60, 10]]); }, {}));
+        r = await xb(part);
+        ok(!allOk(r) && /spline/.test(why(r)), `a spline is named as not built: "${why(r).slice(0, 80)}"`);
+        // an arc and a separate line that do not meet: not one chain
+        ({ part } = bracket((sk) => { S.addArc(sk, cc, [5, 60], [60, 5]); S.addLine(sk, [80, 80], [90, 90]); }, {}));
+        r = await xb(part);
+        ok(!allOk(r) && /one open chain/.test(why(r)), 'an arc and a stray line are not one chain: refused');
+      }
       ({ part } = bracket((sk) => { S.addCircle(sk, [30, 30], 5); }, {}));
       r = await xb(part);
       ok(!allOk(r) && /one open chain of lines/.test(why(r)), `a sketch that is not an open chain of lines is refused: "${why(r).slice(0, 80)}"`);
@@ -608,10 +690,19 @@ export async function runKrnBodiesTests({ ok, section, skip = (m) => console.log
       r = await xb(part);
       const want = 23232 + 18 * (Math.PI / 4 * (22 * 22 - 18 * 18) + 4 * 48 + 4 * 28);
       ok(allOk(r) && rel(r.stats.volume, want, 1e-9), `an arc (r 20, a quarter turn) carried on by tangent lines to the walls: 23232 + 18 (pi/4 (22² - 18²) + 4·48 + 4·28) = ${want.toFixed(6)} (${r.stats.volume.toFixed(6)}; ${why(r) || 'built'})`);
+      // 0.14 MW.384: a circle is a closed thin wall: a ring of r 10, 4 thick (r 8 to 12), up to the rim: 18 high
       ({ part, wb } = tray((sk) => { S.addCircle(sk, [50, 30], 10); }));
+      r = await xb(part);
+      ok(allOk(r) && rel(r.stats.volume, 23232 + 18 * Math.PI * (144 - 64), 1e-8), `a circle on the floor: a ring wall 23232 + 18 pi (12² - 8²) = ${(23232 + 18 * Math.PI * 80).toFixed(6)} (${r.stats.volume.toFixed(6)}; ${why(r) || 'built'})`);
+      wb.side = 'right'; r = await xb(part);
+      ok(allOk(r) && rel(r.stats.volume, 23232 + 18 * Math.PI * (196 - 100), 1e-8), `thickness to the outside: r 10 to 14 (${r.stats.volume.toFixed(6)})`);
+      wb.side = 'mid'; wb.t = 30; r = await xb(part);
+      ok(!allOk(r) && /radius/.test(why(r)) && /10/.test(why(r)), `thickness larger than the radius: refused, the radius named ("${why(r).slice(0, 90)}")`);
+      wb.t = 4;
+      ({ part, wb } = tray((sk) => { S.addEllipse(sk, [50, 30], [70, 30], 8); }));
       let fell = null;
       try { await xb(part); } catch (e) { fell = e; }
-      ok(fell instanceof Fallback && fell.why === 'web_curve', 'a circle in the web sketch falls back (web_curve)');
+      ok(fell instanceof Fallback && fell.why === 'web_curve', 'an ellipse in the web sketch still falls back (web_curve)');
       ok(P.fileVersion(part) === 8 && P.readPart(P.toJSON(part)).features.at(-1).side === 'mid', 'a Web is new data: file version 8, reads back');
       const bad = JSON.parse(P.toJSON(part)); bad.features.at(-1).side = 'up';
       let thrown = false; try { P.readPart(JSON.stringify(bad)); } catch { thrown = true; }
@@ -625,6 +716,53 @@ export async function runKrnBodiesTests({ ok, section, skip = (m) => console.log
     }
 
     // ======================================================================================
+    // ======================================================================================
+    section('krn bodies: Split into equal pieces, with pegs or dowels (MW.640)');
+    {
+      const boxPart = (w, h, l) => { const part = P.newPart('Bar'); const sa = sketchOn(part, front, (sk) => S.addRect(sk, [0, 0], [w, h])); const A = P.addFeature(part, 'extrude', { sketch: sa.id, depth: l }); return { part, A }; };
+      // 300 x 40 x 40 along X: front-plane sketch is x,y; extrude along z, so use a 40 x 40 section 300 long, cut by the "front" normal (z)
+      const { part, A } = boxPart(40, 40, 300);
+      const sp = P.addFeature(part, 'split', { body: null, tool: { kind: 'base', name: 'front' }, keep: 'both', pieces: 3 });
+      let r = await xb(part);
+      const pid = (i) => `${A.id}@${sp.id}#${i}`;
+      ok(allOk(r) && r.bodies.length === 3 && [1, 2, 3].every((i) => rel(body(r, pid(i))?.volume, 40 * 40 * 100, 1e-9)), `300 mm bar, Pieces 3: three bodies of 100 mm (${ids(r)}; ${why(r)})`);
+      ok(near(bodiesVol(r), 40 * 40 * 300, 1e-6) && near(r.stats.volume, 480000, 1e-6), 'total volume unchanged');
+      ok(nearV(boxOf(body(r, pid(1))), [0, 0, 0, 40, 40, 100], 1e-6) && nearV(boxOf(body(r, pid(3))), [0, 0, 200, 40, 40, 300], 1e-6), 'piece 1 is the lowest along the normal, piece 3 the highest');
+      ok(BD.bodyLabel(part, pid(3)).includes('3'), `a label with the number: ${BD.bodyLabel(part, pid(3))}`);
+      sp.pieces = 5; r = await xb(part);
+      ok(allOk(r) && r.bodies.length === 5 && [1, 2, 3, 4, 5].every((i) => rel(body(r, pid(i))?.volume, 40 * 40 * 60, 1e-9)), `Pieces 5: five bodies of 60 mm (${ids(r)})`);
+      // a later feature on piece 2 still follows piece 2; when the count drops, a piece that is gone is reported
+      const mv = P.addFeature(part, 'movebody', { bodies: [pid(2)], mode: 'translate', dx: 100, dy: 0, dz: 0 });
+      r = await xb(part);
+      ok(allOk(r) && nearV(boxOf(body(r, pid(2))), [100, 0, 60, 140, 40, 120], 1e-6), 'Move on piece 2 follows it');
+      sp.pieces = 2; r = await xb(part);
+      ok(allOk(r) && r.bodies.length === 2, 'Pieces 2 after the edit: the move still finds piece 2');
+      P.deleteFeatures(part, [mv.id]);
+      sp.pieces = 10; r = await xb(part);
+      ok(allOk(r) && r.bodies.length === 10 && near(bodiesVol(r), 480000, 1e-5), 'ten pieces: ten bodies, volume unchanged');
+      // pegs
+      sp.pieces = 3; Object.assign(sp, { connector: 'peg', connD: 5, connL: 6, clearance: 0.2, perFace: 2, wall: 2 });
+      r = await xb(part);
+      const pegV = Math.PI * 2.5 * 2.5 * 6, holeV = Math.PI * 2.7 * 2.7 * 6.2;
+      ok(allOk(r) && r.bodies.length === 3 && !r.warning, `Peg, 2 per face: built (${why(r)})`);
+      // joints: 2 interfaces x 2 pegs. piece 1: 100 mm - 2 holes; piece 2: + 2 pegs - 2 holes; piece 3: + 2 pegs
+      ok(rel(body(r, pid(1)).volume, 160000 - 2 * holeV, 1e-6) && rel(body(r, pid(2)).volume, 160000 + 2 * pegV - 2 * holeV, 1e-6) && rel(body(r, pid(3)).volume, 160000 + 2 * pegV, 1e-6), `pegs add 2 x ${pegV.toFixed(2)} to the upper piece, holes (d 5.4, 6.2 deep) take 2 x ${holeV.toFixed(2)} from the lower one`);
+      // dowels
+      Object.assign(sp, { connector: 'dowel', connD: 5, connL: 20 }); r = await xb(part);
+      const dwV = Math.PI * 2.5 * 2.5 * 20, hV = Math.PI * 2.7 * 2.7 * 10.2;
+      ok(allOk(r) && r.bodies.length === 3 + 4 && r.bodies.filter((b) => b.id.startsWith(sp.id + ':')).length === 4, `Dowel: four dowel bodies besides the three pieces (${ids(r)}; ${why(r)})`);
+      ok(rel(body(r, pid(2)).volume, 160000 - 4 * hV, 1e-6) && rel(body(r, `${sp.id}:1`).volume, dwV, 1e-6), 'holes in both pieces, dowels 20 mm long as their own bodies');
+      ok(BD.bodyLabel(part, `${sp.id}:2`) === 'Dowel 2', `dowel label: ${BD.bodyLabel(part, `${sp.id}:2`)}`);
+      // a thin bar: the faces are too small, said by name, the pieces still built
+      const bar = boxPart(20, 20, 300);
+      const sp2 = P.addFeature(bar.part, 'split', { body: null, tool: { kind: 'base', name: 'front' }, keep: 'both', pieces: 10, connector: 'peg', connD: 8, connL: 6, clearance: 0.2, perFace: 2, wall: 2 });
+      r = await xb(bar.part);
+      ok(allOk(r) && r.bodies.length === 10 && near(bodiesVol(r), 20 * 20 * 300, 1e-6) && /piece/i.test(r.results.get(sp2.id).warning || '') , `20 x 20 bar, 10 pieces, Peg 8: pieces built, faces named in the warning (${r.results.get(sp2.id).warning})`);
+      ok(rel(bodiesVol(r), 120000, 1e-9), 'no connector was added (all faces too small)');
+      // file rules
+      ok(BD.usesSplitPieces(part) && !BD.usesSplitPieces(slab().part), 'usesSplitPieces: true for pieces, false for a plain split');
+      ok(P.fileVersion(part) === 56, 'a Split into pieces writes file version 56');
+    }
     section('krn bodies: Remove body (ORS4.28) and bodies in patterns');
     {
       const { part, A, Bx } = twoBoxes();

@@ -134,7 +134,7 @@ function alignmentOf(project, a) {
   // Slice 4: the design profile's name (its source's, else "<alignment> design", English like the rest of the file) and the other design
   // profiles, each with its PVIs and its vertical segments (null when it does not reach the alignment)
   const profName = a.profName || a.name + ' design';   // i18n-ignore: IFC file data
-  const more = (project.otherProfiles?.(a) || []).map((x, i) => (x.profile?.ok ? { name: x.name, pvis: a.moreProfiles[i].pvis.map((p) => ({ ...p })), v: verticalSegments(x.profile, al) } : null)).filter(Boolean);
+  const more = (project.otherProfiles?.(a) || []).map((x) => (x.profile?.ok ? { name: x.name, pvis: x.pvis.map((p) => ({ ...p })), v: verticalSegments(x.profile, al) } : null)).filter(Boolean);
   return { id: a.id, name: a.name, profName, more, start: al.start, end: al.end, length: al.length, h: horizontalSegments(al), v, pis: (a.pis || []).map((p) => ({ ...p })), pvis: (a.pvis || []).map((p) => ({ ...p })), poly, superEvents: [], design: a.design || null, rail: a.rail?.on ? a.rail : null, cant, al, prof };
 }
 

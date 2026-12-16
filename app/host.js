@@ -129,12 +129,14 @@ export function baseName(p) { return String(p || '').split(/[\\/]/).filter(Boole
 export function normTypes(types) {
   return (Array.isArray(types) ? types : []).map((t) => ({
     description: String(t.description || ''),
-    extensions: (t.extensions || []).map((e) => '.' + String(e).replace(/^\./, '').toLowerCase()).filter((e) => /^\.[a-z0-9]{1,12}$/.test(e)),
+    extensions: (t.extensions || []).map((e) => '.' + String(e).replace(/^\./, '').toLowerCase()).filter((e) => /^\.[a-z0-9$]{1,12}$/.test(e)),
     mime: typeof t.mime === 'string' && /^[a-z]+\/[a-z0-9.+-]+$/i.test(t.mime) ? t.mime : null,
   })).filter((t) => t.extensions.length);
 }
 export const inputAccept = (types) => normTypes(types).flatMap((t) => t.extensions).join(',');
-export const fsaTypes = (types) => normTypes(types).map((t) => ({ description: t.description, accept: { [t.mime || 'application/octet-stream']: t.extensions } }));
+/** The browser's own picker refuses a "$" in an extension (".sv$") with a TypeError, so those are left to its "All files". */
+export const fsaTypes = (types) => normTypes(types).map((t) => ({ ...t, extensions: t.extensions.filter((e) => !e.includes('$')) })).filter((t) => t.extensions.length)
+  .map((t) => ({ description: t.description, accept: { [t.mime || 'application/octet-stream']: t.extensions } }));
 export const desktopFilters = (types) => normTypes(types).map((t) => ({ name: t.description, extensions: t.extensions.map((e) => e.slice(1)) }));
 
 /** "C:\\Jobs\\Plan.dwg" → "C:\\Jobs"; "/home/a/Plan.dwg" → "/home/a"; "/Plan.dwg" → "/". */
@@ -1266,7 +1268,44 @@ function makeControl(host) {
     try { answer = await d.handle(message, s); }
     finally { if (acting) st.acting = st.acting.filter((x) => x !== acting); }
     if (s.client === null && message && message.method === 'initialize' && message.params && message.params.clientInfo) emit('change', 'connect');
+    if (call && acting) announceCall(call, message, answer);
     return answer;
+  }
+
+  // 0.14 MW.589: what changed, told to Studio's hub (control.change), which numbers it and passes it to the programs listening (changes_watch / changes_since).
+  // A tool that really changed something says so here with the ids its result names; an app says the rest through host.control.changed(kind, {...}) (drag, selection, open, close).
+  const CHANGE_KINDS = ['added', 'changed', 'deleted', 'drag', 'selection', 'opened', 'saved', 'closed', 'undo', 'redo'];
+  const idsOf = (v, out = [], depth = 0) => {
+    if (out.length >= 50 || v === null || v === undefined || depth > 3) return out;
+    if (typeof v === 'string' || typeof v === 'number') { if (String(v).length <= 80) out.push(v); return out; }
+    if (Array.isArray(v)) { for (const x of v) idsOf(x, out, depth + 1); return out; }
+    if (typeof v === 'object') for (const k of ['ids', 'id', 'guid', 'handle', 'handles', 'created', 'changed', 'moved', 'deleted', 'removed', 'added', 'member', 'object']) if (v[k] !== undefined) idsOf(v[k], out, depth + 1);
+    return out;
+  };
+  const kindOfTool = (tool) => {
+    const n = tool.name;
+    if (tool.group === 'save' || tool.group === 'export') return tool.group === 'save' ? 'saved' : null;   // an export writes a copy: the file the person edits did not change
+    if (/(^|_)undo$/.test(n)) return 'undo';
+    if (/(^|_)redo$/.test(n)) return 'redo';
+    if (/(^|_)(open|import)$/.test(n) || /(^|_)(open|import)_/.test(n)) return 'opened';
+    if (/(^|_)close$/.test(n)) return 'closed';
+    if (/(^|_)(delete|remove|erase)(_|$)/.test(n)) return 'deleted';
+    if (/(^|_)(add|create|place|insert|draw)(_|$)/.test(n)) return 'added';
+    return 'changed';
+  };
+  function announceCall(tool, message, answer) {
+    try {
+      const args = message.params && message.params.arguments;
+      const res = answer && answer.result;
+      if (!res || res.isError || (args && args.preview === true)) return;
+      const out = res.structuredContent && typeof res.structuredContent === 'object' ? res.structuredContent : null;
+      if (out && (out.applied === false || out.suggested === true || out.preview === true)) return;
+      const kind = kindOfTool(tool);
+      if (!kind) return;
+      const ids = out ? idsOf(out) : [];
+      if (!ids.length && args && typeof args === 'object') idsOf({ ids: args.ids, id: args.id }, ids);   // erased or closed: the ids the call named
+      api.changed(kind, { ids, step: out && typeof out.undo === 'string' ? out.undo : undefined });
+    } catch { /* telling is never part of the call */ }
   }
 
   function disconnect(sid) {
@@ -1312,8 +1351,11 @@ function makeControl(host) {
         const tok = progressTokenOf(data.message), route = tok === undefined ? null : sid.slice(0, 120) + '|' + JSON.stringify(tok);
         if (route) progressRoutes.set(route, { rid: data.rid, to: env.from });
         const done = () => { if (route && progressRoutes.get(route) && progressRoutes.get(route).rid === data.rid) progressRoutes.delete(route); };
+        const say = (answer) => studio.post('control.response', { rid: data.rid, answer }, env.from);
+        // FX.898: the hub always gets an answer: a call that threw, or an answer the channel cannot carry, is said as an error instead of silence
+        const failed = () => { const id = data.message && typeof data.message === 'object' ? data.message.id : undefined; try { say(id === undefined ? null : { jsonrpc: '2.0', id, error: { code: -32603, message: st.title + ' could not answer this.' } }); } catch { /* closed */ } };
         handle(data.message, sid, data.client || null)
-          .then((answer) => { done(); try { studio.post('control.response', { rid: data.rid, answer }, env.from); } catch { /* closed */ } }, done);
+          .then((answer) => { done(); try { say(answer); } catch { failed(); } }, () => { done(); failed(); });
       }),
       studio.on('control.who', (data, env) => status(env.from)),
       // AC.24: the hub stopped waiting for a call (the assistant cancelled it): stop that call here (core.mjs notifications/cancelled)
@@ -1387,6 +1429,15 @@ function makeControl(host) {
     sessions: connected,
     disconnect,
     handle,
+    /** 0.14 MW.589: tell Studio a change happened (kind: added | changed | deleted | drag | selection | opened | saved | closed | undo | redo; info: { ids, step, final }).
+     *  A drag says kind 'drag' for each move and once more with final: true when it ends (Studio passes on at most one every 250 ms). Nothing is sent when no Studio is there. */
+    changed(kind, info = {}) {
+      if (!CHANGE_KINDS.includes(kind) || !st.channel || !st.enabled) return false;
+      let file = null;
+      try { file = String((st.document ? st.document() : host.lastFile) || '').replace(/[\u0000-\u001f]/g, ' ').slice(0, 200) || null; } catch { file = null; }
+      const ids = Array.isArray(info.ids) ? info.ids.filter((x) => typeof x === 'string' || typeof x === 'number').slice(0, 50) : [];
+      try { st.channel.post('control.change', { kind, file, ...(ids.length ? { ids } : {}), ...(info.step !== undefined && info.step !== null && info.step !== '' ? { step: String(info.step).slice(0, 40) } : {}), ...(info.final === true ? { final: true } : {}) }); return true; } catch { return false; }
+    },
     list: () => d.list(),
     /** PY.1: the tools for a script the person runs themselves (the Python add-on). Not gated by Settings › Assistants (the person started it, and it runs in their page); the dispatcher still checks arguments against each tool's schema. list() → [{name, title, description, group, inputSchema}] (every tool, any group); call(name, args) → the tool's CallToolResult; step(label, fn) groups the edits fn makes into one undo step. */
     person: {
@@ -1622,7 +1673,7 @@ const groupList = (groups) => groups.map((g) => AT('short.' + g)).join(', ');
 function folderSection(host, el, save) {
   const c = host.control;
   const list = el('ul', { class: 'shell-assist-folders', 'data-assist-folders': true });
-  const add = el('button', { type: 'button', class: 'shell-assist-btn', 'data-assist-folder-add': true });
+  const add = el('button', { type: 'button', class: 'shell-assist-btn btn-line btn-sm-cc', 'data-assist-folder-add': true });
   const hint = el('p', { class: 'shell-hint-text', 'data-assist-folders-hint': true });
   const head = el('p', { class: 'shell-assist-folders-head', 'data-assist-folders-head': true });
   const box = el('div', { class: 'shell-assist-folderbox', role: 'group', 'data-assist-folderbox': true }, head, hint, list, add);
@@ -1645,7 +1696,7 @@ function folderSection(host, el, save) {
     list.hidden = !desk;
     list.replaceChildren(...(c.folders.length ? c.folders.map((f) => el('li', { class: 'shell-assist-folder' },
       el('span', { class: 'shell-assist-folder-path' }, f), ' ',
-      el('button', { type: 'button', class: 'shell-assist-btn', 'data-assist-folder-remove': f, 'aria-label': AT('folders.remove.label', { folder: f }) }, AT('folders.remove')))) : [el('li', { class: 'shell-assist-empty' }, AT('folders.none'))]));
+      el('button', { type: 'button', class: 'shell-assist-btn btn-line btn-sm-cc', 'data-assist-folder-remove': f, 'aria-label': AT('folders.remove.label', { folder: f }) }, AT('folders.remove')))) : [el('li', { class: 'shell-assist-empty' }, AT('folders.none'))]));
   };
   return { box, render };
 }
@@ -1672,10 +1723,10 @@ export function mountAssistants(host, root) {
   const on = el('input', { type: 'checkbox', 'data-assist-on': true });
   const groups = Object.fromEntries(PERMISSION_LEVELS.map((g) => [g, el('input', { type: 'checkbox', 'data-assist-group': g })]));
   const status = el('p', { class: 'shell-hint-text shell-assist-status', 'data-assist-status': true, role: 'status' });
-  const disc = el('button', { type: 'button', class: 'shell-assist-btn', 'data-assist-disconnect': true });
+  const disc = el('button', { type: 'button', class: 'shell-assist-btn btn-line btn-sm-cc', 'data-assist-disconnect': true });
   const list = el('ol', { class: 'shell-assist-log', 'data-assist-log': true });
-  const save = el('button', { type: 'button', class: 'shell-assist-btn', 'data-assist-save': true });
-  const clear = el('button', { type: 'button', class: 'shell-assist-btn', 'data-assist-clear': true });
+  const save = el('button', { type: 'button', class: 'shell-assist-btn btn-line btn-sm-cc', 'data-assist-save': true });
+  const clear = el('button', { type: 'button', class: 'shell-assist-btn btn-line btn-sm-cc', 'data-assist-clear': true });
   const sum = el('summary', {});
   const legend = el('legend', {});
   const folders = folderSection(host, el, (list) => persist(list));   // 0.7 MCP-PATHS
@@ -1818,7 +1869,12 @@ export function progressTokenOf(m) {
 /** AC.24: a call that keeps reporting progress is waited on this long in all (Studio's server has the same ceiling, control.rs LONGEST_WAIT). */
 const PROGRESS_LONGEST_MS = 30 * 60 * 1000;
 
-export function createControlRelay({ channel, now = () => Date.now(), timeout = 120000, server = {}, onDisconnect = null, openApp = null, activityLog = null, onLog = null, mount = null, hosted = null, packs = [], headless: headlessOpt } = {}) {
+/** FX.898: reading the tool list must never take longer than the AI app waits (Claude Desktop: 60 s). One window gets this long … */
+const LIST_WAIT_MS = 8000;
+/** … and all the windows of one app together this long; a window that says nothing is passed over, never waited out. */
+const LIST_TOTAL_MS = 20000;
+
+export function createControlRelay({ channel, now = () => Date.now(), timeout = 120000, listWait = LIST_WAIT_MS, listTotal = LIST_TOTAL_MS, server = {}, onDisconnect = null, openApp = null, activityLog = null, onLog = null, mount = null, hosted = null, packs = [], notify = null, headless: headlessOpt } = {}) {
   const headless = headlessOpt !== undefined ? headlessOpt : headlessOf(typeof globalThis !== 'undefined' ? globalThis : null);   // Studio started with --headless: no person to ask (AGENTS-SPEC § 9f)
   const startedWith = headless ? { allow: [...(headless.allow || [])], apps: [...(headless.apps || [])], roots: [...(headless.roots || [])] } : null;
   if (!channel || typeof channel.on !== 'function' || typeof channel.post !== 'function') throw new Error('createControlRelay needs Studio\'s window channel.');
@@ -1852,16 +1908,72 @@ export function createControlRelay({ channel, now = () => Date.now(), timeout = 
       if (now() - p.since < PROGRESS_LONGEST_MS) { clearTimeout(p.timer); p.timer = setTimeout(p.expire, timeout); }
       if (p.progress) { try { p.progress(data.note); } catch { /* the server */ } }
     }),
-    channel.on('control.disconnect', (data) => { if (data && typeof data.sid === 'string' && onDisconnect) { try { onDisconnect(data.sid); } catch { /* the server */ } } }),
+    channel.on('control.disconnect', (data) => { if (data && typeof data.sid === 'string') { forgetWatcher(data.sid); if (onDisconnect) { try { onDisconnect(data.sid); } catch { /* the server */ } } } }),
+    channel.on('control.change', (data, env) => { if (data && typeof data === 'object') announce(env.from, env.app, data); }),   // 0.14 MW.589: what a window says changed
+    channel.on('edit.done', (data, env) => {   // the apps' shared undo report (undo-report.js): a step done by hand is a change too, unless the window says it in its own words a moment later
+      if (!data || typeof data !== 'object') return;
+      const kind = data.kind === 'undo' ? 'undo' : data.kind === 'redo' ? 'redo' : data.kind === 'do' || !data.kind ? 'changed' : null;
+      if (!kind) return;
+      const w = env.from, step = data.step === undefined || data.step === null || data.step === '' ? undefined : String(data.step).slice(0, 40);
+      const t = setTimeout(() => { quiet.delete(w); announce(w, env.app, { kind, ...(step ? { step } : {}), by: 'step' }); }, 200);
+      const was = quiet.get(w);
+      if (was) clearTimeout(was.timer);
+      quiet.set(w, { timer: t });
+    }),
   ];
+  // ---- 0.14 MW.589: change notices. A window says what changed (control.change) or finishes an undo step (edit.done); the hub numbers it (seq), keeps the last five minutes
+  // (changes_since) and gives it to the programs listening, filtered per session (changes_watch), through `notify(note, sessionIds)` (Studio's server: GET /mcp streams).
+  const CHANGE_KINDS = ['added', 'changed', 'deleted', 'drag', 'selection', 'opened', 'saved', 'closed', 'undo', 'redo'];
+  const CHANGE_KEEP_MS = 5 * 60 * 1000, CHANGE_KEEP_MAX = 2000, DRAG_GAP_MS = 250;
+  const ring = [];                 // [{ seq, at(ms), note }] oldest first
+  let seqNow = 0, prunedSeq = 0;   // prunedSeq: the newest number dropped from the ring (older than five minutes, or over the cap)
+  const quiet = new Map();         // window → the edit.done waiting to see whether the window says it in its own words
+  const watchers = new Map();      // session id → { kinds: null | [..], apps: null | [..] }
+  const dragState = new Map();     // window → { last (ms), timer, held }
+  const prune = () => {
+    const t = now();
+    while (ring.length && (t - ring[0].at > CHANGE_KEEP_MS || ring.length > CHANGE_KEEP_MAX)) prunedSeq = ring.shift().seq;
+  };
+  const wants = (w, note) => !w || ((!w.kinds || w.kinds.includes(note.params.kind)) && (!w.apps || w.apps.includes(note.params.app)));
+  const emitChange = (note) => {
+    prune();
+    ring.push({ seq: note.params.seq, at: now(), note });
+    if (typeof notify !== 'function') return;
+    const to = [...watchers].filter(([, w]) => wants(w, note)).map(([id]) => id);
+    if (to.length) { try { notify(note, to); } catch { /* the server */ } }
+  };
+  function announce(win, appName, data) {
+    const q = quiet.get(win);
+    if (q && data.by !== 'step') { clearTimeout(q.timer); quiet.delete(win); }   // the window's own words replace its step report
+    const w = windows.get(win);
+    const kind = String(data.kind || '');
+    if (!CHANGE_KINDS.includes(kind) || (w && !w.enabled)) return;
+    const params = { app: (w ? w.app : String(appName || '')).slice(0, 40), file: typeof data.file === 'string' && data.file ? data.file.slice(0, 200) : (w && w.document) || null, kind };
+    if (Array.isArray(data.ids) && data.ids.length) params.ids = data.ids.filter((x) => typeof x === 'string' || typeof x === 'number').slice(0, 50);
+    if (data.step !== undefined && data.step !== null && data.step !== '') params.step = String(data.step).slice(0, 40);
+    if (kind === 'drag') {   // at most one every 250 ms; the last one of a drag (final: true) always goes, at once
+      const ds = dragState.get(win) || { last: -Infinity, timer: null, held: null };
+      dragState.set(win, ds);
+      const send = (p) => { ds.last = now(); ds.held = null; emitChange({ jsonrpc: '2.0', method: 'notifications/cadcraft/changed', params: { seq: ++seqNow, ...p, at: new Date(now()).toISOString() } }); };
+      if (data.final === true) { clearTimeout(ds.timer); ds.timer = null; send({ ...params, final: true }); dragState.delete(win); return; }
+      const wait = DRAG_GAP_MS - (now() - ds.last);
+      if (wait <= 0) { send(params); return; }
+      ds.held = params;
+      if (!ds.timer) ds.timer = setTimeout(() => { ds.timer = null; if (ds.held) send(ds.held); }, wait);
+      return;
+    }
+    if (data.final === true) params.final = true;
+    emitChange({ jsonrpc: '2.0', method: 'notifications/cadcraft/changed', params: { seq: ++seqNow, ...params, at: new Date(now()).toISOString() } });
+  }
+  const forgetWatcher = (sid) => { watchers.delete(String(sid)); watchers.delete('studio:' + String(sid)); };
   const rid = () => newId().replace(/-/g, '').slice(0, 24);
   const calls = new Map();   // AC.24: 'session|request id' → { rid, win } for the tools/call requests a window is running for an assistant
   const callKey = (session, id) => String(session && session.id !== undefined ? session.id : '') + '|' + JSON.stringify(id);
-  const ask = (win, message, session) => new Promise((resolve) => {
+  const ask = (win, message, session, wait = timeout) => new Promise((resolve) => {
     const r = rid();
     const key = message.id !== undefined && message.method === 'tools/call' ? callKey(session, message.id) : null;
     const expire = () => { pending.delete(r); if (key) calls.delete(key); resolve(message.id === undefined ? null : { jsonrpc: '2.0', id: message.id, error: { code: -32003, message: 'The app window did not answer in time.' } }); };
-    const timer = setTimeout(expire, timeout);
+    const timer = setTimeout(expire, wait);
     // AC.24: session.progress (Studio's server, when the call asked for progress) gets the window's notes; each note restarts the wait
     pending.set(r, { resolve, timer, to: win, key, expire, since: now(), progress: session && typeof session.progress === 'function' ? session.progress : null });
     if (key) calls.set(key, { rid: r, win, id: message.id });
@@ -1879,7 +1991,14 @@ export function createControlRelay({ channel, now = () => Date.now(), timeout = 
     return true;
   };
   const live = () => [...windows.values()].filter((w) => w.enabled);
-  const recent = (a, b) => b.focusedAt - a.focusedAt || b.seenAt - a.seenAt;
+  const recent = (a, b) => !!a.silent - !!b.silent || b.focusedAt - a.focusedAt || b.seenAt - a.seenAt;   // FX.898: a window that last said nothing comes after the ones that answer (its next control.status clears that)
+  /** FX.898: a window that is gone without having said `bye` (a crashed or torn-down web view): forget it and answer what was waiting on it. */
+  const drop = (id) => {
+    if (!windows.delete(id)) return false;
+    for (const [r, p] of [...pending]) if (p.to === id) { clearTimeout(p.timer); p.expire(); }
+    checkRevision();
+    return true;
+  };
   // Window ids an assistant can keep (0.7 MCP-WINDOW-IDS): "<app>:<the file it shows>" ("cadcraft:plan.dwg"), the same after
   // Studio restarts once that file is open again; "#2" … when one file is open twice. Studio's own label still works, and an
   // app name alone ("cadcraft") is that app's window used last.
@@ -1957,7 +2076,24 @@ export function createControlRelay({ channel, now = () => Date.now(), timeout = 
       try { channel.post('control.who', null); } catch { /* closed */ }
       await new Promise((r) => setTimeout(r, 150));   // the windows answer with what they show now
       const ids = stableIds(), last = pick(null);
-      return { windows: [...windows.values()].map((w) => ({ window: ids.get(w.window), app: w.app, document: w.document, title: w.title, assistants: w.enabled, allowed: w.groups, tools: w.tools, usedLast: w === last, studioLabel: w.window })) };
+      return { windows: [...windows.values()].map((w) => ({ window: ids.get(w.window), app: w.app, document: w.document, title: w.title, assistants: w.enabled, allowed: w.groups, tools: w.tools, usedLast: w === last, studioLabel: w.window, ...(w.silent ? { answering: false } : {}) })) };   // FX.898: says which window gave no answer to the last tool list
+    } });
+  d.tool({ name: 'changes_watch', group: 'read', title: 'Choose which change notices to get', description: 'Sets which change notices this connection gets on its open event stream (GET with Accept: text/event-stream; notifications/cadcraft/changed, fields seq, app, file, kind, ids, step, final, at). kinds: added, changed, deleted, drag, selection, opened, saved, closed, undo, redo; apps: the app names (cadcraft, partcraft …). Leave a list out for all of it; call with neither to get everything again. changes_since gives what was missed.',
+    inputSchema: { type: 'object', properties: { kinds: { type: 'array', items: { type: 'string', enum: CHANGE_KINDS }, maxItems: 10 }, apps: { type: 'array', items: { type: 'string', enum: Object.keys(APP_KEYS) }, maxItems: 10 } }, additionalProperties: false },
+    run: async (a, ctx) => {
+      const sid = String((ctx.session && ctx.session.id) || 'relay');
+      const w = { kinds: a.kinds && a.kinds.length ? [...new Set(a.kinds)] : null, apps: a.apps && a.apps.length ? [...new Set(a.apps)] : null };
+      watchers.set(sid, w);
+      return { kinds: w.kinds || 'all', apps: w.apps || 'all', last: seqNow };
+    } });
+  d.tool({ name: 'changes_since', group: 'read', title: 'Change notices missed', description: 'The change notices sent in the last five minutes after number seq (use the last seq you saw; 0 for all that are kept), through this connection\'s filter (changes_watch). missed: true means older ones were dropped, so read the file again.', untrusted: true,
+    inputSchema: { type: 'object', properties: { seq: { type: 'integer', minimum: 0, description: 'The last number you got.' }, limit: { type: 'integer', minimum: 1, maximum: 500, default: 200 } }, required: ['seq'], additionalProperties: false },
+    run: async (a, ctx) => {
+      prune();
+      const w = watchers.get(String((ctx.session && ctx.session.id) || 'relay')) || null;
+      const all = ring.filter((r) => r.seq > a.seq && wants(w, r.note));
+      const limit = a.limit || 200;
+      return { notices: all.slice(0, limit).map((r) => r.note.params), last: seqNow, missed: a.seq < prunedSeq, ...(all.length > limit ? { more: all.length - limit } : {}) };
     } });
   d.tool({ name: 'studio_apps_list', group: 'read', title: 'List the apps', description: 'The eight CadCraft apps: whether a window of each is open, whether it takes assistants, what the person allowed (read, suggest, edit, save, export) and how many tools it offers. Tool names start with the app\'s key.',
     run: async () => {
@@ -1980,13 +2116,21 @@ export function createControlRelay({ channel, now = () => Date.now(), timeout = 
   /** Read each app's tool list from the window used last (what tools/list and studio_capabilities show). */
   async function refreshKnown(session) {
     const apps = new Set([...windows.values()].map((w) => w.app).filter(Boolean));
-    for (const app of apps) {
-      const on = [...windows.values()].filter((w) => w.app === app && w.enabled).sort(recent)[0];
-      if (!on) { known.delete(app); continue; }
-      const a = await ask(on.window, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, session);
-      const theirs = a && a.result && Array.isArray(a.result.tools) ? a.result.tools : null;
-      if (theirs) known.set(app, { tools: theirs.filter((t) => t.name !== 'windows_list'), at: now() });
-    }
+    // FX.898: the apps are asked side by side, each window for a short time only. One that says nothing is passed over for the app's next window;
+    // if none answers, the list read before (if any) stays. Waiting a window out here left the AI app with no tool list at all.
+    await Promise.all([...apps].map(async (app) => {
+      const on = [...windows.values()].filter((w) => w.app === app && w.enabled).sort(recent);
+      if (!on.length) { known.delete(app); return; }
+      const until = Date.now() + listTotal;
+      for (const w of on) {
+        const left = until - Date.now();
+        if (left <= 0) break;
+        const a = await ask(w.window, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, session, Math.min(listWait, left));
+        const theirs = a && a.result && Array.isArray(a.result.tools) ? a.result.tools : null;
+        if (theirs) { w.silent = false; known.set(app, { tools: theirs.filter((t) => t.name !== 'windows_list'), at: now() }); break; }
+        if (a && a.error && a.error.code === -32003) w.silent = true;
+      }
+    }));
   }
 
   // ---- AC.21: studio_capabilities and cadcraft://capabilities. Built each time from what the apps and the packs already declare: the tools' own lists (group, description,
@@ -2033,7 +2177,7 @@ export function createControlRelay({ channel, now = () => Date.now(), timeout = 
       }
       let units = null;
       try {
-        const inf = await ask(on[0].window, { jsonrpc: '2.0', id: 1, method: 'app.info' }, session);
+        const inf = await ask(on[0].window, { jsonrpc: '2.0', id: 1, method: 'app.info' }, session, listWait);
         const u = inf && inf.result ? (inf.result.units !== undefined ? inf.result.units : inf.result.unit) : null;
         if (typeof u === 'string' && u.trim()) units = u.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 30);
       } catch { /* the app does not say */ }
@@ -2097,6 +2241,7 @@ export function createControlRelay({ channel, now = () => Date.now(), timeout = 
     if (m === 'cadcraft/tools/revision' && msg.id !== undefined) return respond(msg, { revision: revisionNow() });   // AC.20: what the bridge asks every few seconds; cheap, not a client's call, so no client is noted
     if (m === 'notifications/cancelled' && msg.params && msg.params.requestId !== undefined) cancelCall(session, msg.params.requestId);   // AC.24 (then the hub's own tools hear it too)
     const who = noteClient(msg, session);
+    if (!watchers.has(session.id)) { if (watchers.size >= 200) watchers.delete(watchers.keys().next().value); watchers.set(session.id, { kinds: null, apps: null }); }   // every session that talks may get notices; changes_watch narrows them
     if (who && blockedClients.has(who) && msg.id !== undefined && msg.method !== 'initialize') {
       return { jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: who + ' was disconnected in CadCraft Studio. Connect it again in Studio › Connect your AI.' } };
     }
@@ -2163,6 +2308,7 @@ export function createControlRelay({ channel, now = () => Date.now(), timeout = 
     /** A new token ends every connection: forget who was connected. */
     forget() { seenClients.clear(); nameBySession.clear(); },
     refresh: () => channel.post('control.who', null),
+    drop,
     close() { offs.forEach((f) => { try { f(); } catch { /* the channel closed first */ } }); for (const p of pending.values()) clearTimeout(p.timer); pending.clear(); },
   };
 }
