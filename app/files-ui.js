@@ -129,6 +129,22 @@ export function mountFiles(ctx) {
     return newLandXml(d, name);
   }
 
+  // A new project has its ground. In the import dialog the user can still choose it.
+  function noteGroundProfiles(notes, alignments, project) {
+    const pending = [];   // the import dialog shows only the first 12 notes
+    for (const [i, a] of alignments.entries()) {
+      if (!a.surfProfiles.length) continue;
+      const names = [...new Set(a.surfProfiles.map((x) => cleanText(x.name, 120)))];
+      const vars = { name: cleanText(a.name, 120), list: names.map((n) => '"' + n + '"').join(', '), n: names.length };
+      if (!project) { pending.push(t('lx.in.groundProfiles.item', vars)); continue; }
+      const samples = project.egProfile(project.state.alignments[i]);
+      // As in the LandXML writer, a ground profile needs at least two consecutive elevations.
+      const sampled = samples.some((p, j) => j > 0 && p.z !== null && samples[j - 1].z !== null);
+      notes.push(t(sampled ? 'cv.lx.groundProfiles.sampled' : 'cv.lx.groundProfiles.none', vars));
+    }
+    if (pending.length) notes.push(t('lx.in.groundProfiles', { list: pending.join(', ') }));
+  }
+
   /** A LandXML file into the project as it is: lengths converted to the project's unit and foot, the coordinate systems checked,
    *  then the shared import dialog (applyIfcImport: same-name surfaces and alignments compared, one undo step). Points, pipe
    *  networks and feature lines stay out (counted in the notes); "Open as a new project" opens it as before. */
@@ -177,6 +193,7 @@ export function mountFiles(ctx) {
     }
     const flat = d.surfaces.filter((x) => !x.faces.length).length;
     if (flat) notes.push(t('cv.lx.surfaces.notin', { n: flat }));
+    noteGroundProfiles(notes, d.alignments);
     const left = [d.points.length, d.networks?.length || 0, d.features?.length || 0];
     if (left.some(Boolean)) notes.push(t('lx.in.left', { points: left[0], nets: left[1], fl: left[2] }));
     const r = {
@@ -302,6 +319,7 @@ export function mountFiles(ctx) {
     if (flOff) notes.push(t('cv.lx.fl.off', { n: flOff }));
     p.version++; p.saved = p.version;
     { const tin = p.state.surface.tin, nPts = tin && Array.isArray(tin.pts) ? tin.pts.length : p.points.length; if (nPts >= ASYNC_FROM) await primeWithStatus(p, nPts); }   // 0.11 PERF.33
+    noteGroundProfiles(notes, d.alignments, p);
     if (cs?.ground) p.state.landXmlSource = await landXmlGroundSource(p, cs, d.linearUnit, name);
     p.undoStack = [];
     if (ctx.project !== before || before.version !== version || before.documentGeneration !== generation) return;

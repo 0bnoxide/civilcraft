@@ -315,3 +315,57 @@ for (const [name, cs] of [['unlabeled', null], ['compatible grid', grid]]) {
     }
   });
 }
+
+function profileXml(withTin, name = 'Survey', north = 250000) {
+  const samples = name === 'Synthetic TIN' ? '1000 100 1050 100.5' : '1000 98 1050 96';
+  return fixture(null, withTin).replace('</LandXML>', `<Alignments name="Roads">
+    <Alignment name="Spur" staStart="1000" length="50">
+      <CoordGeom><Line length="50"><Start>${north} 1010000</Start><End>${north} 1010050</End></Line></CoordGeom>
+      <StaEquation staInternal="1020" staBack="1020" staAhead="1040" staIncrement="increasing"/>
+      <Profile name="Spur">
+        <ProfSurf name="${name}"><PntList2D>${samples}</PntList2D></ProfSurf>
+        <ProfAlign name="Design"><PVI>1000 101</PVI><PVI>1050 102</PVI></ProfAlign>
+      </Profile>
+    </Alignment></Alignments></LandXML>`);
+}
+
+for (const [label, xml, sampled] of [
+  ['no terrain', profileXml(false), false],
+  ['outside terrain', profileXml(true, 'Survey', 250200), false],
+  ['different terrain', profileXml(true), true],
+  ['matching terrain', profileXml(true, 'Synthetic TIN'), true],
+]) {
+  test('ProfSurf Open report and paired export with ' + label, async () => {
+    const h = harness();
+    await h.open(xml);
+    const [source] = readLandXml(xml).alignments;
+    const [ground] = source.surfProfiles;
+    const notes = h.ctx.lastReport.filter((s) => s.includes('"Spur"') && s.includes('"' + ground.name + '"'));
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /not retained/i);
+    assert.match(notes[0], sampled ? /sampled from the project surface/i : /no ground profile is available/i);
+    await h.reopenPair();
+    const [a] = h.ctx.project.state.alignments;
+    assert.equal(h.ctx.project.alignment(a).display(1050), 1070);
+    for (const { xml: output } of Object.values(await h.outputs())) {
+      const [road] = readLandXml(output).alignments;
+      assert.equal(road.name, 'Spur');
+      assert.deepEqual(road.profiles, source.profiles);
+      assert.deepEqual(road.surfProfiles.map((x) => [x.name, x.pts.at(-1).z]), sampled ? [['Synthetic TIN', 100.5]] : []);
+    }
+  });
+}
+
+test('ProfSurf import dialog accounts for the choice of project ground and Open as new uses the file alone', async () => {
+  const h = harness();
+  await h.open(fixture(null));
+  assert.doesNotMatch(h.ctx.lastReport.join(' '), /ground profile/i);
+  const xml = profileXml(false).replace(/<Alignment [\s\S]*?<\/Alignment>/, (spur) =>
+    spur + spur.replaceAll('Spur', 'Loop').replace('name="Survey"', 'name="Bore"'));
+  await h.open(xml);
+  const { options } = h.dialogs[0];
+  // The dialog only shows the first 12 notes. Keep all affected alignments in one.
+  assert(options.notes.some((s) => /"Spur".*"Survey".*"Loop".*"Bore".*selected ground surface/i.test(s)));
+  await options.asNew();
+  assert.match(h.ctx.lastReport.join(' '), /"Spur".*"Survey".*no ground profile is available/i);
+});
