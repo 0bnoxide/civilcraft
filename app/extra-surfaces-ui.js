@@ -36,8 +36,10 @@ export function renderExtraSurfaces(host, project, say, openVolume = null, units
       if (r?.why === 'incompatible') refreshTinCatalog(project);
       const row = el('div', { className: 'cv-xs-row' });
       row.setAttribute('data-xs', m.id); row.setAttribute('data-sv-surface', m.id);
+      const info = r?.ok ? t('sv.row.info', { cut: volumeText(r.cut, units, 1), fill: volumeText(r.fill, units, 1) })
+        : r?.message || t(r?.why === 'empty' ? 'sv.err.empty' : 'sv.row.gone');
       row.append(
-        el('div', {}, el('strong', {}, m.name), el('div', { className: 'cv-unit' }, r?.ok ? t('sv.row.info', { cut: volumeText(r.cut, units, 1), fill: volumeText(r.fill, units, 1) }) : r?.message || t('sv.row.gone'))),
+        el('div', {}, el('strong', {}, m.name), el('div', { className: r?.ok ? 'cv-unit' : 'cv-note' }, info)),
         el('label', { className: 'cv-check' }, show, ' ', t('sv.row.show')),
         el('div', { className: 'cv-links' },
           link(t('sv.row.open'), () => openVolume?.(m.id)),

@@ -264,6 +264,14 @@ try {
   await E(() => window.civilcraft.surfaceVolume.close());
   ok(await page.locator('[data-sv-panel]').count() === 0, 'closing the panel removes it');
 
+  const legacy = JSON.parse(proj('mw284-gap'));
+  const tri = (a, b, z) => ({ pts: [[a, a], [b, a], [a, b]].map(([x, y]) => ({ x, y, z })), faces: [[0, 1, 2]] });
+  legacy.surfaces = [{ id: 'sf1', name: 'Base', tin: tri(0, 10, 100) }, { id: 'sf2', name: 'Gap', tin: tri(10, 6, 101) }];
+  legacy.volSurfaces = [{ id: 'vs1', base: 'sf1', comp: 'sf2', method: 'prism' }, { id: 'vs2', base: 'sf1', comp: 'sf3', method: 'prism' }];
+  await open(JSON.stringify(legacy), 'mw284-gap.civilcraft.json');
+  ok(/share no ground/.test(await txt('[data-sv-surface="vs1"]')), 'reopened disjoint surfaces report no shared ground');
+  ok(/one of its surfaces is not there/.test(await txt('[data-sv-surface="vs2"]')), 'a missing surface still reports its absence');
+
   console.log('\nProblems seen by the page: ' + (problems.length ? '\n' + problems.slice(0, 8).join('\n') : 'none'));
   ok(problems.length === 0, 'no console error or page error');
 } finally {
