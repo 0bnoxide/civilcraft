@@ -22,6 +22,7 @@ const { mountFiles } = await mod('files-ui.js');
 const { civilTools } = await mod('civil-agent.js');
 const { Project } = await mod('project.js');
 const { readLandXml, writeLandXml } = await mod('landxml.js');
+const { kid, parseXml } = await mod('xml.js');
 const { surfaceFromFaces } = await mod('tin.js');
 const { byCode, crsFromEntry, setCatalog } = await mod('crs.js');
 const { createNative } = await mod('ifc-native-ui.js');
@@ -87,7 +88,8 @@ test('ground declaration is source-only on Open, paired reopen, and both export 
   const provenance = h.ctx.project.state.landXmlSource;
   assert.equal(provenance.ground.coordinateSystem.desc, declared);
   assert.equal(provenance.ground.linearUnit, 'foot');
-  assert.match(provenance.ground.fingerprint, /^[a-f0-9]{64}$/);
+  // Projects saved before the elevationUnit declaration must still prove the same ground frame.
+  assert.equal(provenance.ground.fingerprint, '5ca5d980d26a3b0e048727e54e39d7b5b14e7fb594d744c6887953bc6f9a2c47');
   const fresh = await h.outputs();
   const saved = await h.reopenPair();
   assert.deepEqual(saved.landXmlSource, provenance);
@@ -277,6 +279,23 @@ test('a validated WKT-only ground declaration survives both exporters', async ()
     assert.doesNotMatch(status, warning);
   }
 });
+
+for (const [units, foot, linearUnit] of [['ft', 'ft', 'foot'], ['ft', 'ftUS', 'USSurveyFoot'], ['m', null, 'meter']]) {
+  test('both exporters keep TIN elevation units for ' + linearUnit, async () => {
+    const h = harness();
+    await h.open(writeLandXml({ units, foot, surfaces: [{ name: 'Survey', surface }] }));
+    await h.reopenPair();
+    for (const { xml } of Object.values(await h.outputs())) {
+      const doc = parseXml(xml);
+      const unit = kid(kid(doc, 'Units'), units === 'm' ? 'Metric' : 'Imperial').attrs;
+      const range = kid(kid(kid(doc, 'Surfaces'), 'Surface'), 'Definition').attrs;
+      assert.equal(unit.linearUnit, linearUnit);
+      assert.equal(unit.elevationUnit ?? 'meter', units === 'm' ? 'meter' : 'feet');   // LandXML 1.2 defaults both to meter
+      assert.deepEqual([range.elevMin, range.elevMax], ['100', '102']);
+      assert.deepEqual(readLandXml(xml).surfaces[0].pts, pts);
+    }
+  });
+}
 
 test('both exporters keep the rail gauge, pivot, cant, and design speed', async () => {
   const { project } = Project.fromJSON({

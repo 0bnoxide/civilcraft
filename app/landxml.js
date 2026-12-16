@@ -124,7 +124,7 @@ export function writeLandXmlChunks(options) {
 }
 
 /** Write through the same line sink for download and the source-coordinate check. */
-export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', foot = null, points = [], surfaces = [], alignments = [], networks = [], features = [], date = new Date(), crs = null, sourceCoordinates = null }, L) {
+export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', foot = null, points = [], surfaces = [], alignments = [], networks = [], features = [], date = new Date(), crs = null, sourceCoordinates = null, forFingerprint = false }, L) {
   const pad = (x) => String(x).padStart(2, '0');
   const ds = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
   const ts = pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
@@ -132,7 +132,10 @@ export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', f
   L.push(`<LandXML xmlns="${NS}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="${NS} http://www.landxml.org/schema/LandXML-1.2/LandXML-1.2.xsd" version="1.2" date="${ds}" time="${ts}">`);
   L.push('  <Units>');
   if (units === 'm') L.push('    <Metric areaUnit="squareMeter" linearUnit="meter" volumeUnit="cubicMeter" temperatureUnit="celsius" pressureUnit="milliBars" diameterUnit="millimeter" angularUnit="decimal degrees" directionUnit="decimal degrees"/>');
-  else L.push(`    <Imperial areaUnit="squareFoot" linearUnit="${LANDXML_FOOT[footOf(units, crs, foot)]}" volumeUnit="cubicYard" temperatureUnit="fahrenheit" pressureUnit="inHG" diameterUnit="inch" angularUnit="decimal degrees" directionUnit="decimal degrees"/>`);   // Slice 2: the project's foot, international or US survey
+  else {
+    const elevationUnit = !forFingerprint && surfaces.some((s) => s.surface) ? ' elevationUnit="feet"' : '';
+    L.push(`    <Imperial areaUnit="squareFoot" linearUnit="${LANDXML_FOOT[footOf(units, crs, foot)]}"${elevationUnit} volumeUnit="cubicYard" temperatureUnit="fahrenheit" pressureUnit="inHG" diameterUnit="inch" angularUnit="decimal degrees" directionUnit="decimal degrees"/>`);   // Slice 2: the project's foot, international or US survey
+  }
   L.push('  </Units>');
   if (crs && crs.name) {   // GIS: the project's coordinate system (docs/GIS-SPEC.md §2)
     const desc = [crs.desc, landXmlGroundDescription(crs.local)].filter(Boolean).join(' ');   // crs.desc: the opened file's own note
