@@ -54,13 +54,19 @@ export function distanceDistance(p1, r1, p2, r2) {
   if (!finPt(p1) || !finPt(p2) || !fin(r1) || !fin(r2) || r1 < 0 || r2 < 0) return { ok: false, why: 'input' };
   const dx = p2.x - p1.x, dy = p2.y - p1.y, d = Math.hypot(dx, dy), tol = TANGENT * scaleOf(r1, r2, d);
   if (d < tol) return { ok: false, why: 'same' };
-  if (d > r1 + r2 + tol) return { ok: false, why: 'apart' };
-  if (d < Math.abs(r1 - r2) - tol) return { ok: false, why: 'inside' };
-  const a = (r1 * r1 - r2 * r2 + d * d) / (2 * d);
-  const h = Math.sqrt(Math.max(0, r1 * r1 - a * a));
+  const sum = r1 + r2, diff = Math.abs(r1 - r2);
+  if (d > sum + tol) return { ok: false, why: 'apart' };
+  if (d < diff - tol) return { ok: false, why: 'inside' };
+  // Test the radial gap before taking a square root. A tiny gap can give a much larger chord.
+  if (sum - d <= tol || d - diff <= tol) {
+    const a = d - diff < sum - d && r1 < r2 ? -r1 : r1;
+    return { ok: true, points: [{ x: p1.x + dx * a / d, y: p1.y + dy * a / d }], tangent: true };
+  }
+  const a = (d + (r1 - r2) * sum / d) / 2;
   const mx = p1.x + (dx * a) / d, my = p1.y + (dy * a) / d;
+  // Factored half-chord avoids subtracting nearly equal squares at unequal radii.
+  const h = Math.sqrt((sum - d) * (sum + d) * (d - diff) * (d + diff)) / (2 * d);
   const L = { x: mx - (dy * h) / d, y: my + (dx * h) / d }, R = { x: mx + (dy * h) / d, y: my - (dx * h) / d };
-  if (h < tol) return { ok: true, points: [L], tangent: true };
   return { ok: true, points: [L, R] };
 }
 

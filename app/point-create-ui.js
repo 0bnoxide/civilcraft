@@ -60,7 +60,11 @@ export function createPointCreate(ctx) {
     const pt = (k) => readPoint(v(k));
     const zText = zIn.value.trim();
     let z = null, pct = null;
-    if (/%$/.test(zText)) { pct = Number(zText.slice(0, -1)); if (!fin(pct)) return bad('z'); }
+    if (/%$/.test(zText)) {
+      const value = zText.slice(0, -1).trim();
+      pct = Number(value);
+      if (!value || !fin(pct)) return bad('z');
+    }
     else if (zText !== '') { z = Number(zText.replace(/,/g, '')); if (!fin(z)) return bad('z'); }
     const withZ = (r, from, run) => ({ ...r, z: pct !== null ? PC.slopeZ(from?.z, run, pct) : z });
     const ground = (r) => (r.z !== null && r.z !== undefined ? r : { ...r, z: (() => { const g = ctx.ground?.(r.x, r.y); return fin(g) ? g : null; })() });
@@ -97,7 +101,7 @@ export function createPointCreate(ctx) {
     } else if (way === 'so' || way === 'iv') {
       const h = alOf(v('al')); if (!h) return bad('line');
       const prof = P().designProfile(h.a), zAt = prof?.ok ? (s) => prof.elevationAt(s) : null;
-      const offs = v(way === 'so' ? 'off' : 'off').trim() === '' ? 0 : SO.readOffset(v('off'));
+      const offs = v('off').trim() === '' ? 0 : SO.readOffset(v('off'));
       if (offs === null) return bad('off');
       const first = v(way === 'so' ? 'sta' : 'sta1'), shown = SO.readStation(first, U());
       if (shown === null) return bad('sta');

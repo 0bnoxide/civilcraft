@@ -86,6 +86,15 @@ section('Crossing of two distances');
   ok(PC.distanceDistance({ x: 0, y: 0 }, 3, { x: 10, y: 0 }, 3).why === 'apart', 'too far apart');
   ok(PC.distanceDistance({ x: 0, y: 0 }, 5, { x: 1, y: 0 }, 1).why === 'inside', 'one inside the other');
   ok(PC.distanceDistance({ x: 2, y: 2 }, 5, { x: 2, y: 2 }, 5).why === 'same', 'same centre');
+  for (const sign of [-1, 1]) {
+    const big = { x: 500000, y: 4500000 }, small = { x: 600000 + sign * 0.1, y: big.y };
+    for (const hit of [PC.distanceDistance(big, 100000, small, 0.1), PC.distanceDistance(small, 0.1, big, 100000)]) {
+      ok(hit.tangent && hit.points.length === 1 && near(hit.points[0].x, 600000) && hit.points[0].y === big.y, 'unequal radii touch on the centre line', hit);
+    }
+    small.x -= sign * 0.001;
+    const cross = PC.distanceDistance(big, 100000, small, 0.1);
+    ok(cross.points?.length === 2 && cross.points.every((q) => Math.abs(Math.hypot(q.x - small.x, q.y - small.y) - 0.1) < 1e-8), 'distinct crossings stay on the smaller circle', cross);
+  }
   const diag = PC.distanceDistance({ x: 0, y: 0 }, 5, { x: 0, y: 6 }, 5);
   ok(near(diag.points[0].x, -4) && near(diag.points[0].y, 3), 'going north, left is west: (-4,3)', diag);
 }

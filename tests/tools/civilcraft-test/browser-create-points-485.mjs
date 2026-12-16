@@ -95,7 +95,9 @@ try {
     }
     await page.fill('[data-cp-z]', '');
     ok(/elevation 101\.75/.test(await where()), w + ' still defaults to ground at 75,25 when blank', await where());
-    await fill('from', 'ZERO'); await page.fill('[data-cp-z]', w === 'bd' ? '-2%' : '0%');
+    await fill('from', 'ZERO'); await page.fill('[data-cp-z]', '%');
+    ok(await page.locator('[data-cp-accept]').isDisabled(), w + ' refuses an empty percentage');
+    await page.fill('[data-cp-z]', w === 'bd' ? '-2%' : '0%');
     const n = await count();
     await page.press('[data-cp-z]', 'Enter');
     p = (await last())[0];
