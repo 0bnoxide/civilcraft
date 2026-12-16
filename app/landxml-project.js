@@ -17,7 +17,8 @@ function sourceFingerprint(source, options) {
   const flush = () => { hash.update(encoder.encode(part)); part = ''; };
   const surfaces = options.surfaces.map((surface) => ({ ...surface, name: '', desc: '' }));
   const alignments = options.alignments.map((a) => ({ ...a, eg: a.eg && { ...a.eg, name: '' } }));
-  writeLandXmlLines({ ...options, name: '', date: basisDate, crs: null, surfaces, alignments }, { push(line) {
+  // Keep the original header bytes so saved ground fingerprints survive the TIN elevationUnit declaration.
+  writeLandXmlLines({ ...options, name: '', date: basisDate, crs: null, surfaces, alignments, forFingerprint: true }, { push(line) {
     part += line + '\n';
     if (part.length >= 65536) flush();
   } });
