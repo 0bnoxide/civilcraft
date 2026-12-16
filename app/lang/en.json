@@ -4544,6 +4544,7 @@
   "cv.undo.breaklines.remove": "Remove drawn breaklines",
   "cv.sf.breaklines.remove": "Remove drawn breaklines ({n})",
   "cv.rtk.title": "RTK checkpoints",
+  "cv.rtk.stored": "The existing ground (eg) comparison uses the stored TIN with its face edits and excludes added terrain layers. Select a terrain separately to check it.",
   "cv.rtk.scope": "Compare a stored TIN with a separate CSV of independent RTK measurements. The project stays unchanged.",
   "cv.rtk.target": "Surface",
   "cv.rtk.file": "Checkpoint CSV",

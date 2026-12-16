@@ -59,6 +59,7 @@ export function openRtkCheckpoints(ctx) {
     el('form', { className: 'cv-dlg', onsubmit: compare },
       el('div', { className: 'cv-dlg-head' }, el('h2', { id: id('title'), className: 'cv-h' }, tr('title'))),
       el('div', { className: 'cv-dlg-body' }, note('scope'),
+        surface.tin && project.existingTerrains().length ? note('stored') : null,
         el('div', { className: 'cv-props' }, field('target', target), field('file', file), field('format', format)),
         note('layout'),
         el('table', { className: 'cv-table' },

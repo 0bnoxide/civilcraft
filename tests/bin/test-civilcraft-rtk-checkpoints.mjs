@@ -100,6 +100,62 @@ const snapshot = p => {
   return structuredClone([data, p.version, p.pointsVersion, p.dirty, p.undoStack.length, p.redoStack.length]);
 };
 
+function layeredSite(n, lo, hi) {
+  const p = site(), pts = [], faces = [];
+  for (let y = 0; y <= n; y++) for (let x = 0; x <= n; x++) {
+    const i = pts.length;
+    pts.push({ x: 10 * x / n, y: 10 * y / n, z: 100 });
+    if (x < n && y < n) faces.push([i, i + 1, i + n + 2], [i, i + n + 2, i + n + 1]);
+  }
+  p.setTin('Survey', { pts, faces, sourceVertical: { verticalDatum: 'level-A' } });
+  p.change('Add platform to existing ground', s => {
+    s.features = [{ id: 'f1', name: 'Platform', use: 'off', closed: true,
+      pts: [[lo, lo], [hi, lo], [hi, hi], [lo, hi]].map(([x, y]) => ({ x, y, z: 108 })) }];
+    s.terrains = [{ id: 'tn1', name: 'Platform', use: 'existing', on: true, features: ['f1'], boundary: 'f1', points: [], holes: [] }];
+  });
+  return p;
+}
+
+for (const [n, lo, hi, count] of [[12, 3, 7, 152], [4, 2.5, 5.5, 25], [1, 3, 7, 12]]) {
+  test('stored survey and added terrain stay separate when ground rebuilds from ' + (n + 1) ** 2 + ' to ' + count + ' vertices', () => {
+    const p = layeredSite(n, lo, hi);
+    const csv = 'Point,E,N,Z\n001,3.5,3.5,108\n002,5,5,108\nA,4,4,108\ncontrol,0,0,100\nOUT,12,12,108';
+    const check = q => {
+      const before = snapshot(q);
+      const rows = surfaceId => run(q, { surfaceId, csv }).report.rows.map(r => [r.id, r.surfaceZ, r.residual, r.status]);
+      const outside = ['OUT', null, null, 'outside'];
+      assert.deepEqual(rows('eg'), [['001', 100, -8, 'paired'], ['002', 100, -8, 'paired'], ['A', 100, -8, 'paired'],
+        ['control', 100, 0, 'paired'], outside]);
+      assert.deepEqual(rows('tn1'), [['001', 108, 0, 'paired'], ['002', 108, 0, 'paired'], ['A', 108, 0, 'paired'],
+        ['control', null, null, 'outside'], outside]);
+      assert.equal(run(q, { surfaceId: 'eg', csv, noData: 100 }).report.rows[0].status, 'no-surface');
+      assert.deepEqual(snapshot(q), before);
+    };
+    const combined = p.eg().surface;
+    assert.equal(combined.X.length, count);
+    assert.equal(combined.elevationAt(4, 4), 108);
+    check(p);
+    check(Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project);
+    p.change('Hide platform', s => { s.terrains[0].on = false; });
+    check(p);
+    p.undo();
+    check(p);
+    p.redo();
+    check(p);
+  });
+}
+
+test('a stored TIN keeps its face deletions and extent when terrain is added beyond the survey', () => {
+  const p = layeredSite(1, 11, 15);
+  p.change('Remove triangle', s => {
+    s.surface.edits = [{ k: 'tri', pts: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] }];
+  });
+  const csv = 'Point,E,N,Z\nkept,4,6,100\ndeleted,6,4,100\nextension,12,12,108';
+  const { report } = run(p, { surfaceId: 'eg', csv });
+  assert.deepEqual(report.rows.map(r => [r.status, r.residual]), [['paired', 0], ['outside', null], ['outside', null]]);
+  assert.equal(run(p, { surfaceId: 'tn1', csv }).report.rows[2].surfaceZ, 108);
+});
+
 // Synthetic acceptance site. Both sides of the crest obey z = 1 - |x| / 2 for |x| + |y| <= 4.
 const checks = ['A,-2,0,0,check', 'B,1,1,0.625,check', 'C,-1,1,0.25,check', 'D,3,0,0,check',
   'OUT,3,2,0,check', 'BLANK,0,1,,check', 'MASK,0,-1,-9999,check'];

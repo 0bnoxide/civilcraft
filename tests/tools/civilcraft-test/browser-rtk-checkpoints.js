@@ -16,6 +16,13 @@ async page => {
     p.change('Synthetic grid', s => { s.units = 'm'; s.crs = crsFromEntry(byCode(26912)); });
     const flat = z => ({ name: 'Same <em>name</em>', faces: [[0, 1, 2]],
       pts: [[0, 0], [4, 0], [0, 4]].map(([x, y]) => ({ x, y, z })) });
+    p.setTin('Survey', { pts: [[0, 0], [10, 0], [0, 10], [10, 10]].map(([x, y]) => ({ x, y, z: 100 })),
+      faces: [[0, 1, 3], [0, 3, 2]] });
+    p.change('Add platform to existing ground', s => {
+      s.features = [{ id: 'f1', name: 'Platform', closed: true, use: 'off',
+        pts: [[3, 3], [7, 3], [7, 7], [3, 7]].map(([x, y]) => ({ x, y, z: 108 })) }];
+      s.terrains = [{ id: 'tn1', name: 'Platform', use: 'existing', on: true, features: ['f1'], boundary: 'f1', points: [], holes: [] }];
+    });
     return [...p.addExtraSurfaces('Test TINs', [flat(0), flat(5)])];
   });
   const state = () => page.evaluate(() => {
@@ -88,6 +95,18 @@ async page => {
     await stale();
     check(await control('independent').isDisabled() && (await control('message').textContent()).includes(limit), 'Missing limit ' + limit);
   }
+  await control('target').selectOption('eg');
+  await read(26912, 'Point,E,N,Z\n001,3.5,3.5,108\n002,5,5,108\ncontrol,0,0,100');
+  await run();
+  check(await control('download').isEnabled(), 'Stored TIN comparison unavailable with added terrain');
+  const survey = await downloadCsv();
+  check(survey.includes('001,3.5,3.5,108,100,-8,paired,5,eg,') && survey.includes('002,5,5,108,100,-8,paired,6,eg,'), 'Wrong stored TIN');
+  check((await page.locator('[data-rtk-dialog]').textContent()).includes('excludes added terrain'), 'Missing stored TIN scope');
+  await control('target').selectOption('tn1');
+  await stale();
+  await run();
+  const platform = await downloadCsv();
+  check(platform.includes('001,3.5,3.5,108,108,0,paired,5,tn1,') && platform.includes('control,0,0,100,,,outside,7,tn1,'), 'Wrong terrain');
   await read(26913);
   await run();
   await stale();

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /** Read-only RTK checks. Coordinates and elevations must already be in the selected TIN's frame. */
 import { orient2d } from 'robust-predicates';
+import { surfaceFromFaces } from './tin.js';
+import { editTin } from './surface-edit.js';
 import { isNum, footOf, footMismatch, METRES_PER, FOOT_M } from './units.js';
 import { byCode, catalogLoaded, crsProblem } from './crs.js';
 import { crsFromLandXmlForOpen } from './gis-read.js';
@@ -229,7 +231,16 @@ function referenceFor(project, tin, parsed, options) {
 
 function targetOf(project, id) {
   const { surface, terrains = [] } = project.state;
-  if (id === 'eg' && surface.tin) return { name: surface.name, tin: surface.tin, build: () => project.eg() };
+  if (id === 'eg' && surface.tin) {
+    const { name, tin, edits } = surface;
+    return { name, tin, build: () => {
+      // Added terrains retriangulate eg() and can renumber vertices even at the same count.
+      // Keep the stored XY records, their faces and any saved face edits together.
+      if (!project.existingTerrains().length) return project.eg();
+      const built = surfaceFromFaces(tin);
+      return edits?.length ? editTin(built, edits) : built;
+    } };
+  }
   const extra = project.extraList().find(x => x.id === id);
   if (extra && project.xtins.has(id)) return { name: extra.name, tin: project.xtins.get(id), build: () => project.extraBuilt(id) };
   const terrain = terrains.find(t => t.id === id);
