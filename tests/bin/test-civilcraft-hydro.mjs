@@ -93,6 +93,181 @@ section('the rational method, summed downstream');
   ok(HY.rationalFlows({ ...N, catchments: [{ ...N.catchments[0], to: 'nope' }] }, 'ft').problems.some((q) => /drains to no structure/.test(q.msg)), 'a catchment with no outlet: said');
 }
 
+section('equivalent on-grade grates in metres and feet');
+{
+  const IN = await mod('inlet.js');
+  const g = { Sx: 0.02, SL: 0.02, n: 0.016 }, ft = 0.3048;
+  const grate = (units, scale) => IN.inletOnGrade('grate', { L: 0.6 * scale, W: 0.6 * scale, Vo: 0.8 * scale }, g, 0.1 * scale ** 3, { units });
+  const m = grate('m', 1), us = grate('ft', 1 / ft);
+  // HEC-22 (3rd ed.), 4-18 to 4-20. The triangular gutter gives V = 1.041057 m/s or 3.421476 ft/s with the rounded gutter constants.
+  near(m.Rf, 0.928888, 1e-6, 'SI frontal interception'); near(m.Rs, 0.064887, 1e-6, 'SI side interception');
+  near(us.Rf, 0.928288, 1e-6, 'US frontal interception'); near(us.Rs, 0.064688, 1e-6, 'US side interception');
+  near(m.captured, 0.0442115, 1e-7, 'captured flow in m³/s');
+  near(us.captured * ft ** 3, m.captured, 2e-5, 'equivalent capture in m³/s');
+  near(us.bypass * ft ** 3, m.bypass, 2e-5, 'equivalent bypass in m³/s');
+}
+
+section('inlet capture at each pipe’s rainfall intensity');
+{
+  const IN = await mod('inlet.js'), n = net();
+  n.structures[0].inlet = { ...IN.INLET_DEFAULTS(), clog: 0.9 };
+  n.structures[1].x = 1000; n.structures[2].x = 1200;
+  n.catchments = [{ ...n.catchments[0], pts: sq(0, 0, 200), C: 0.9 }];
+  const f = HY.rationalFlows(n, 'ft', { velocity: () => 1 }), p1 = f.pipes.get('p1'), p2 = f.pipes.get('p2');
+  const captured = f.inlets.get('s1').captured, expected = captured * p2.i / p1.i;
+  near(p1.Q, captured, 1e-12, 'the first pipe carries the local capture');
+  ok(captured > 0 && p2.i < p1.i && p2.Qr < f.inlets.get('s1').bypass, 'after 1000 ft the original bypass exceeds the gross rational flow');
+  near(p2.Q, expected, 1e-12, 'without lateral inflow the captured share survives travel');
+  near(HY.sizePipes(n, f)[1].Q, expected, 1e-12, 'sizing uses the downstream capture');
+}
+{
+  // Two branches meet at S3. S1 sends its bypass across to S2, whose own catchment has a longer tc.
+  const IN = await mod('inlet.js'), n = net();
+  n.structures[0].inlet = { ...IN.INLET_DEFAULTS('m'), clog: 0.9, to: 's2' };
+  n.structures[1].inlet = IN.INLET_DEFAULTS('m');
+  n.catchments[0].pts = sq(0, 0, 100); n.catchments[1].pts = sq(0, 0, 50);
+  n.pipes[0].to = 's3';
+  n.structures.push({ id: 's4', x: 600, y: 0 });
+  n.pipes.push({ id: 'p3', from: 's3', to: 's4' });
+  const f = HY.rationalFlows(n, 'm', { velocity: () => 1 }), a = f.inlets.get('s1'), b = f.inlets.get('s2');
+  const p2 = f.pipes.get('p2'), p3 = f.pipes.get('p3'), capturedCA = (0.2 + 0.5 * (1 - a.E)) * b.E;
+  near(b.bypassIn, a.bypass, 1e-12, 'the receiving grate sees the actual bypass');
+  near(p2.Q, capturedCA * p2.i / 360, 1e-12, 'the receiving pipe gains only the intercepted share');
+  near(p3.Q, (0.5 * a.E + capturedCA) * p3.i / 360, 1e-12, 'the junction counts each intercepted share once');
+}
+
+section('only contributing pipes carry concentration time');
+{
+  const IN = await mod('inlet.js'), n = net();
+  n.structures[1].x = 1000; n.structures[2].x = 1200;
+  n.catchments = n.catchments.map((c, i) => ({ ...c, pts: sq(1000 * i, 0, 200), C: 0.9, tc: i ? 10 : 100 }));
+  const run = () => HY.rationalFlows(n, 'ft', { velocity: () => 1 });
+  const grate = { ...IN.INLET_DEFAULTS(), W: 10, Vo: 0, gutter: { Sx: 0.08, SL: 0.4, n: 0.009 } };
+  n.structures[0].inlet = grate;
+  const dry = run(), first = dry.pipes.get('p1'), second = dry.pipes.get('p2');
+  ok(first.Q === 0 && first.Qr > 0 && dry.inlets.get('s1').captured === 0, 'complete splash-over leaves a dry pipe');
+  near(second.tc, 10, 1e-12, 'the dry branch adds neither its 100 minutes nor its travel');
+  near(second.Q, 5.243163, 1e-6, 'the local catchment retains its own design flow');
+  ok(HY.sizePipes(n, dry)[1].dia === 15, 'the receiving pipe still needs 15 inches');
+  n.structures[0].inlet = { ...grate, to: 's2' };
+  near(run().pipes.get('p2').tc, 100, 1e-12, 'surface bypass carries the donor duration without parallel pipe travel');
+  n.structures[0].inlet = { ...IN.INLET_DEFAULTS(), clog: 0.99 };
+  const partial = run();
+  ok(partial.pipes.get('p1').Q > 0, 'a heavily clogged inlet still captures runoff');
+  near(partial.pipes.get('p2').tc, 100 + 1000 / 60, 1e-12, 'even a small capture carries its full travel time');
+
+  // Near total splash-over, even a positive capture smaller than a rounding error in the gross flow is real.
+  n.structures[0].inlet = { ...grate, Vo: dry.inlets.get('s1').V - (1 - 4e-15) / 0.09, clog: 0.99 };
+  const tiny = run();
+  ok(tiny.inlets.get('s1').captured > 0 && tiny.pipes.get('p1').Q > 0, 'retain a tiny positive capture without a cutoff');
+  near(tiny.pipes.get('p2').tc, 100 + 1000 / 60, 1e-12, 'near-total bypass still carries travel time');
+
+  // S1 passes both its local runoff and S4's surface bypass onward. Gross minus bypass can round above zero.
+  n.structures[0].inlet = grate;
+  n.structures.push({ id: 's4', x: -100, y: 0, inlet: { ...IN.INLET_DEFAULTS(), clog: 0.5, to: 's1' } });
+  n.catchments.push({ id: 'k4', to: 's4', pts: sq(-100, 0, 76), C: 0.65, tc: 35 });
+  const mixed = run();
+  ok(mixed.inlets.get('s1').bypassIn > 0 && mixed.pipes.get('p1').Q === 0, 'complete bypass of mixed runoff leaves exactly zero');
+  near(mixed.pipes.get('p2').tc, 10, 1e-12, 'no residual contribution from a dry relay');
+  delete n.structures[3].inlet;
+  n.pipes.push({ id: 'p4', from: 's4', to: 's1' });
+  const through = run();
+  near(through.pipes.get('p2').tc, 35 + 1100 / 60, 1e-12, 'incoming pipe runoff travels through a fully bypassing inlet');
+}
+
+section('recombined bypass at a pipe capacity boundary');
+{
+  const IN = await mod('inlet.js');
+  // Fixtures tuned to 12-inch capacity and one representable step above it. Use the clean path as the exact control.
+  for (const [length, C, tc, drop, clog] of [[364.31396289175956, 0.9, 60, 5, 0.3], [228.06340370244806, 0.8, 20, 6, 0.2]]) {
+    const n = net(15, 12);
+    n.structures[1].x = 1000; n.structures[2].x = 1200;
+    n.pipes[0].invDn = n.pipes[0].invUp - drop;
+    n.catchments = [{ ...n.catchments[0], C, tc, pts: [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: length }, { x: 0, y: length }] }];
+    const clean = HY.rationalFlows(n), dia = HY.sizePipes(n, clean)[1].dia;
+    n.structures[0].inlet = { ...IN.INLET_DEFAULTS(), gutter: { Sx: 0.04, SL: 0.02, n: 0.016 }, W: 10, Vo: 10, clog, to: 's2' };
+    const split = HY.rationalFlows(n);
+    ok(split.inlets.get('s1').bypass > 0 && split.pipes.get('p1').Q > 0, 'both paths contribute');
+    ok(split.pipes.get('p2').Q === clean.pipes.get('p2').Q, 'rejoining preserves the exact downstream flow');
+    ok(HY.sizePipes(n, split)[1].dia === dia, `both select ${dia} inches`);
+  }
+}
+
+section('duration carried by surface bypass');
+{
+  const IN = await mod('inlet.js'), n = net();
+  n.structures[0].inlet = { ...IN.INLET_DEFAULTS(), clog: 0.9, to: 's2' };
+  n.structures[1].inlet = { ...IN.INLET_DEFAULTS(), location: 'sag' };
+  n.pipes = [{ ...n.pipes[1], id: 'q1' }];   // only S2 has a pipe, fed entirely by S1 over the surface
+  for (const [tc, expected, dia] of [[30, 2.972877, 12], [10, 5.043594, 15]]) {
+    n.catchments = [{ ...n.catchments[0], pts: sq(0, 0, 200), C: 0.9, tc }];
+    const project = new PJ.Project();
+    project.state.units = 'ft'; project.state.network = n;
+    const reopened = PJ.Project.fromJSON(JSON.parse(JSON.stringify(project.toJSON()))).project.state.network;
+    for (const network of [n, reopened]) {
+      const f = HY.rationalFlows(network, 'ft', { velocity: () => 1 }), p = f.pipes.get('q1'), b = f.inlets.get('s2');
+      near(b.captured, expected, 1e-6, `sag capture at ${tc} min`);
+      near(p.tc, tc, 1e-12, 'no extra surface travel or reset to minimum tc');
+      near(p.Q, b.captured, 1e-12, 'first pipe carries the sole contribution at its source duration');
+      const size = HY.sizePipes(network, f)[0];
+      ok(size.Q === p.Q && size.dia === dia, `sizing uses the same flow and selects ${dia} inches`);
+    }
+  }
+}
+{
+  const IN = await mod('inlet.js'), n = net();
+  const grate = (to) => ({ ...IN.INLET_DEFAULTS(), clog: 0.5, to });
+  n.structures[0].inlet = grate('s2'); n.structures[1].inlet = grate('s3');
+  n.structures[2].inlet = { ...IN.INLET_DEFAULTS(), location: 'sag' };
+  n.structures.push({ id: 's4', x: 0, y: 200, inlet: grate('s2') }, { id: 's5', x: 520, y: 0 }, { id: 's6', x: 640, y: 0 });
+  n.pipes = [{ id: 'p3', from: 's3', to: 's5' }, { id: 'p5', from: 's5', to: 's6' }];
+  const [a, b] = n.catchments;
+  a.tc = 30; b.C = 0; b.tc = 90;
+  n.catchments.push({ ...a, id: 'k3', to: 's3', tc: 15 }, { ...a, id: 'k4', to: 's4', tc: 45 });
+  const run = () => HY.rationalFlows(n, 'ft', { velocity: () => 1 });
+  const f = run();
+  near(f.pipes.get('p3').tc, 45, 1e-12, 'two donors and a dry relay retain the longest contributing duration');
+  near(f.pipes.get('p5').tc, 47, 1e-12, 'only the 120 ft pipe adds two minutes');
+  n.structures[2].inlet = { ...grate('s5'), clog: 1 };   // complete bypass in the inlet solver
+  const blocked = run();
+  near(blocked.pipes.get('p3').Q, 0, 1e-12, 'the blocked grate contributes nothing to its pipe');
+  near(blocked.pipes.get('p5').tc, 45, 1e-12, 'the bare receiver gets the surface duration without the parallel pipe travel');
+  delete n.structures[2].inlet;
+  n.structures[3].inlet.location = 'sag';
+  near(run().pipes.get('p3').tc, 30, 1e-12, 'a fully captured donor sends no duration');
+  n.catchments[2].tc = 55;
+  near(run().pipes.get('p3').tc, 55, 1e-12, 'a longer local duration still governs');
+  b.C = 0.5;
+  near(run().pipes.get('p3').tc, 90, 1e-12, 'a wet relay also forwards its own duration');
+}
+
+{
+  const IN = await mod('inlet.js');
+  // Full interception by a depressed grate or by the grate after a sweeper's curb opening.
+  for (const [units, side, C, Lc] of [['ft', 35, 0.9], ['m', 10, 0.9], ['ft', 25, 0.25, 2.2], ['m', 10, 0.05, 0.72]]) {
+    const n = net(), metric = units === 'm', inlet = { ...IN.INLET_DEFAULTS(units), to: 's2' };
+    if (Lc) { inlet.kind = 'combined'; inlet.Lc = Lc; }
+    else { inlet.gutter.W = inlet.W; inlet.gutter.a = metric ? 0.03 : 0.1; }
+    n.structures[0].inlet = inlet;
+    n.structures[1].inlet = { ...IN.INLET_DEFAULTS(units), location: 'sag' };
+    n.pipes = [n.pipes[1]];
+    n.catchments[0] = { ...n.catchments[0], pts: sq(0, 0, side), C, tc: 30 };
+    n.catchments[1] = { ...n.catchments[1], pts: sq(125, 0, metric ? 100 : 200), C: 0.9, tc: 10 };
+    const f = HY.rationalFlows(n, units), a = f.inlets.get('s1'), b = f.inlets.get('s2'), p = f.pipes.get('p2');
+    ok(a.Eo === 1 && a.Rf === 1 && a.captured === a.arriving && a.bypass === 0, `${units} ${a.form} captures all inflow exactly`);
+    ok(b.bypassIn === 0 && p.tc === 10 && HY.sizePipes(n, f, units)[0].dia === (metric ? 525 : 15), 'no phantom duration or smaller pipe');
+    near(p.Q, b.own, 1e-12, 'the receiving sag keeps its local flow');
+    if (!Lc) {
+      const splash = IN.runInlet({ ...inlet, Vo: a.V - 1e-8 }, a.arriving, units);
+      near(splash.bypass / a.arriving, (metric ? 0.295 : 0.09) * 1e-8, 1e-15, 'full width still permits splash-over');
+    }
+    inlet.clog = 1e-9;
+    const partial = HY.rationalFlows(n, units), r = partial.inlets.get('s1');
+    near(r.bypass / r.arriving, inlet.clog, 1e-15, 'small genuine bypass survives full frontal interception');
+    ok(partial.pipes.get('p2').tc === 30, 'the contributing duration follows genuine bypass');
+  }
+}
+
 section('sizing and the grade lines');
 {
   const N = net(12, 12);

@@ -141,8 +141,13 @@ section('in the PDF plot');
 
 section('untrusted parcels, the project file');
 {
-  const c = PC.cleanParcel({ id: 'r5', name: 'A\u0007B', pts: [{ x: 0, y: 0, b: 7 }, { x: 'x', y: 1 }, { x: 1, y: 0, b: 0.5 }, { x: 1, y: 1 }] });
-  ok(c && c.name === 'A B' && c.pts.length === 3 && !('b' in c.pts[0]) && c.pts[1].b === 0.5, 'bad corner dropped, a bulge over 1 dropped, name cleaned');
+  const c = PC.cleanParcel({ id: 'r5', name: 'A\u0007B', pts: [{ x: 0, y: 0, b: 100 }, { x: 'x', y: 1 }, { x: 1, y: 0, b: 0.5 }, { x: 1, y: 1 }] });
+  ok(c && c.name === 'A B' && c.pts.length === 3 && !('b' in c.pts[0]) && c.pts[1].b === 0.5, 'bad corner dropped, an unsupported bulge dropped, name cleaned');
+  for (const b of [-99, 7, -100, Infinity, NaN, '2']) {
+    const p = PC.cleanParcel({ pts: [{ x: 0, y: 0, b }, { x: 1, y: 0 }, { x: 0, y: 1 }] });
+    ok(p.pts[0].b === (b === -99 || b === 7 ? b : undefined), 'only supported finite bulges survive: ' + b);
+  }
+  ok(PC.parseCalls('C R 10 D 359 left').errors.length === 1, 'refuse a sweep beyond the supported bulge range before drawing');
   ok(PC.cleanParcel({ pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }) === null && PC.cleanParcel(null) === null, 'two straight corners: no parcel');
   ok(PC.cleanParcel({ pts: [{ x: 0, y: 0, b: 1 }, { x: 1, y: 0, b: 1 }] }) !== null, 'two corners with curves (a circle) are a parcel');
   const p = new PJ.Project();

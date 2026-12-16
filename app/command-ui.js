@@ -16,7 +16,8 @@ export function mountCommand(ctx) {
       case 'new': case 'close': if (await confirmDiscard()) { ST.project = new Project(); ST.project.state.units = newProjectUnits(); ST.projectTarget = null; rebind(); ST.sel = null; ST.selPvi = -1; ST.lastReport = null; refresh(); view.fit(null); say(t(c === 'close' ? 'cv.close.done' : 'cv.new.done')); window.dispatchEvent(new CustomEvent('cc-doc-new')); } break;   // 0.12 DI.1: the new drawing starts today, by the signed-in person; 0.12 FX.666 (m-1711): Close is the same, back to an empty project (asks about unsaved changes)
       case 'open': if (ctx.fileHost.kind === 'desktop') await openHostFiles(await ctx.fileHost.openFile({ types: ctx.OPEN_TYPES, multiple: true })); else ui.file.click(); break;
       case 'save': await ctx.saveProject(); break;
-      case 'save-older': ctx.saveOlder(); break;   // 0.11 DC.27
+      case 'save-as': ui.saveas?.showModal(); break;   // owner 2026-12-12: the format list; its choices are the commands below
+      case 'save-older': ctx.saveOlder(); break;   // 0.11 DC.27 (a choice in Save as…)
       case 'landxml': ctx.exportLandXml(); break;
       case 'dxf': ctx.exportDxf(); break;
       case 'dwg': ctx.dwgDialog(); break;
@@ -47,11 +48,13 @@ export function mountCommand(ctx) {
       case 'fit': if (is3D()) ctx.view3d.view.fit(); else ctx.fitAll(); break;
       case 'view3d': await show3D(!is3D()); break;
       default:
+        if (c.startsWith('dw-')) { if (is3D()) await show3D(false); ctx.dwUi.command(c); break; }   // 0.14 FX.958: the Drawing tab
         if (ctx.dpUi.command(c) || ctx.pgUi.command(c)) break;   // 0.12 CV.7 / CV.8: design-point, point-groups
+        if (ctx.sfUi.command(c) || ctx.soUi.command(c) || ctx.cpUi.command(c) || ctx.svUi.command(c)) break;   // 0.13.1 s-2582 / s-2578: edit-boundary, sf-*, station-offset; MW.284: surface-volume
         if (ctx.lsUi.command(c)) { refresh(); break; }   // 0.7 LD: landscape, ls-*
         if (ctx.plUi.command(c)) { refresh(); break; }   // 0.7 PL: powerlines, pl-*
-        if (ctx.wmUi.command(c) || ctx.issUi.command(c) || ctx.utUi.command(c) || ctx.pkUi.command(c) || ctx.fcUi.command(c)) break;   // 0.8 LC.16: water
-        if (ctx.mtUi.command(c)) break;   // 0.12 SU.2032: measure-3d, measure-sta, label-soe, label-point, label-slope, labels
+        if (ctx.wmUi.command(c) || ctx.issUi.command(c) || ctx.utUi.command(c) || ctx.pkUi.command(c) || ctx.fcUi.command(c) || ctx.ecUi.command(c)) break;   // 0.8 LC.16: water
+        if (ctx.mtUi.command(c) || ctx.syUi.command(c)) break;   // 0.12 SU.2032: measure-3d, measure-sta, label-soe, label-point, label-slope, labels
         if (ctx.geoUi.command(c)) break;   // 0.8 round 2 (civil-geo_PART_2): geo-soil, geo-road, geo-survey, geo-mine, geo-link, geo-rail
         if (ctx.moUi.command(c)) break;   // 0.8 EG.58 (civil_PART_3): mass-options
         if (ctx.solarUi.command(c)) break;   // 0.8 EG.15 (civil_PART_3): solar
@@ -62,6 +65,7 @@ export function mountCommand(ctx) {
         if (ctx.tpUi.command(c)) break;
         if (ctx.coUi.command(c)) break;   // 0.13 FX.780: corridors (the Corridors panel, corridors-ui.js)
         if (ctx.oaUi.command(c)) break;   // 0.13 WB.11: offset-alignment (the Offset alignment panel, offset-alignment-ui.js)
+        if (ctx.alflUi.command(c)) break;   // MW.172: alignment-from-line (alignment-from-line-ui.js)
         if (ctx.slUi.command(c)) break;   // 0.13 FX.803: sample-lines (the Sample lines panel, samples-ui.js)
         if (ctx.fltUi.command(c)) break;   // 0.13 FX.802: fl-trim, fl-extend, fl-break, fl-join, fl-reverse, fl-terrain, fl-group, fl-offset, fl-slope, fl-long, fl-team
         if (ctx.fgUi.command(c)) break;   // 0.13 FX.777: feature-groups (the Feature groups dialog, feature-groups-ui.js)

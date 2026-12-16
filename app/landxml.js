@@ -41,6 +41,7 @@ import { METRES_PER, formatStation, footOf, footOfLinearUnit, LANDXML_FOOT } fro
 import { cutLists } from './landxml-lists.js';   // 0.11 PERF.33: the TIN's <Pnts> / <Faces> read as a stream, no element tree
 import { TextChunks } from './chunks.js';   // PERF.26: lib/textout/chunks.js, copied by tools/textout/sync.mjs
 import { groupKey } from './points.js';
+import { distinctProfileStations } from './profile.js';
 import { cubicParamFor, buildAlignment, spiralAt, spiralConstants } from './alignment.js';   // 0.7.1 71.26: rail transitions in and out; CV.1: the curves' stations for a Cant read back
 
 /** 0.7.1 71.26: LandXML spiType ↔ alignment.js transition kinds (other spiral types are named and skipped on reading). */
@@ -183,7 +184,7 @@ export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', f
       // Slice 1: station equations (internal = the station along the alignment where it applies; back as the stationing before reaches it)
       (al.eqs || []).forEach((q, i) => L.push(`      <StaEquation staInternal="${num(q.internal)}" staBack="${num(al.eqBack(i))}" staAhead="${num(q.ahead)}" staIncrement="increasing"${q.desc ? ` desc="${esc(q.desc)}"` : ''}/>`));
       if (a.cant?.plan) { const cx = cantXml({ name: a.name, plan: a.cant.plan, rail: a.cant.rail, units, speed: a.cant.speed, alignment: al }); if (cx) L.push(cx); }   // CV.1 2026-11-12: a railway's cant (the schema's place: after CoordGeom)
-      const eg = a.eg, fgs = [a.profile, ...(a.more || [])].filter((x) => x?.profile?.pvis?.length);   // Slice 3: every design profile
+      const eg = a.eg, fgs = (a.profiles?.length ? a.profiles : [a.profile, ...(a.more || [])]).filter((x) => x?.profile?.pvis?.length);   // Slice 3: every design profile
       if ((eg && eg.pts?.length) || fgs.length) {
         L.push(`      <Profile name="${esc(a.name)}">`);
         if (eg && eg.pts?.length) {
@@ -317,6 +318,7 @@ export function writeLandXmlLines({ name = 'CivilCraft project', units = 'ft', f
 // ---------------------------------------------------------------------------
 
 const nums = (s) => { const t = String(s || '').trim(); return t ? t.split(/[\s,]+/).map(Number) : []; };
+const profileNumber = (field) => field.trim() ? Number(field) : NaN;
 
 const VERTICAL_NAME_LIMIT = 200;
 const IFC_IDENTIFIER_LIMIT = 255;
@@ -676,14 +678,23 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
     for (const pr of kids(a, 'Profile')) {
       for (const pa of kids(pr, 'ProfAlign')) {
         const pvis = [];
+        let incomplete = false, approximated = false;
         for (const c of pa.children) {
-          const v = nums(textOf(c));
-          if (c.name === 'PVI' && v.length >= 2) pvis.push({ sta: v[0], z: v[1], L: 0 });
-          else if (c.name === 'ParaCurve' && v.length >= 2) pvis.push({ sta: v[0], z: v[1], L: Number(c.attrs.length) || 0 });
-          else if (c.name === 'CircCurve' && v.length >= 2 && Number(c.attrs.radius) > 0) pvis.push({ sta: v[0], z: v[1], L: 0, R: Number(c.attrs.radius) });   // 0.11 FX.366
-          else if (c.name === 'CircCurve' || c.name === 'UnsymParaCurve') note(t('lx.vc.other')), v.length >= 2 && pvis.push({ sta: v[0], z: v[1], L: 0 });
+          if (!['PVI', 'ParaCurve', 'CircCurve', 'UnsymParaCurve'].includes(c.name)) continue;
+          const v = textOf(c).trim().split(/\s*,\s*|\s+/).map(profileNumber);
+          const L = c.name === 'ParaCurve' ? profileNumber(c.attrs.length ?? '0') : 0;
+          const R = c.name === 'CircCurve' ? profileNumber(c.attrs.radius ?? '0') : 0;
+          if (v.length !== 2 || !v.every(Number.isFinite) || !Number.isFinite(L) || !Number.isFinite(R)) {
+            incomplete = true;
+            break;
+          }
+          if (c.name === 'UnsymParaCurve' || (c.name === 'CircCurve' && !(R > 0))) approximated = true;
+          pvis.push({ sta: v[0], z: v[1], L, ...(R > 0 ? { R } : {}) });
         }
-        if (pvis.length >= 2) rec.profiles.push({ name: pa.attrs.name || t('lx.def.profile'), pvis });
+        if (!incomplete && pvis.length >= 2 && distinctProfileStations(pvis)) {
+          rec.profiles.push({ name: pa.attrs.name || t('lx.def.profile'), pvis });
+          if (approximated) note(t('lx.vc.other'));
+        } else (rec.omittedProfileNames ||= []).push(pa.attrs.name || null);
       }
       for (const ps of kids(pr, 'ProfSurf')) {
         const v = nums(textOf(kid(ps, 'PntList2D'))), pts = [];
@@ -691,6 +702,7 @@ export function readLandXml(text, { fast = true, cut: given = null } = {}) {
         if (pts.length) rec.surfProfiles.push({ name: ps.attrs.name || t('lx.def.surface'), pts });
       }
     }
+    if (rec.omittedProfileNames?.length) note(t('in.al.profile.incomplete', { name }));
     out.alignments.push(rec);
   }
   out.networks = [];
@@ -890,8 +902,9 @@ function coordGeomTotalReachesEndpoints(length, els, maxStep) {
   return total.value + total.rounding + ALIGNMENT_FIT_EPSILON >= minChord;
 }
 
+// i18n-ignore: LandXML angularUnit values, file-format tokens
 const RADIANS_PER_LANDXML_ANGLE = {
-  radians: 1, grads: Math.PI / 200, 'decimal degrees': Math.PI / 180, 'decimal dd.mm.ss': Math.PI / 180,
+  radians: 1, grads: Math.PI / 200, 'decimal degrees': Math.PI / 180, 'decimal dd.mm.ss': Math.PI / 180, // i18n-ignore: LandXML file tokens
 };
 
 // LandXML rot controls direction. The numeric delta supplies the sweep magnitude.
@@ -899,6 +912,7 @@ function arcSweepRange(token, angularUnit) {
   const angle = coordGeomMeasure(token), step = coordGeomStep(token);
   if (angle === undefined || !Number.isFinite(step)) return null;
   let magnitude = Math.abs(angle), quantum = step;
+  // i18n-ignore: LandXML angularUnit value, a file-format token
   if (angularUnit === 'decimal dd.mm.ss') {
     if (magnitude > 360) return null;
     const digits = Math.min(100, Math.max(0, -Math.round(Math.log10(step))));

@@ -40,7 +40,7 @@ $__splBoxes = [
 $__splSheets = ['cadcraft' => 'cadcraft-1', 'bimcraft' => 'bimcraft-2', 'civilcraft' => 'civilcraft-1', 'modelcraft' => 'modelcraft-1', 'markupcraft' => 'markupcraft-1',
     'takeoffcraft' => 'takeoffcraft-1', 'detailcraft' => 'detailcraft-1', 'partcraft' => 'partcraft-3', 'supercadcraft' => 'bimcraft-2'];
 $__splDwg = '';
-$__splSheetFile = __DIR__ . '/sheets/' . ($__splSheets[$app['slug'] ?? ''] ?? 'cadcraft-1') . '.svg.inc';
+$__splSheetFile = CC_PUBLIC . '/core/components/sheets/' . ($__splSheets[$app['slug'] ?? ''] ?? 'cadcraft-1') . '.svg.inc';
 if (is_file($__splSheetFile)) {
     $__splDwg = (string)file_get_contents($__splSheetFile);
     $__splDwg = preg_replace('/<!--.*?-->/s', '', $__splDwg) ?? $__splDwg;
@@ -52,8 +52,12 @@ $__devStamp = !empty($__build['is_dev']) && $__area['key'] === 'lab' ? AppBuilds
 $__splVer = Lang::t('shell.bar.ver.tip', ['version' => $__build['label'] . ($__devStamp ? ' ' . $__devStamp['hash'] : '')]);
 $__splArea = !empty($__build['is_dev']) ? (Lang::has('shell.bar.area.lab') ? Lang::t('shell.bar.area.lab') : 'Lab') : '';
 ?>
-<style><?= str_replace('</', '<\/', (string)@file_get_contents(dirname(__DIR__, 2) . '/assets/css/app-splash.css')) ?></style>
+<style><?= str_replace('</', '<\/', (string)@file_get_contents(CC_PUBLIC . (method_exists('AppBuilds', 'styleUrl') ? AppBuilds::styleUrl($__build ?? [], '/assets/css/app-splash.css') : '/assets/css/app-splash.css'))) ?></style>
 <div class="spl spl-m-<?= e(preg_replace('/[^a-z0-9-]/', '', (string)($app['slug'] ?? ''))) ?>" data-splash style="--spl-c:<?= e($__splC) ?>">
+  <?php /* FX (2026-12-12, a Samsung tablet on 0.14: every app closed Studio before its interface showed): inside Studio on Android the logo is drawn FLAT and still.
+     The 3D logo is some 250 stacked 3D layers; an Android web view draws them in the program's own process, and where the graphics driver gives up on them the
+     whole program closes (seen on the emulator: 0.14 died at every app's start, and never with the flat logo). Set here, before the stage is parsed, so no 3D layer is ever made. */ ?>
+  <script>(function(){var f=window.__ccShellFlags;if(f&&f.mobile===true&&/Android/.test(navigator.userAgent))document.currentScript.parentNode.classList.add('spl-flat')})()</script>
   <div class="spl-card">
     <div class="spl-stage" aria-hidden="true">
       <div class="spl-cam">

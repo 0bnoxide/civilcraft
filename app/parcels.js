@@ -23,6 +23,7 @@
  */
 
 import { t } from './i18n.js';
+import { okBulge } from './featureline.js';
 import { bearing, dms, fixed, grouped, unitOf } from './units.js';
 import { signedArea } from './geom2d.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
 
@@ -33,7 +34,7 @@ const wrap = (a) => { a %= TAU; return a < 0 ? a + TAU : a; };
 export function cleanParcel(o) {
   if (!o || typeof o !== 'object' || !Array.isArray(o.pts)) return null;
   const pts = o.pts.filter((p) => p && fin(p.x) && fin(p.y) && Math.abs(p.x) < 1e9 && Math.abs(p.y) < 1e9).slice(0, 5000)
-    .map((p) => (fin(p.b) && p.b !== 0 && Math.abs(p.b) <= 1 ? { x: p.x, y: p.y, b: p.b } : { x: p.x, y: p.y }));
+    .map((p) => (okBulge(p.b) ? { x: p.x, y: p.y, b: p.b } : { x: p.x, y: p.y }));
   if (pts.length < 2 || (pts.length === 2 && !pts.some((p) => p.b))) return null;
   const pob = String(o.pob ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
   return { id: /^r\d{1,16}$/.test(String(o.id)) ? String(o.id) : null, name: String(o.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) || 'Parcel', pts, ...(pob ? { pob } : {}) };
@@ -81,7 +82,7 @@ export function parseCalls(text) {
       if (!(R > 0)) { errors.push({ line: n, msg: t('pc.err.radius') }); return; }
       if (!turn) { errors.push({ line: n, msg: t('pc.err.turn') }); return; }
       if (L > 0) delta = L / R;
-      if (!(delta > 0 && delta < TAU)) { errors.push({ line: n, msg: t('pc.err.delta') }); return; }
+      if (!(delta > 0 && delta < TAU) || !okBulge(Math.tan(delta / 4))) { errors.push({ line: n, msg: t('pc.err.delta') }); return; }
       let chordDir = null;
       if (cb) { chordDir = parseBearing(cb[1]); if (chordDir === null) { errors.push({ line: n, msg: t('pc.err.bearing') }); return; } }
       calls.push({ kind: 'curve', R, delta, turn, chordDir });

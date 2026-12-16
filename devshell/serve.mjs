@@ -94,16 +94,17 @@ function renderPage(query) {
   });
 }
 
+// Refresh the English app strings in the pre-rendered page's existing language tag.
 function fallbackPage() {
   const html = fs.readFileSync(path.join(HERE, 'index.html'), 'utf8');
-  // New and reworded JavaScript labels are available with the snapshot on machines without PHP.
-  return html.replace(/(<script type="application\/json" id="cc-lang">)(.*?)(<\/script>)/s, (tag, open, encoded, close) => {
-    const catalog = JSON.parse(encoded);
-    const en = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'lang', 'en.json'), 'utf8'));
-    const missing = Object.entries(en).filter(([key, value]) => !key.startsWith('@') && catalog.strings[key] !== value);
-    if (!missing.length) return tag;
-    const strings = { ...catalog.strings, ...Object.fromEntries(missing) };
-    return open + JSON.stringify({ ...catalog, strings }).replaceAll('<', '\\u003c') + close;
+  return html.replace(/(<script type="application\/json" id="cc-lang">)([\s\S]*?)(<\/script>)/, (tag, open, data, close) => {
+    try {
+      const catalog = JSON.parse(data);
+      const english = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'lang/en.json'), 'utf8'));
+      const strings = Object.fromEntries(Object.entries(english).filter(([key]) => !key.startsWith('@')));
+      catalog.strings = { ...catalog.strings, ...strings };
+      return open + JSON.stringify(catalog).replaceAll('<', '\\u003c') + close;
+    } catch { return tag; }
   });
 }
 

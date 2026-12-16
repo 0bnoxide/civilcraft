@@ -131,6 +131,24 @@ try {
   await shot('04-profile.png');
   ok(/Offset alignments/.test(await E(() => document.body.innerText)) && await page.locator(`[data-oa-props="${id1}"]`).count() === 1, 'its Properties show the offset alignment block');
   await shot('05-plan.png');
+  // An offset clears the profile bar. Returning to its unchanged parent must rebuild the controls.
+  const showProfile = async (id) => {
+    await page.selectOption('[data-prof-al]', id);
+    await page.waitForFunction((id) => window.civilcraft.pview.data?.align === id, id);
+  };
+  const hasControls = async () => await page.locator('[data-prof-chip="p1"][aria-pressed="true"]').isVisible() && await page.locator('[data-prof-chip-add]').isVisible();
+  const version = await E(() => window.civilcraft.project.version);
+  await showProfile('a1');
+  ok(await hasControls(), 'the parent has an active profile and Add profile');
+  const chip = await page.$('[data-prof-chip="p1"]');
+  await showProfile('a1');
+  ok(chip && await chip.evaluate((b) => b.isConnected), 'rendering the same parent keeps its chip');
+  await showProfile(id1);
+  ok(await page.locator('[data-prof-chips]').isHidden() && await page.locator('[data-prof-chips] button').count() === 0, 'the offset has no profile controls');
+  await showProfile('a1');
+  ok(await hasControls(), 'returning to the same parent restores the active profile and Add profile');
+  await showProfile(id1);
+  ok(await E(() => window.civilcraft.project.version) === version, 'switching alignments leaves the project unchanged');
   await E(() => { localStorage.setItem('cc-workspace', 'docked'); window.dispatchEvent(new CustomEvent('cc-workspace')); }); await page.waitForTimeout(1500);
   await page.waitForSelector('[data-cv-ws-browser]', { timeout: 8000 }).catch(() => {});
   ok(await page.locator(`[data-cv-pb-offsets-of="a1"] [data-cv-pb-offalign="${id1}"]`).count() === 1, 'the Project browser lists it under its parent in Alignments');
@@ -175,6 +193,47 @@ try {
   ok(await E(() => !('offsetAlignments' in window.civilcraft.project.toJSON())), 'and writes without it');
   await E(() => window.civilcraft.command('offset-alignment')); await page.waitForTimeout(500);
   ok(await page.locator('[data-oa-explorer]').isVisible() || await E(() => !!document.querySelector('[data-oa-explorer]')), 'the panel opens on a project with none');
+
+  console.log('\nInvalid parent geometry');
+  const grade = (z) => [{ sta: 0, z, L: 0 }, { sta: 15, z: z + 1, L: 0 }];
+  const corner = { id: 'a1', name: 'Corner', start: 0, pis: [{ x: 0, y: 0, r: 0 }, { x: 10, y: 0, r: 3 }, { x: 10, y: 10, r: 0 }],
+    pvis: grade(100), profId: 'p2', profName: 'Crown', profiles: [{ id: 'p1', name: 'First', color: 'blue', pvis: grade(99) }] };
+  const file = JSON.parse(proj('corner', [corner]));
+  file.offsetAlignments = [{ id: 'oa1', name: 'Edge', parent: 'a1', hz: [{ sta: 0, off: 1 }] }];
+  await open(JSON.stringify(file), 'corner.civilcraft.json');
+  await E(() => window.civilcraft.select({ kind: 'alignment', id: 'a1' }));
+  if (!await page.locator('[data-prof-al]').isVisible()) await E(() => window.civilcraft.command('profile'));
+  const crownActive = async () => await page.locator('[data-prof-chip="p2"][aria-pressed="true"]').isVisible() && await page.locator('[data-prof-chip-add]').isVisible();
+  const cleared = () => E(() => {
+    const c = window.civilcraft, p = c.project, bar = document.querySelector('[data-prof-chips]');
+    return !p.alignment(p.state.alignments[0]).ok && !c.pview.data && bar.hidden && !bar.childElementCount && !document.querySelector('[data-prof-name]');
+  });
+  ok(await crownActive(), 'the valid corner starts on its second profile');
+  const radius = '[data-pi-table] tbody tr:nth-child(2) td:nth-child(4) input';
+  await typeIn(radius, 1000);
+  ok(await cleared(), 'a radius larger than both legs clears the drawing and profile controls');
+  const broken = await E(() => window.civilcraft.project.version);
+  await page.selectOption('[data-prof-al]', 'oa1');
+  await page.selectOption('[data-prof-al]', 'a1');
+  ok(await cleared() && await E(() => window.civilcraft.project.version) === broken, 'returning to the invalid parent keeps controls absent and data unchanged');
+  await E(() => window.civilcraft.project.undo());
+  ok(await crownActive() && await st((s) => s.alignments[0].pis[1].r === 3 && s.alignments[0].profiles.length === 1), 'one Undo restores the radius, active profile and Add profile');
+
+  // These menus live outside the panels. Undo can invalidate their target while a menu has focus.
+  await E(() => window.civilcraft.project.redo());
+  await typeIn(radius, 3);
+  const repaired = await st((s) => JSON.stringify(s.alignments[0]));
+  for (const source of ['chip', 'row']) {
+    if (source === 'row') await page.click('[data-prof-close]');
+    await page.click(`[data-prof-${source}="p1"]`, { button: 'right' });
+    ok(await page.locator('[data-prof-menu="p1"] [data-prof-act="delete"]').isVisible(), `the inactive profile's ${source} menu opens on valid geometry`);
+    await page.keyboard.press('Control+z');
+    ok(await st((s) => s.alignments[0].pis[1].r === 1000) && await page.locator('[data-prof-menu], [data-prof-act], [data-prof-name]').count() === 0,
+      `undoing the repair removes the ${source} menu and its actions`);
+    await page.keyboard.press('Control+y');
+    ok(await st((s) => JSON.stringify(s.alignments[0])) === repaired && await page.locator('[data-prof-active="p2"][aria-pressed="true"]').isVisible(),
+      `Redo restores the repaired alignment and both profiles after the ${source} menu`);
+  }
   ok(problems.length === 0, 'no page errors', problems);
 } finally { await browser.close(); admin('down'); }
 console.log(`\n${pass} passed, ${fail} failed`);

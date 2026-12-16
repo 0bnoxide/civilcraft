@@ -409,7 +409,7 @@ try {
     into.state.units = 'm';
     RD.applyIfcImport(into, back, { eg: -1, refs: false, file: 'more.ifc' });
     const ia = PJ.Project.fromJSON(JSON.parse(JSON.stringify(into.toJSON()))).project.state.alignments[0];
-    ok(ia?.profName === 'Main FG' && JSON.stringify(ia.moreProfiles?.map((m) => m.name)) === JSON.stringify(Object.keys(ALT)), `${schema}: opened, saved and reopened, the alignment keeps the name and both other profiles`, ia && { n: ia.profName, m: ia.moreProfiles?.map((m) => m.name) });
+    ok(ia?.profName === 'Main FG' && !('moreProfiles' in ia) && ia.profiles?.every((m) => near(m.pvis, ALT[m.name])) && JSON.stringify(ia.profiles?.map((m) => m.name)) === JSON.stringify(Object.keys(ALT)), `${schema}: opened, saved and reopened, the alignment keeps the name and both other profiles`, ia && { n: ia.profName, m: ia.profiles?.map((m) => m.name) });
   }
   // a profile that runs past the alignment's ends (−100 … 400 on a 283 long road) or lies wholly off it comes back whole from every schema
   {

@@ -31,10 +31,17 @@ export function sampleSurface(surface, alignment, { step } = {}) {
   });
 }
 
+// Import must not turn a repeated station into a zero-length grade.
+const MIN_STATION_GAP = 1e-6;
+export function distinctProfileStations(pvis) {
+  const stations = pvis.map((p) => p.sta).sort((a, b) => a - b);
+  return stations.every((sta, i) => !i || sta - stations[i - 1] >= MIN_STATION_GAP);
+}
+
 export function buildProfile(pvisIn) {
   const errors = [];
   const pvis = (pvisIn || []).filter((p) => Number.isFinite(p.sta) && Number.isFinite(p.z)).map((p) => ({ ...p })).sort((a, b) => a.sta - b.sta);
-  for (let i = 1; i < pvis.length; i++) if (pvis[i].sta - pvis[i - 1].sta < 1e-6) errors.push(t('prof.err.two', { sta: pvis[i].sta }));
+  for (let i = 1; i < pvis.length; i++) if (pvis[i].sta - pvis[i - 1].sta < MIN_STATION_GAP) errors.push(t('prof.err.two', { sta: pvis[i].sta }));
   const grades = [];
   for (let i = 0; i + 1 < pvis.length; i++) grades.push({ from: pvis[i].sta, to: pvis[i + 1].sta, g: (pvis[i + 1].z - pvis[i].z) / (pvis[i + 1].sta - pvis[i].sta) });
   const curves = [];

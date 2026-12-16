@@ -32,8 +32,11 @@ const LAYOUT = {
   ground: { large: ['file.open'], small: ['surface.cad-open', 'gis.import'] },
   create: { large: ['surface.geo-mine'], small: ['surface.geo-link'] },   // FX.805: what fits no discipline tab; the rest moved
   // FX.805 (s-2467): the discipline tabs (input-civilcraft.js DISCIPLINES)
-  editsurface: { large: ['surface.breakline'], small: ['surface.boundary'] },
+  editsurface: { large: ['surface.breakline'], small: ['surface.boundary', 'surface.points'] },   // FX.845: + Points
+  boundaryedit: { large: ['surface.boundary-extract'], small: ['surface.boundary-remove'] },   // 0.15 FX.1072 (s-2672)
+  tinedit: { large: ['surface.edit-boundary'], small: ['surface.tin-tri', 'surface.tin-add', 'surface.tin-rm'] },   // 0.13.1 s-2582: the rest under the group's arrow
   terrains: { large: ['surface.terrains'], small: ['surface.terrain-templates', 'surface.surface-merge', 'surface.ground-contours'] },
+  surfaceview: { large: ['surface.triangles'], small: [] },   // FX.845
   analyze: { large: ['surface.grades'], small: ['surface.measure', 'surface.eg-earthwork', 'surface.eg-progress'] },
   sitedesign: { large: ['design.pad'], small: ['surface.parking', 'surface.fences', 'surface.ramp'] },
   features: { large: ['surface.feature'], small: ['surface.feature-groups'] },
@@ -43,32 +46,36 @@ const LAYOUT = {
   utilitiesgrp: { large: ['surface.utilities'], small: ['surface.util-run', 'surface.water'] },
   review: { large: ['surface.issues'], small: [] },
   // FX.801 (s-2347): the Geometry tab's groups (input-civilcraft.js GEOMETRY_RIBBON)
-  points: { large: ['surface.design-point'], small: ['surface.point-groups'] },
-  alignments: { large: ['design.alignment'], small: [] },
+  points: { large: ['surface.design-point'], small: ['surface.point-groups', 'surface.station-offset', 'surface.create-points', 'survey.inverse', 'survey.best-fit'] },   // 0.13.1 s-2578
+  alignments: { large: ['design.alignment'], small: ['design.alignment-from-line'] },
   profiles: { large: ['design.profile'], small: ['design.pvi-add'] },
   sections: { large: ['surface.sections'], small: ['surface.free-section', 'surface.section-lines', 'surface.sample-lines'] },
   exchange: { large: ['export.landxml'], small: ['gis.import', 'gis.export'] },
+  drawshapes: { large: ['cvdraw.line'], small: ['cvdraw.polyline', 'cvdraw.arc', 'cvdraw.tarc', 'cvdraw.circle', 'cvdraw.rect'] },   // 0.14 FX.958: the Drawing tab
+  modifyshapes: { large: ['cvdraw.move'], small: ['cvdraw.copy', 'cvdraw.rotate', 'cvdraw.offset', 'cvdraw.fillet'] },
+  traceshapes: { large: ['cvdraw.to-feature'], small: ['cvdraw.to-pad', 'cvdraw.to-parcel'] },
   featurelines: { large: ['surface.fl-terrain'], small: ['surface.fl-group', 'surface.fl-offset', 'surface.fl-slope'] },   // FX.802 (s-2459): the rest under the group's arrow
   clipboard: { large: ['edit.paste'], small: ['edit.cut', 'edit.copy', 'edit.paste-in-place', 'edit.duplicate', 'edit.delete'] },
   selection: { large: ['view.select'], small: ['edit.select-all', 'edit.select-none'] },
   export: { large: ['export.dxf'], small: ['export.dwg', 'export.ifc'] },   // FX.801: LandXML moved to Geometry
-  measure: { large: ['surface.measure'], small: ['measure.two-point', 'measure.station', 'measure.labels', 'measure.label-soe', 'measure.label-point', 'measure.label-slope'] },   // 0.12 SU.2032
+  measure: { large: ['surface.measure'], small: ['measure.two-point', 'measure.station', 'measure.labels', 'measure.label-soe', 'measure.label-point', 'measure.label-slope', 'measure.label-bearing'] },   // 0.12 SU.2032
 };
 const SKIP = new Set(['surface.landscape', 'surface.powerlines']);   // the Workspace group switches workspaces on the ribbon
 const WS_TAB_LABELS = new Set(['input.m.landscape', 'input.m.powerlines']);   // 0.7.1: the style's workspace tabs (context tabs here)
 const TOOLBOX = [   // [label key, [ids]] — the drawing tools; workspaces follow
   ['input.grp.surface', ['surface.breakline', 'surface.boundary', 'surface.feature', 'surface.mass', 'surface.ground-contours', 'surface.river', 'surface.ramp', 'surface.sections', 'surface.free-section', 'surface.grades']],
-  ['input.grp.design', ['design.alignment', 'design.pad', 'design.pipe', 'design.profile']],
+  ['input.grp.design', ['design.alignment', 'design.alignment-from-line', 'design.pad', 'design.pipe', 'design.profile']],
   ['input.grp.view', ['view.select', 'view.fit', 'view.view3d', 'surface.measure', 'measure.two-point', 'measure.station']],   // + measure: 0.12 SU.2032
-  ['input.grp.measure', ['measure.label-soe', 'measure.label-point', 'measure.label-slope', 'measure.labels']],   // 0.12 SU.2032
+  ['input.grp.measure', ['measure.label-soe', 'measure.label-point', 'measure.label-slope', 'measure.label-bearing', 'survey.inverse', 'survey.best-fit', 'measure.labels']],   // 0.12 SU.2032
+  ['input.grp.drawing', ['cvdraw.line', 'cvdraw.polyline', 'cvdraw.arc', 'cvdraw.tarc', 'cvdraw.circle', 'cvdraw.rect', 'cvdraw.move', 'cvdraw.copy', 'cvdraw.rotate', 'cvdraw.offset', 'cvdraw.fillet', 'cvdraw.to-feature', 'cvdraw.to-pad', 'cvdraw.to-parcel']],   // 0.14 FX.958
 ];
 // ORS4 menu (owner 2026-11-27): File, Edit, View and the workspace switcher come first. The drawing groups show where the classic toolbar shows
 // them: Surface in Civil and Power lines, Design in Civil; View and the measure tools everywhere; each workspace's own groups in it alone.
-const FIRST = [['tb-file', 'input.grp.file', ['file.new', 'file.open', 'file.save', 'file.save-older']],
+const FIRST = [['tb-file', 'input.grp.file', ['file.new', 'file.open', 'file.save', 'file.save-as']],
   ['tb-edit', 'input.grp.edit', ['edit.undo', 'edit.redo', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.delete']]];
 // FX.750: the registry groups whose commands the toolbox group lists under its More button (the group keeps every command of its kind)
-const MORE_OF = { 'tb-file': ['file', 'export'], 'tb-edit': ['edit'], tb0: ['surface', 'gis'], tb1: ['design'], tb2: ['view'], tb3: ['measure'], 'tb-workspace': ['-'] };
-const ONLY_IN = { tb0: ['civil', 'powerlines'], tb1: ['civil'] };
+const MORE_OF = { 'tb-file': ['file', 'export'], 'tb-edit': ['edit'], tb0: ['surface', 'gis'], tb1: ['design'], tb2: ['view'], tb3: ['measure'], tb4: ['drawing'], 'tb-workspace': ['-'] };
+const ONLY_IN = { tb0: ['civil', 'powerlines'], tb1: ['civil'], tb4: ['civil'] };
 const ROW1_SHOWN = { 'tb-file': 4, 'tb-edit': 4, tb2: 4, 'tb-workspace': 3 };   // tool rows: how many of a common group show (the rest under ▾)
 /** The Simple layout's own ids for Civil's drawing groups (assets/workspaces/simple-civilcraft…): where each of them shows. */
 const SIMPLE_IN = { surface: ['civil', 'powerlines'], design: ['civil'] };
@@ -88,6 +95,18 @@ export function mountCivilWorkspace({ root }) {
   let engine = null, I = null, frame = 0;
   let shown = null;   // the mounted layout's context (ORS4 menu: toolbox() lays itself out by it)
   const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; engine?.refresh(); }); };
+  // A non-modal window (Address to site, ponds, ...) opens beside the stage in the root, so it is handed the stage's measures: the engine pads the stage by the bars
+  // round the drawing area, and civilcraft.css keeps the window inside that area (--cv-dlg-t / -l / -r = the bars, -h = the room left between them).
+  let boxMo = null, boxRo = null;
+  const DLG_BOX = ['--cv-dlg-t', '--cv-dlg-l', '--cv-dlg-r', '--cv-dlg-h'];
+  const dlgBox = () => {
+    if (!stage?.isConnected) return;
+    const cs = getComputedStyle(stage), pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+    root.style.setProperty('--cv-dlg-t', pt + 'px'); root.style.setProperty('--cv-dlg-l', cs.paddingLeft); root.style.setProperty('--cv-dlg-r', cs.paddingRight);
+    root.style.setProperty('--cv-dlg-h', Math.max(0, stage.clientHeight - pt - pb) + 'px');
+  };
+  const dlgBoxOn = () => { dlgBox(); if (!stage) return; boxMo ||= new MutationObserver(dlgBox); boxMo.observe(stage, { attributes: true, attributeFilter: ['style', 'class'] }); boxRo ||= new ResizeObserver(dlgBox); boxRo.observe(stage); };
+  const dlgBoxOff = () => { boxMo?.disconnect(); boxRo?.disconnect(); for (const k of DLG_BOX) root.style.removeProperty(k); };
   const el = (tag, attrs = {}, ...kids) => {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) { if (v === null || v === undefined || v === false) continue; if (k === 'className') e.className = v; else e.setAttribute(k, v === true ? '' : String(v)); }
@@ -135,10 +154,14 @@ export function mountCivilWorkspace({ root }) {
         const key = pn.label.replace('input.m.', ''), ok = (id) => byId.has(id) && !SKIP.has(id);
         const ids = [...new Set(pn.items.flatMap(itemIds))].filter(ok), rest = [...new Set(pn.more || [])].filter(ok);
         const all = [...ids, ...rest.filter((id) => !ids.includes(id))];
+        // s-2678 (Zane, 2026-12-12): a { split: [ids] } item is ONE tool with a caret (the ribbon engine's `splits`: first id → every id): the others are not drawn again
+        const splits = {};
+        for (const it of pn.items) if (it && Array.isArray(it.split)) { const s = it.split.filter(ok); if (s.length > 1) splits[s[0]] = s; }
+        const inSplit = new Set(Object.values(splits).flatMap((s) => s.slice(1)));
         const lay = LAYOUT[key] || { large: ids, small: [] };
-        const large = lay.large.filter((id) => all.includes(id)), small = lay.small.filter((id) => all.includes(id) && !large.includes(id));
-        const more = all.filter((id) => !large.includes(id) && !small.includes(id));
-        return { id: 'g' + ti + '-' + pi, label: t(pn.label), large, stacks: stack(small), ...(more.length ? { more } : {}) };
+        const large = lay.large.filter((id) => all.includes(id) && !inSplit.has(id)), small = lay.small.filter((id) => all.includes(id) && !large.includes(id) && !inSplit.has(id));
+        const more = all.filter((id) => !large.includes(id) && !small.includes(id) && !inSplit.has(id));
+        return { id: 'g' + ti + '-' + pi, label: t(pn.label), large, stacks: stack(small), ...(Object.keys(splits).length ? { splits } : {}), ...(more.length ? { more } : {}) };
       }).filter((g) => g.large.length || g.stacks.length || g.more?.length);
       if (ti === 0) groups.unshift({ id: 'workspace', label: t('cv.ws.switcher'), large: Object.keys(WS), stacks: [], more: [...SKIP].filter((id) => byId.has(id)) });   // FX.750: the Surface menu's two workspace switches (surface.landscape / surface.powerlines) under its arrow   // owner 2026-11-28: the three workspaces as large buttons side by side, not a small stack
       return { tab: 't' + ti, label: t(tab.label), groups };
@@ -284,7 +307,7 @@ export function mountCivilWorkspace({ root }) {
     const corridors = [...new Set([...cors.map((q) => q[1]), ...ofs.map((q) => q[1])])].map((aid) => { const mine = cors.filter((q) => q[1] === aid), a0 = mine[0] || [0, aid, 0, (ofs.find((q) => q[1] === aid) || [])[3]], mo = ofs.filter((q) => q[1] === aid); return el('li', { className: 'cv-ws-pb-sub', 'data-cv-pb-corridors-of': aid }, el('span', { className: 'cv-ws-pb-sublabel' }, a0[3] + (a0[5] ? ' (' + t('co.badge') + ')' : '')), el('ul', {}, [...mine.map(corridorLi), ...mo.map(offLi)])); });   // WB.11: the offset alignments are listed here too
     for (const li of alignments) { const id = li.firstChild.getAttribute('data-cv-pb-alignment'), mine = ofs.filter((q) => q[1] === id); if (mine.length) li.append(el('ul', { 'data-cv-pb-offsets-of': id }, mine.map(offLi))); }
     const groups = fgs.map(([id, name]) => rich(name, 'data-cv-pb-group', id, () => c.featureGroups?.browserActions?.(id) || [], () => { c.featureGroups?.focus?.(id, { zoom: true }); }, c.featureGroups?.current?.() === id));
-    browser.replaceChildren(group(t('cv.ws.pb.surfaces'), surfaces, t('cv.ws.pb.surfaces.none')), group(t('cv.ws.pb.terrains'), terrains, t('cv.ws.pb.terrains.none')), group(t('cv.ws.pb.corridors'), corridors, t('cv.ws.pb.corridors.none'), cors.length + ofs.length), group(t('cv.ws.pb.groups'), groups, t('cv.ws.pb.groups.none')), group(t('cv.ws.pb.alignments'), alignments, t('cv.ws.pb.alignments.none')),
+    browser.replaceChildren(group(t('cv.ws.pb.sitesurfaces'), surfaces, t('cv.ws.pb.surfaces.none')), group(t('cv.ws.pb.terrains'), terrains, t('cv.ws.pb.terrains.none')), group(t('cv.ws.pb.corridors'), corridors, t('cv.ws.pb.corridors.none'), cors.length + ofs.length), group(t('cv.ws.pb.groups'), groups, t('cv.ws.pb.groups.none')), group(t('cv.ws.pb.alignments'), alignments, t('cv.ws.pb.alignments.none')),
       group(t('cv.ws.pb.sheets'), sheets, t('cv.ws.pb.sheets.none')));
   }
 
@@ -301,6 +324,22 @@ export function mountCivilWorkspace({ root }) {
     if (propsHead && propsHead.parentNode !== propsHome.parent) propsHome.parent.insertBefore(propsHead, propsHome.parent.firstChild);
     if (propsBody.parentNode !== propsHome.parent) propsHome.parent.append(propsBody);
   }
+  // 0.14 FX.971: with Properties in the left panel's palette the right panel holds nothing and steps aside (FX.846), but an add-on's panel (api.ui.panelTab and
+  // panelSection draw in the right panel) is something to hold: the panel is on screen for as long as an add-on section is in it, as it is in the other apps, and says
+  // what it holds (adapter.panelNames.rest, as PartCraft's does). Its emptied Properties section stays out of the way.
+  let propsAside = false;
+  const banner = () => root.querySelector('[data-assist-banner]');
+  const addonSections = () => (right ? right.querySelectorAll(':scope > .shell-addon-section') : []);
+  function rightSync() {
+    if (!right) return;
+    const aside = propsAside && !addonSections().length;
+    root.classList.toggle('cv-ws-noright', aside); right.classList.toggle('ws-hide', aside);
+    propsHome?.parent.classList.toggle('ws-hide', propsAside);
+    // 0.14 FX.993: the assistant-connected banner lives in the right panel; while that panel is aside it sits at the top of the stage (in the flow, never over the plan)
+    const ban = banner();
+    if (ban && stage) { if (aside && ban.parentNode !== stage) stage.insertBefore(ban, stage.firstChild); else if (!aside && ban.parentNode !== right) right.insertBefore(ban, right.firstChild); }
+  }
+  if (right) new MutationObserver(() => { if (propsAside) { rightSync(); soon(); } }).observe(right, { childList: true });
 
   function pickRefs(ids) {
     const c = C(), r = window.ccState?.refs(ids) || []; if (!c || !r.length) return false;
@@ -357,7 +396,7 @@ export function mountCivilWorkspace({ root }) {
     },
     options(s) {
       const running = s.tool && s.tool !== 'select';
-      return { title: running ? s.toolLabel : t('cv.ws.opt.select'), text: running ? root.querySelector('[data-toolhint]')?.textContent || '' : s.selection.length ? t('cv.ws.opt.picked') : t('cv.ws.opt.idle') };
+      return { title: running ? s.toolLabel : t('cv.ws.opt.select'), text: running ? root.querySelector('[data-toolhint]')?.textContent || '' : s.selection.length ? t(shown?.block?.('palettes')?.place === 'left-panel' ? 'cv.ws.opt.picked.left' : 'cv.ws.opt.picked') : t('cv.ws.opt.idle') };
     },
     toolOptions: () => null,
     showProperties() { (propsHead || root.querySelector('[data-props-h]'))?.scrollIntoView({ block: 'nearest' }); (propsBody || root.querySelector('[data-props]'))?.querySelector(':is(input, select, button)')?.focus(); },
@@ -382,8 +421,17 @@ export function mountCivilWorkspace({ root }) {
     viewports: { flat: true, set: (layout) => C()?.viewports?.set(layout === 'four' ? 'four' : 'single') },   // 0.12 FX.306 (four plan panes; the 3D site view stays its own view)
     toolbar: () => root.querySelector(':scope > .cv-tools'),
     hide: [],
-    entered(ctx) { shown = ctx; root.classList.toggle('cv-ws-palettes', ctx.has('palettes')); soon(); },
-    left() { shown = null; root.classList.remove('cv-ws-palettes'); propsHome_(); },
+    panelNames: { rest: { el: right, name: t('shell.ws.addons') } },   // 0.14 FX.971: what the right panel holds once Properties moved to the palette
+    // 0.13 FX.846 (s-2488): with Properties in the left panel's palette (the Ribbon and project browser layout, PRO-cad1 ...) the app's own right panel was left on screen EMPTY,
+    // headed "Properties", while the real Properties sat in a short pane at the left: "the alignment properties box is glitching". The right panel steps aside, as DetailCraft's does.
+    entered(ctx) {
+      shown = ctx; root.classList.toggle('cv-ws-palettes', ctx.has('palettes'));
+      propsAside = ctx.has('palettes') && ctx.block?.('palettes')?.place === 'left-panel';
+      rightSync();   // 0.14 FX.971: steps aside only while no add-on section is in it
+      dlgBoxOn(); soon();
+    },
+    leaving() { propsAside = false; rightSync(); },
+    left() { shown = null; dlgBoxOff(); root.classList.remove('cv-ws-palettes'); propsAside = false; rightSync(); propsHome_(); },
     refresh() { if (propsBody && (!propsBody.isConnected || (propsHead && !propsHead.isConnected))) propsHome_(); for (const m of mirrors) m.ccSync?.(); renderBrowser(); },
     resized() { C()?.view?.resize?.(); C()?.view3d?.view?.resize?.(); },
   };

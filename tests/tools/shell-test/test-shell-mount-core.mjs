@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* SPDX-License-Identifier: Apache-2.0 */
+// needs-args: <before-dir> holding <app>/shell-mount.js (the old files)
 /**
  * test-shell-mount-core.mjs — 0.11 PERF.74: the seven apps that carried the doc's mount block in their own shell-mount.js now import it from
  * the shared shell-mount-core.js. For each app, the OLD block (from a before-copy of its shell-mount.js) and the NEW path (the app's
@@ -18,7 +19,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const [BEFORE, ...want] = process.argv.slice(2);
 if (!BEFORE) { console.error('usage: test-shell-mount-core.mjs <before-dir> [app …]'); process.exit(2); }
 const APPS = want.length ? want : ['cadcraft', 'modelcraft', 'detailcraft', 'bimcraft', 'markupcraft', 'partcraft', 'takeoffcraft'];
-const CORE_PATH = path.join(ROOT, 'public_html/assets/js/shell-mount-core.js');
+const CORE_PATH = path.join(ROOT, 'public_html/assets/scripts/shell-mount-core.js');
 const CORE = fs.readFileSync(CORE_PATH, 'utf8');
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log('  FAIL ' + m); } };

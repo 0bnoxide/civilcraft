@@ -74,7 +74,7 @@ try {
   ok(JSON.stringify((a0.moreProfiles || []).map((x) => x.name)) === JSON.stringify(S3.slice(1)), 'the other two are kept, in order', a0.moreProfiles?.map((x) => x.name));
   ok(notes.length === 1 && notes[0] === 'Alignment "CL-Main": designing with "FG Design"; 2 more design profiles were kept and will be exported.', 'opening says which is used and that the rest are kept', notes);
   const back = reopen(p);
-  ok(JSON.stringify(back.state.alignments[0].moreProfiles?.map((x) => x.name)) === JSON.stringify(S3.slice(1)), 'the project file keeps them');
+  ok(JSON.stringify(back.state.alignments[0].profiles?.map((x) => x.name)) === JSON.stringify(S3.slice(1)), 'the project file keeps them');
   const out = exportOf(back);
   ok(JSON.stringify(names(out)) === JSON.stringify(S3), 'the export writes all three, in order', names(out));
   ok((out.match(/<Profile /g) || []).length === 1, 'inside one Profile element');
@@ -89,20 +89,20 @@ try {
   ok(q.useOtherProfile(id, 1) === true, 'useOtherProfile(id, 1)');
   const a1 = q.state.alignments[0];
   ok(a1.profName === 'FG Alt B' && a1.pvis[0].z === 3002, 'FG Alt B is now designed with', { name: a1.profName, z: a1.pvis[0]?.z });
-  ok(JSON.stringify(a1.moreProfiles.map((x) => x.name)) === JSON.stringify(['FG Alt A', 'FG Design']), 'FG Design takes its place in the list', a1.moreProfiles.map((x) => x.name));
+  ok(JSON.stringify(a1.profiles.map((x) => x.name)) === JSON.stringify(['FG Alt A', 'FG Design']), 'FG Design takes its place in the list', a1.profiles.map((x) => x.name));
   ok(q.designProfile(a1).pvis[0].z === 3002 && q.designProfile(a1).pvis[0].z !== fg0[0], 'the computed design profile follows');
   ok(JSON.stringify(names(exportOf(q))) === JSON.stringify(['FG Alt B', 'FG Alt A', 'FG Design']), 'the export leads with the design profile', names(exportOf(q)));
   q.undo();
   const a2 = q.state.alignments[0];
-  ok(a2.profName === 'FG Design' && JSON.stringify(a2.moreProfiles.map((x) => x.name)) === JSON.stringify(S3.slice(1)), 'one undo step puts it back');
+  ok(a2.profName === 'FG Design' && JSON.stringify(a2.profiles.map((x) => x.name)) === JSON.stringify(S3.slice(1)), 'one undo step puts it back');
   ok(q.useOtherProfile(id, 5) === false && q.useOtherProfile('a999', 0) === false, 'no such profile → false, nothing changes');
 
   section('an alignment with no design profile of its own');
   const e = reopen(p), ea = e.state.alignments[0];
-  e.change('clear', (s) => { s.alignments[0].pvis = []; s.alignments[0].moreProfiles = s.alignments[0].moreProfiles.slice(0, 1); });
+  e.change('clear', (s) => { s.alignments[0].pvis = []; s.alignments[0].profiles = s.alignments[0].profiles.slice(0, 1); });
   e.useOtherProfile(ea.id, 0);
   const eb = e.state.alignments[0];
-  ok(eb.profName === 'FG Alt A' && eb.pvis.length === 3 && !('moreProfiles' in eb), 'using the only other profile leaves no empty one behind', eb.moreProfiles);
+  ok(eb.profName === 'FG Alt A' && eb.pvis.length === 3 && !('moreProfiles' in eb) && !('profiles' in eb), 'using the only other profile leaves no empty one behind', eb.moreProfiles);
 
   section('too many profiles');
   const many = Array.from({ length: PJ.MAX_MORE_PROFILES + 4 }, (_, i) => 'P' + i);
@@ -118,10 +118,10 @@ try {
   ok(exportOf(one.p) === plain, 'its export is byte-identical to one written without the list');
   const raw = p.toJSON(), good = raw.alignments[0].moreProfiles[0];
   const bad = PJ.Project.fromJSON(JSON.parse(JSON.stringify({ ...raw, alignments: [{ ...raw.alignments[0], moreProfiles: [good, null, 5, { name: 'short', pvis: [good.pvis[0]] }, { name: 7, pvis: good.pvis }, { name: '  ', pvis: [...good.pvis, { sta: 'x', z: 1 }] }] }] }))).project;
-  const bl = bad.state.alignments[0].moreProfiles;
-  ok(bl.length === 3 && bl[0].name === 'FG Alt A' && bl[1].name === t('lx.def.profile') && bl[2].name === t('lx.def.profile') && bl[2].pvis.length === 3, 'bad entries dropped, a profile needs 2 PVIs, a missing name is given one', bl.map((x) => [x.name, x.pvis.length]));
+  const bl = bad.state.alignments[0].profiles;
+  ok(bl.length === 3 && bl[0].name === 'FG Alt A' && bl[1].name === t('prof.default') + ' 3' && bl[2].name === t('prof.default') + ' 4' && bl[2].pvis.length === 3, 'bad entries dropped, a profile needs 2 PVIs, a missing name is given one', bl.map((x) => [x.name, x.pvis.length]));
   const notList = PJ.Project.fromJSON(JSON.parse(JSON.stringify({ ...raw, alignments: [{ ...raw.alignments[0], moreProfiles: 'x' }] }))).project;
-  ok(!('moreProfiles' in notList.state.alignments[0]), 'a list that is not a list is ignored');
+  ok(!('moreProfiles' in notList.state.alignments[0]) && !('profiles' in notList.state.alignments[0]), 'a list that is not a list is ignored');
 } catch (e) {
   fail++;
   console.log('  FAIL threw: ' + (e.stack || e));
