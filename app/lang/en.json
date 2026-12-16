@@ -944,6 +944,11 @@
     "cv.surf.use.toobig": "Status when the swap is refused because the old ground has more points than one extra surface may hold, so it could not be kept whole.",
     "cv.lx.surfaces.kept": "Note after opening a LandXML file with several surfaces; {name} = the one opened as the existing ground, {n} = how many more were kept, {list} = their names (quoted, comma-separated).",
     "cv.lx.surfaces.dropped": "Note after opening a LandXML file with more surfaces than are kept; {n} = how many were not opened.",
+    "cv.lx.profsurf.status": "Dismissible warning above the drawing after LandXML Open for {n} omitted ground profiles. Use exact singular for the English fallback.",
+    "cv.lx.profsurf.sampled": "LandXML Open report. {name} is the alignment, {list} the quoted names of {n} supplied ground profiles. The project surface provides the elevations.",
+    "cv.lx.profsurf.none": "LandXML Open report. {name} is the alignment, {list} the quoted names of {n} supplied ground profiles. No usable ground profile can be sampled.",
+    "lx.in.profsurf.item": "An alignment {name} and its supplied ground profile names {list} in the LandXML import dialog.",
+    "lx.in.profsurf": "LandXML import dialog before choosing ground. {list} names the affected alignments and their supplied ground profiles.",
     "cv.lx.surfaces.notin": "Note after opening a LandXML file whose other surfaces have no triangles (no TIN definition); {n} = how many.",
     "ifc.in.kept": "Said after an IFC import, after ifc.in.done; {n} = how many of the file's other surfaces were kept as the project's other surfaces.",
     "ifc.in.kept.full": "Said after an IFC import when the project had no room for more surfaces; {n} = how many were not kept, {max} = the most a project keeps.",
@@ -4741,6 +4746,20 @@
     "one": "1 more surface was not opened (too many).",
     "other": "{n} more surfaces were not opened (too many)."
   },
+  "cv.lx.profsurf.status": {
+    "=1": "The supplied ground profile was not retained.",
+    "other": "The supplied ground profiles were not retained."
+  },
+  "cv.lx.profsurf.sampled": {
+    "=1": "On alignment \"{name}\", ground profile {list} was not retained. Ground elevations were sampled from the project surface when the file opened.",
+    "other": "On alignment \"{name}\", ground profiles {list} were not retained. Ground elevations were sampled from the project surface when the file opened."
+  },
+  "cv.lx.profsurf.none": {
+    "=1": "On alignment \"{name}\", ground profile {list} was not retained. No ground profile was available when the file opened.",
+    "other": "On alignment \"{name}\", ground profiles {list} were not retained. No ground profile was available when the file opened."
+  },
+  "lx.in.profsurf.item": "alignment \"{name}\" ({list})",
+  "lx.in.profsurf": "Ground profiles from the file will not be retained for {list}. CivilCraft samples the selected ground surface where it covers the alignment. Without coverage, no ground profile is available.",
   "cv.lx.surfaces.notin": {
     "one": "1 more surface has no triangles in the file and was not opened.",
     "other": "{n} more surfaces have no triangles in the file and were not opened."

@@ -130,6 +130,27 @@ export function mountFiles(ctx) {
     return newLandXml(d, name);
   }
 
+  // A new project has its ground. In the import dialog the user can still choose it.
+  function noteGroundProfiles(notes, alignments, project) {
+    const pending = [];   // the import dialog shows only the first 12 notes
+    // Keep the suffix and an ordinal so shortened names remain distinguishable even with a common prefix and suffix.
+    const label = (name, i) => name.length <= 120 ? cleanText(name, 120) : cleanText(name, 80) + '…' + cleanText(name.slice(-30)) + ' [' + (i + 1) + ']';
+    let count = 0;
+    for (const [i, a] of alignments.entries()) {
+      if (!a.surfProfiles.length) continue;
+      const names = [...new Set(a.surfProfiles.map((x) => x.name))];
+      count += names.length;
+      const vars = { name: label(a.name, i), list: names.map((n, j) => '"' + label(n, j) + '"').join(', '), n: names.length };
+      if (!project) { pending.push(t('lx.in.profsurf.item', vars)); continue; }
+      const samples = project.egProfile(project.state.alignments[i]);
+      // As in the LandXML writer, a ground profile needs at least two consecutive elevations.
+      const sampled = samples.some((p, j) => j > 0 && p.z !== null && samples[j - 1].z !== null);
+      notes.push(t(sampled ? 'cv.lx.profsurf.sampled' : 'cv.lx.profsurf.none', vars));
+    }
+    if (pending.length) notes.push(t('lx.in.profsurf', { list: pending.join(', ') }));
+    return count;
+  }
+
   /** A LandXML file into the project as it is: lengths converted to the project's unit and foot, the coordinate systems checked,
    *  then the shared import dialog (applyIfcImport: same-name surfaces and alignments compared, one undo step). Points, pipe
    *  networks and feature lines stay out (counted in the notes); "Open as a new project" opens it as before. */
@@ -178,6 +199,7 @@ export function mountFiles(ctx) {
     }
     const flat = d.surfaces.filter((x) => !x.faces.length).length;
     if (flat) notes.push(t('cv.lx.surfaces.notin', { n: flat }));
+    noteGroundProfiles(notes, d.alignments);
     const left = [d.points.length, d.networks?.length || 0, d.features?.length || 0];
     if (left.some(Boolean)) notes.push(t('lx.in.left', { points: left[0], nets: left[1], fl: left[2] }));
     const r = {
@@ -318,11 +340,13 @@ export function mountFiles(ctx) {
     if (flOff) notes.push(t('cv.lx.fl.off', { n: flOff }));
     p.version++; p.saved = p.version;
     { const tin = p.state.surface.tin, nPts = tin && Array.isArray(tin.pts) ? tin.pts.length : p.points.length; if (nPts >= ASYNC_FROM) await primeWithStatus(p, nPts); }   // 0.11 PERF.33
+    const omittedGround = noteGroundProfiles(notes, d.alignments, p);
     if (cs?.ground) p.state.landXmlSource = await landXmlGroundSource(p, cs, d.linearUnit, name);
     p.undoStack = [];
     if (ctx.project !== before || before.version !== version || before.documentGeneration !== generation) return;
     performance.mark?.('cv-open:surface');
-    ctx.project = p; rebind(); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
+    const warning = omittedGround ? t('cv.lx.profsurf.status', { n: omittedGround }) : '';
+    ctx.project = p; rebind(warning); ctx.sel = null; ctx.selPvi = -1; ctx.lastReport = notes.length ? notes : null;
     refresh(); fitAll();
     performance.mark?.('cv-open:shown');
     say(t('cv.lx.opened', { file: name, points: t('cv.pts.n', { n: d.points.length, count: num(d.points.length) }), surfaces: t('cv.surfaces.n', { n: d.surfaces.length }), alignments: t('cv.als.n', { n: d.alignments.length }) }) + (crsNote ? ' ' + crsNote : ''));
