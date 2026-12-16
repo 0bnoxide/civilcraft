@@ -205,7 +205,7 @@ body.app-shell .sp-tab { bottom: 2.6rem; }
 .cv-status { grid-area: status; display: flex; align-items: center; gap: 1.1rem; padding: .25rem 1rem; font-size: .8125rem; background: var(--sheet-2); border-top: var(--pen-1) solid var(--line); min-width: 0; }
 .cv-coords, .cv-elev, .cv-staoff { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
 .cv-status-msg { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; text-align: right; }
-.cv:has(.cv-open-warning:not([hidden])) .cv-status-msg { white-space: normal; overflow-wrap: anywhere; }
+.cv:has(.cv-open-warning:not([hidden])) .cv-status-msg { white-space: normal; overflow-wrap: anywhere; max-height: 2lh; overflow-y: auto; }
 
 /* ---- dialogs ---- */
 .cv-dialog { width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; color: var(--ink); background: var(--sheet-2); border: var(--pen-2) solid var(--ink); border-radius: var(--radius); }
