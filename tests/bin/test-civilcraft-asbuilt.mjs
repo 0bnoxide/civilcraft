@@ -66,6 +66,18 @@ const str = AB.checkString(al, [pt(1, 1050, 5000, 101.02), pt(2, 1100, 4999.7, 1
   ok(AB.offText(0.3, 'ft') === '0.30 R' && AB.offText(-0.05, 'ft') === '0.05 L', 'R and L');
 }
 
+section('station equations in the table, CSV and PDF sheets');
+{
+  const eq = AL.buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], eqs: [{ internal: 500, ahead: 300 }] });
+  const result = AB.checkString(eq, [pt(1, 600, 0, 106), pt(2, 450, 0, 104.5), pt(3, 700, 100, 107)], { ...sTol, level: (s) => 100 + s / 100 });
+  const col = AB.columns('string', 'ft')[1];
+  ok(result.rows.map((r) => r.sta).join() === '450,600,700' && by(result.rows, 1).dz === 0, 'raw stations drive geometry, profile level and row order');
+  ok(result.rows.map(col.get).join() === '4+50.00,4+00.00,5+00.00', 'show equation stations even for a shot beyond reach');
+  const opts = { title: 'Check', units: 'ft', tol: sTol };
+  ok(AB.asBuiltCsv('string', result, opts).includes('4+00.00'), 'CSV reports the displayed station');
+  ok(AB.asBuiltSheets('string', result, opts).sheets[0].views[0].texts.some((x) => x.text === '4+00.00'), 'PDF reports the displayed station');
+}
+
 section('design surface');
 const surf = AB.checkSurface([pt(1, 50, 50, 10.52), pt(2, 20, 20, 10.1), pt(3, 200, 0, 5), pt(4, 10, 10, null)],
   { elevation: (x, y) => (x >= 0 && x <= 100 && y >= 0 && y <= 100 ? 10 + x / 100 : null), tolV: 0.05 });

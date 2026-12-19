@@ -46,12 +46,15 @@ function link(target, at) {
   fs.mkdirSync(path.dirname(at), { recursive: true });
   try { fs.rmSync(at, { recursive: true, force: true }); } catch {}
   try { fs.symlinkSync(path.relative(path.dirname(at), target), at); }
-  catch (e) {
-    // Windows without Developer Mode may not make symlinks: a junction for a folder, a copy for a file
-    if (e.code !== 'EPERM' || process.platform !== 'win32') throw e;
-    const abs = path.resolve(path.dirname(at), target);
-    if (fs.statSync(abs).isDirectory()) fs.symlinkSync(abs, at, 'junction'); else fs.copyFileSync(abs, at);
-  }
+  catch (e) { throw symlinkRefused(e); }
+}
+/**
+ * No junction fallback: a junction holds an absolute path, so a recursive delete or copy of a worktree follows it into
+ * the real folder it points at. Windows without Developer Mode refuses symlinks (EPERM): stop and say how to allow them.
+ */
+export function symlinkRefused(e, platform = process.platform) {
+  if (e.code !== 'EPERM' || platform !== 'win32') return e;
+  return new Error('npm test needs symlinks, which Windows refused. Turn on Developer Mode (Settings > System > For developers) or run the terminal as administrator, then run npm test again.');
 }
 
 export function buildMirror() {

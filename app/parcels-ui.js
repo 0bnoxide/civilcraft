@@ -19,10 +19,33 @@ import { t } from './i18n.js';
 import { parseCalls, runCalls, courses, parcelArea, perimeter, legalDescription, parcelLabels, areaWords, rightOfWay, flattenOutline, ROW_TOL, MAX_CORNERS, splitNumber, lotLabel, prefixInUse, nextNames, namesAfter, renumberPlan } from './parcels.js';
 import { floatPanel } from './float-panel.js';
 import { readStation } from './station-box.js';
-import { bearing, dms, fixed, grouped, formatStation, readLength } from './units.js';
+import { bearing, dms, fixed, grouped, formatStation, readLength, unitOf } from './units.js';
 import { pointInPolygon } from './geom2d.js';
 import { STD, MAX_HATCH, stylesOf, styleOf, styledParcels, setParcelStyle } from './parcel-styles.js';
 import { createStylesPanel, styleSwatch } from './parcel-styles-ui.js';
+
+/** A blank endpoint means the alignment limit. A skipped station is an error, never a blank. */
+export function readRowStation(al, text, units, last = false) {
+  const typed = readStation(text, units);
+  if (typed === undefined) return { error: t('pc.row.err.sta') };
+  // Check default labels for repeats too, but keep blank limits at the actual alignment endpoints.
+  const shown = typed ?? al.display(last ? al.end : al.start);
+  let first = al.internal(shown), end = al.internal(shown, true);
+  // Rounding can put a boundary label just outside its segment. Accept only that exact
+  // displayed number, never a tolerance band inside a gap. A back equation can add a second match.
+  // The supported decimal and station forms (399.34 and 3+99.34) can differ by one floating-point step.
+  const matches = (v) => shown === Number(v.toFixed(unitOf(units).staDec)) || shown === readStation(formatStation(v, units), units);
+  for (const [i, q] of al.eqs.entries()) {
+    const back = al.eqBack(i);
+    if (back <= q.ahead && (shown <= back || shown >= q.ahead)) continue;
+    if (!(shown < q.ahead && matches(q.ahead)) && !(shown > back && matches(back))) continue;
+    if (first === null || first < al.start || first > al.end) first = end = q.internal;
+    else { first = Math.min(first, q.internal); end = Math.max(end, q.internal); }
+  }
+  if (first === null) return { error: t('cv.sta.gap', { sta: text.trim() }) };
+  const value = typed === null ? null : last ? end : first;
+  return { value, repeated: end - first > 1e-9, label: formatStation(shown, units) };
+}
 
 export function createParcels(ctx) {
   const { el } = ctx;
@@ -335,10 +358,9 @@ export function createParcels(ctx) {
     mirror(wl, wr, 'left', 'right');
     mirror(wr, wl, 'right', 'left');
     let result = null;
-    const sta = (v) => formatStation(v, U());
     const num = (v) => fixed(v, 2) + ' ' + L();
     const bad = (input, on) => { if (on) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); };
-    const why = (r) => {
+    const why = (r, sta) => {
       if (r.code === 'radius') return t(r.side === 'left' ? 'pc.row.err.radius.left' : 'pc.row.err.radius.right', { width: num(r.width), radius: num(r.radius), sta: sta(r.sta) });
       if (r.code === 'tight') return t(r.side === 'left' ? 'pc.row.err.tight.left' : 'pc.row.err.tight.right', { sta: sta(r.sta) });
       if (r.code === 'kink') return t('pc.row.err.kink', { sta: sta(r.sta) });
@@ -350,20 +372,21 @@ export function createParcels(ctx) {
     function compute() {
       const a = als().find((q) => q.id === alIn.value);
       if (!a) return { error: t('pc.row.err.alignment') };
-      const al = P().alignment(a);
+      const al = P().alignment(a), sta = (v) => formatStation(al.display(v), U());
       s0.placeholder = sta(al.start); s1.placeholder = sta(al.end);
       const widths = [wl, wr].map((i) => (i.value.trim() === '' ? null : readLength(i.value, U())));
       widths.forEach((w, k) => bad([wl, wr][k], w && !(w.ok && w.value >= 0)));
-      const stas = [s0, s1].map((i) => readStation(i.value, U()));
-      stas.forEach((v, k) => bad([s0, s1][k], v === undefined));
+      const stas = [s0, s1].map((i, k) => readRowStation(al, i.value, U(), k === 1));
+      stas.forEach((v, k) => bad([s0, s1][k], v.error));
       const tv = tol.value.trim() === '' ? { ok: true, value: ROW_TOL } : readLength(tol.value, U());
       bad(tol, !(tv.ok && tv.value > 0));
       if (widths[0] === null || widths[1] === null) return { wait: true };
       if (widths.some((w) => !(w.ok && w.value >= 0))) return { error: t('pc.row.err.width') };
-      if (stas.includes(undefined)) return { error: t('pc.row.err.sta') };
+      const invalid = stas.find((v) => v.error);
+      if (invalid) return invalid;
       if (!(tv.ok && tv.value > 0)) return { error: t('pc.row.err.tol') };
-      const r = rightOfWay(al, { left: widths[0].value, right: widths[1].value, sta0: stas[0], sta1: stas[1], tol: tv.value });
-      return r.ok ? { r, a } : { error: why(r) };
+      const r = rightOfWay(al, { left: widths[0].value, right: widths[1].value, sta0: stas[0].value, sta1: stas[1].value, tol: tv.value });
+      return r.ok ? { r, a, sta, stas } : { error: why(r, sta) };
     }
     function recompute() {
       const c = compute();
@@ -373,11 +396,12 @@ export function createParcels(ctx) {
       if (c.wait) report.replaceChildren(el('p', { className: 'cv-note' }, t('pc.row.wait')));
       else if (c.error) report.replaceChildren(el('div', { className: 'cv-report is-error' }, el('ul', {}, el('li', { 'data-row-error': '' }, c.error))));
       else {
-        const r = c.r;
+        const { r, sta, stas } = c;
         report.replaceChildren(el('div', { className: 'cv-props' },
           el('span', { className: 'k' }, t('pc.area')), el('span', { className: 'v', 'data-row-area': '' }, areaWords(r.area, U())),
-          el('span', { className: 'k' }, t('pc.row.stations')), el('span', { className: 'v', 'data-row-stations': '' }, t('pc.row.stations.v', { a: sta(r.sta0), b: sta(r.sta1) })),
+          el('span', { className: 'k' }, t('pc.row.stations')), el('span', { className: 'v', 'data-row-stations': '' }, t('pc.row.stations.v', { a: stas[0].label ?? sta(r.sta0), b: stas[1].label ?? sta(r.sta1) })),
           el('span', { className: 'k' }, t('pc.row.courses')), el('span', { className: 'v', 'data-row-courses': '' }, grouped(r.pts.length, 0))),
+        ...(stas.some((v) => v.repeated) ? [el('p', { className: 'cv-note', 'data-row-repeated': '' }, t('pc.row.repeated', { length: num(r.sta1 - r.sta0) }))] : []),
         ...r.spirals.map((s) => el('p', { className: 'cv-note', 'data-row-spiral': '' }, t('pc.row.spiral', { sta: sta(s.sta), left: grouped(s.left, 0), right: grouped(s.right, 0) }))));
       }
       redraw();

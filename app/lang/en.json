@@ -2837,6 +2837,7 @@
   "pc.row.tol": "Spiral tolerance ({u})",
   "pc.row.stations": "Stations",
   "pc.row.stations.v": "{a} to {b}",
+  "pc.row.repeated": "For repeated stations, Start uses the first occurrence and End uses the last. The strip spans {length} along the alignment.",
   "pc.row.courses": "Courses",
   "pc.row.spiral": "Spiral at {sta}: {left} short courses stand for it on the left, {right} on the right.",
   "pc.row.wait": "Type a width. The other side takes the same one until you type its own.",
