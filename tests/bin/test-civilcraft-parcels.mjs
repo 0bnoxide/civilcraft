@@ -161,13 +161,26 @@ section('right-of-way station input');
 {
   const { buildAlignment } = await mod('alignment.js');
   const { readRowStation } = await mod('parcels-ui.js');
-  const line = (ahead) => buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], eqs: [{ internal: 500, ahead }] });
+  const line = (ahead, internal = 500) => buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], eqs: [{ internal, ahead }] });
   const al = line(700), read = (s, end = false, a = al) => readRowStation(a, s, 'ft', end);
   ok(read('').value === null && read('8+00').value === 600 && read('900', true).value === 700, 'blank uses the endpoint, typed stations use the equation');
   ok(read('bad').error && read('6+00').error?.includes('6+00'), 'malformed input and skipped stations are errors, never defaults');
   ok(readRowStation(al, '0+800', 'm').value === 600 && read('5+00').value === 500 && read('7+00').value === 500, 'metric inputs and both station labels at the equation');
   const back = line(300);
   ok(read('3+50', false, back).value === 350 && read('4+50', true, back).value === 650, 'start at the first and end at the last occurrence of a repeated label');
+  const down = line(700.004, 500.004), up = line(700.006, 500.006), decimal = line(700, 399.336);
+  ok(['399.34', '3+99.34'].every((s) => read(s, true, decimal).value === 399.336), 'decimal and station forms of the same back label agree');
+  ok(read('7+00.00', false, down).value === 500.004 && read('5+00.01', true, up).value === 500.006, 'rounded ahead and back labels use the exact equation location');
+  ok(read('7+00.0001', false, down).error && read('5+00.0099', true, up).error && read('699.99', false, down).error, 'even nearby gap values are invalid unless they are the displayed label');
+  ok(read('7+00.005', false, down).value === down.internal(700.005), 'a precise valid input keeps its own position');
+  const metric = (a, s) => readRowStation(a, s, 'm');
+  ok(metric(line(700.0004, 500.0004), '0+700.000').value === 500.0004 && metric(line(700.0006, 500.0006), '0+500.001').value === 500.0006, 'metre labels use three decimals');
+  ok(metric(line(700.0004, 500.0004), '0+699.999').error && metric(down, '0+700.000').error, 'metres never inherit foot rounding');
+  const chained = buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], eqs: [{ internal: 100, ahead: 300 }, { internal: 500.006, ahead: 900, back: 1 }] });
+  ok(read('7+00.01', true, chained).value === 500.006, 'back label comes from earlier stationing, not the stored back field');
+  const repeated = line(300.004, 500.004);
+  ok(read('300', false, repeated).value === 300 && read('300', true, repeated).value === 500.004 && read('300', true, repeated).repeated, 'a rounded repeated label counts both physical occurrences');
+  ok(read('350', false, back).repeated && read('350', true, back).value === 550 && !read('800').repeated, 'flag repeated labels even for equal endpoints, never a unique label');
   const raw = PC.rightOfWay(al, { left: 5, right: 5, sta0: 800, sta1: 900 });
   ok(raw.ok && raw.pts[0].x === 800 && raw.sta1 === 900, 'the geometry API still accepts internal stations');
 }

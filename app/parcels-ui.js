@@ -19,7 +19,7 @@ import { t } from './i18n.js';
 import { parseCalls, runCalls, courses, parcelArea, perimeter, legalDescription, parcelLabels, areaWords, rightOfWay, flattenOutline, ROW_TOL, MAX_CORNERS, splitNumber, lotLabel, prefixInUse, nextNames, namesAfter, renumberPlan } from './parcels.js';
 import { floatPanel } from './float-panel.js';
 import { readStation } from './station-box.js';
-import { bearing, dms, fixed, grouped, formatStation, readLength } from './units.js';
+import { bearing, dms, fixed, grouped, formatStation, readLength, unitOf } from './units.js';
 import { pointInPolygon } from './geom2d.js';
 import { STD, MAX_HATCH, stylesOf, styleOf, styledParcels, setParcelStyle } from './parcel-styles.js';
 import { createStylesPanel, styleSwatch } from './parcel-styles-ui.js';
@@ -29,8 +29,20 @@ export function readRowStation(al, text, units, last = false) {
   const shown = readStation(text, units);
   if (shown === undefined) return { error: t('pc.row.err.sta') };
   if (shown === null) return { value: null };
-  const value = al.internal(shown, last);   // repeated label: first occurrence for Start, last for End
-  return value === null ? { error: t('cv.sta.gap', { sta: text.trim() }) } : { value };
+  let first = al.internal(shown), end = al.internal(shown, true);
+  // Rounding can put a boundary label just outside its segment. Accept only that exact
+  // displayed number, never a tolerance band inside a gap. A back equation can add a second match.
+  // The supported decimal and station forms (399.34 and 3+99.34) can differ by one floating-point step.
+  const matches = (v) => shown === Number(v.toFixed(unitOf(units).staDec)) || shown === readStation(formatStation(v, units), units);
+  for (const [i, q] of al.eqs.entries()) {
+    const back = al.eqBack(i);
+    if (back <= q.ahead && (shown <= back || shown >= q.ahead)) continue;
+    if (!(shown < q.ahead && matches(q.ahead)) && !(shown > back && matches(back))) continue;
+    if (first === null || first < al.start || first > al.end) first = end = q.internal;
+    else { first = Math.min(first, q.internal); end = Math.max(end, q.internal); }
+  }
+  if (first === null) return { error: t('cv.sta.gap', { sta: text.trim() }) };
+  return { value: last ? end : first, repeated: end - first > 1e-9, label: formatStation(shown, units) };
 }
 
 export function createParcels(ctx) {
@@ -372,7 +384,7 @@ export function createParcels(ctx) {
       if (invalid) return invalid;
       if (!(tv.ok && tv.value > 0)) return { error: t('pc.row.err.tol') };
       const r = rightOfWay(al, { left: widths[0].value, right: widths[1].value, sta0: stas[0].value, sta1: stas[1].value, tol: tv.value });
-      return r.ok ? { r, a, sta } : { error: why(r, sta) };
+      return r.ok ? { r, a, sta, stas } : { error: why(r, sta) };
     }
     function recompute() {
       const c = compute();
@@ -382,11 +394,12 @@ export function createParcels(ctx) {
       if (c.wait) report.replaceChildren(el('p', { className: 'cv-note' }, t('pc.row.wait')));
       else if (c.error) report.replaceChildren(el('div', { className: 'cv-report is-error' }, el('ul', {}, el('li', { 'data-row-error': '' }, c.error))));
       else {
-        const { r, sta } = c;
+        const { r, sta, stas } = c;
         report.replaceChildren(el('div', { className: 'cv-props' },
           el('span', { className: 'k' }, t('pc.area')), el('span', { className: 'v', 'data-row-area': '' }, areaWords(r.area, U())),
-          el('span', { className: 'k' }, t('pc.row.stations')), el('span', { className: 'v', 'data-row-stations': '' }, t('pc.row.stations.v', { a: sta(r.sta0), b: sta(r.sta1) })),
+          el('span', { className: 'k' }, t('pc.row.stations')), el('span', { className: 'v', 'data-row-stations': '' }, t('pc.row.stations.v', { a: stas[0].label ?? sta(r.sta0), b: stas[1].label ?? sta(r.sta1) })),
           el('span', { className: 'k' }, t('pc.row.courses')), el('span', { className: 'v', 'data-row-courses': '' }, grouped(r.pts.length, 0))),
+        ...(stas.some((v) => v.repeated) ? [el('p', { className: 'cv-note', 'data-row-repeated': '' }, t('pc.row.repeated', { length: num(r.sta1 - r.sta0) }))] : []),
         ...r.spirals.map((s) => el('p', { className: 'cv-note', 'data-row-spiral': '' }, t('pc.row.spiral', { sta: sta(s.sta), left: grouped(s.left, 0), right: grouped(s.right, 0) }))));
       }
       redraw();
