@@ -24,7 +24,8 @@ export function restation(state, alignmentId, delta) {
   for (const pr of a.profiles || a.moreProfiles || []) for (const p of pr?.pvis || []) mv(p, 'sta');
   const extra = a.sampling?.extra;
   if (Array.isArray(extra)) for (let i = 0; i < extra.length; i++) mv(extra, i);
-  for (const c of [a.corridor, ...(a.corridors || [])]) {
+  // Both copies use alignment stations. A pending range may differ from the applied one.
+  for (const c of [a.corridor, ...(a.corridors || [])].flatMap((item) => [item, item?.pend])) {
     if (!c) continue;
     mv(c, 'from'); mv(c, 'to');
     for (const r of c.regions || []) mv(r, 'from');

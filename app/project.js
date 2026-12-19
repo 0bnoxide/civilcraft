@@ -146,7 +146,7 @@ export const MAX_MORE_PROFILES = 20;
 export function cleanGroundSurfaceName(name) {
   return cleanText(name, 120) || t('surface.eg');
 }
-const MAX_FEATURES = 1000;
+export const MAX_FEATURES = 1000;
 /** A grading family's proposal TIN is bounded, so Studio Live carries it (snapshot, the state before a step); other extra TINs stay out. */
 const familyTins = (surfaces, map) => {
   const fam = (surfaces || []).filter((m) => m.gradingFamily && map?.has(m.id)).map((m) => [m.id, map.get(m.id)]);
@@ -594,7 +594,7 @@ export class Project {
    */
   editPoints(label, fn, opts = {}) {
     let keys = opts.keys ? this.hint(['k:surface', ...opts.keys]) : null;   // 0.11 PERF.21: the groups live in k:surface
-    const arr = this._pts.toArray();
+    const arr = this._pts.toArray(), tin = this.state.surface.tin;
     const next = fn(arr.slice(), this.state);
     if (!Array.isArray(next)) { this.h.rollback(this.state); return false; }
     // 0.11: the step still records only what changed: the rows from the first one the callback changed to the last one (the points before and
@@ -610,7 +610,10 @@ export class Project {
     this.pointsVersion++;
     if (keys) keys = this.grow(keys);
     if (keys && Project.verifyHints) this.verifyHint(keys, label);
-    this.pushStep(this.stepOf(label, this.h.capture(this.state, keys ? { keys } : {}), { prec: { ops: ed.ops, bytes: ed.bytes() } }));
+    const step = this.stepOf(label, this.h.capture(this.state, keys ? { keys } : {}), { prec: { ops: ed.ops, bytes: ed.bytes() } });
+    if (opts.pointsFile !== undefined) { step.pointsFile = this.pointsFile; this.pointsFile = opts.pointsFile; }
+    if (tin !== this.state.surface.tin) { step.tin = tin; step.tinSet = true; this.cache.clear(); }
+    this.pushStep(step);
     this.touch('change');
     return true;
   }
@@ -690,6 +693,7 @@ export class Project {
     const u = from.pop(); if (!u) return null;
     const redoing = from === this.redoStack;
     to.push(this.stepOf(u.label, u.rec, { pts: u.pts ? this._pts : undefined, prec: u.prec, gis: u.gis ? this.gisFeatures : undefined, ...(u.tinSet ? { tin: this.state.surface.tin, tinSet: true } : {}), ...(u.xt ? { xt: this.xtins } : {}) }));
+    if (u.pointsFile !== undefined) { to.at(-1).pointsFile = this.pointsFile; this.pointsFile = u.pointsFile; }
     if (u.xt) this.setExtraTins(u.xt);   // civilcraft#6
     if (u.rec) this.h.restore(this.state, redoing ? u.rec.redo : u.rec.undo);
     if (u.tinSet) { this.state.surface.tin = u.tin; this.cache.clear(); }   // 0.4 V9

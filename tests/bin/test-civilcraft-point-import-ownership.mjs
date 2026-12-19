@@ -214,7 +214,7 @@ function harness(gate, { realPicker = false, ask = async () => 'yes' } = {}) {
     }
   }
 
-  return { ctx, status, counters, dialogs, open, start, answer };
+  return { ctx, status, counters, dialogs, open, openText, start, answer };
 }
 
 function closeTo(actual, expected, tolerance, axis) {
@@ -315,6 +315,38 @@ test('a pending CRS choice cannot relabel work added while the picker was open',
   await h.answer('incompatible');
   await finished;
   assert.deepEqual(surveyState(p), before);
+});
+
+const controlJob = '<JOBFile><FieldBook><PointRecord ID="1"><Name>CTRL</Name><Grid><North>609600</North><East>304800</East><Elevation>1524</Elevation></Grid></PointRecord></FieldBook></JOBFile>';
+for (const [source, metres] of [['m', 1], ['ft', 0.3048], ['usft', 1200 / 3937]]) {
+  for (const [dest, scale, label] of [['m', 1, 'Meters'], ['ft', 0.3048, 'international feet'], ['ftUS', 1200 / 3937, 'US survey feet']]) {
+    test('JobXML from ' + source + ' into ' + dest + ' uses the same unit for the preview and stored points', async () => {
+      const h = harness('picker'), p = h.ctx.project;
+      p.state.units = dest === 'm' ? 'm' : 'ft';
+      if (dest !== 'm') p.state.foot = dest;
+      await h.openText(controlJob, 'control.jxl');
+      const field = (name) => h.ctx.ui.imp.querySelector('[data-imp-' + name + ']');
+      if (source !== 'm') { field('unit').value = source; field('unit').onchange(); }
+      const summary = field('summary').textContent;
+      field('ok').onclick();
+      const [{ x, y, z }] = p.points;
+      closeTo(x, 304800 * metres / scale, 1e-7, 'E');
+      closeTo(y, 609600 * metres / scale, 1e-7, 'N');
+      closeTo(z, 1524 * metres / scale, 1e-7, 'Z');
+      assert(summary.includes('Project unit: ' + label + '.'), summary);
+      assert.deepEqual(points(Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project), points(p));
+    });
+  }
+}
+
+test('a JobXML preview cannot replace points after another document opens', async () => {
+  const h = harness('picker');
+  await h.openText(controlJob, 'control.jxl');
+  const ok = h.ctx.ui.imp.querySelector('[data-imp-ok]').onclick;
+  loadB(h, true);
+  const before = surveyState(h.ctx.project);
+  ok();
+  assert.deepEqual(surveyState(h.ctx.project), before);
 });
 
 function loadB(h, hasCrs) {

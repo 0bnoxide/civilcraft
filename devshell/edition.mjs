@@ -257,7 +257,9 @@ try {
   fs.mkdirSync(path.join(stage, 'devshell/site/core/components'), { recursive: true });
   fs.mkdirSync(path.join(stage, 'devshell/site/core/classes'), { recursive: true });
   for (const f of ['render.php', 'stubs.php']) fs.copyFileSync(path.join(HERE, f), path.join(stage, 'devshell', f));
-  fs.copyFileSync(path.join(SITE, 'core/components/app-settings.inc'), path.join(stage, 'devshell/site/core/components/app-settings.inc'));
+  for (const f of ['app-settings.inc', 'app-about.inc', 'app-newhere.inc']) {
+    fs.copyFileSync(path.join(SITE, 'core/components', f), path.join(stage, 'devshell/site/core/components', f));
+  }
   fs.copyFileSync(path.join(SITE, 'core/classes/Lang.php'), path.join(stage, 'devshell/site/core/classes/Lang.php'));
   if (fs.existsSync(path.join(SITE, 'core/components/app-splash.inc'))) {   // 0.12: the start-up splash render.php prints in an edition of 0.12 or later
     fs.copyFileSync(path.join(SITE, 'core/components/app-splash.inc'), path.join(stage, 'devshell/site/core/components/app-splash.inc'));

@@ -203,6 +203,31 @@ section('the other lines of the import: a feet system in a meters project, a met
   ok(pn.case === 'pick', 'with data in the project: the old "pick" (the units are not touched)');
 }
 
+section('drawing copies respect the native document limits');
+{
+  const p = new PJ.Project();
+  const line = (name, coords) => ({ g: { t: 'ln', c: [coords] }, p: { name } });
+  const layer = (features) => ({ name: 'Control', geom: 'ln', fields: [], features });
+  const source = (features) => [{ file: 'control.kml', format: 'KML', src: { kind: 'same' }, layers: [layer(features)] }];
+  const make = (i) => line('Road ' + i, [[i, 0], [i, 1]]);
+  GR.importInto(p, source([make(0)]), { drawing: true });
+  const long = line('Long', Array.from({ length: 10001 }, (_, i) => [i, 2]));
+  const result = GR.importInto(p, source([long, ...Array.from({ length: 1000 }, (_, i) => make(i + 1))]), { drawing: true });
+  const reopened = PJ.Project.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))).project;
+  ok(result.drawn.lines === 999 && p.state.features.length === 1000, 'drawing capacity accounts for existing lines');
+  ok(!p.state.features.some((f) => f.name === 'Long') && result.notes.length === 2, 'both limits are reported without drawing a partial line');
+  ok(reopened.state.features.length === p.state.features.length && reopened.state.features.at(-1).name === 'Road 999', 'every drawn line reopens intact');
+  const originals = reopened.gisFeatures.get(result.ids[0]);
+  ok(originals.length === 1001 && originals[0].g.c[0].length === 10001, 'the original GIS layer keeps all lines and vertices');
+
+  const full = new PJ.Project();
+  GL.addLayers(full, Array.from({ length: 200 }, () => layer([make(0)])));
+  const steps = full.undoStack.length;
+  const refused = GR.importInto(full, source([make(1)]), { drawing: true, setCrs: true, units: 'm', crs: CRS.crsFromEntry(CRS.byCode(32612)) });
+  ok(!refused.ids.length && refused.notes.length && !full.state.features.length && full.undoStack.length === steps &&
+    full.state.units === 'ft' && !full.state.crs, 'a full GIS catalog cannot create phantom drawing objects or change units');
+}
+
 console.log('\nmeasured: ' + JSON.stringify(out));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

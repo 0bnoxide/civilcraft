@@ -109,7 +109,7 @@ async function harness() {
     eg: () => ctx.project.eg(), rebind() { for (const notify of reg.onProject) notify(ctx.project); },
   };
   const host = {
-    reg, ui: {}, root: { querySelector: () => null, append: (dlg) => dialogs.push(dlg) },
+    reg, el: (await mod('ui-util.js')).el, ui: { plan: new Element('div') }, report() {}, fitAll() {}, root: { querySelector: () => null, append: (dlg) => dialogs.push(dlg) },
     extentsAll: () => null, say: ctx.say, refresh: ctx.refresh, refocus: ctx.refocus,
     get project() { return ctx.project; },
     ask({ buttons }) {
@@ -124,7 +124,7 @@ async function harness() {
   await installVector(host);
   const { openText } = mountFiles(ctx);
   return {
-    ctx, offers, status,
+    ctx, offers, status, vector: host.vector,
     active() { return { project: snapshot(ctx.project), report: ctx.lastReport, status: [...status] }; },
     async open(file) {
       await openText(JSON.stringify(file), file.name + '.civilcraft.json');
@@ -163,6 +163,44 @@ async function harness() {
     },
   };
 }
+const geoPoint = new File([JSON.stringify({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [-111, 45.5] } })], 'control.geojson');
+
+for (const via of ['unchanged', 'added points', 'Open', 'Live', 'changed CRS']) {
+  test('confirm a vector unit offer after ' + via, async () => {
+    const h = await harness(), p = h.ctx.project;
+    const dlg = await h.vector.importFiles([geoPoint]);
+    if (via === 'added points') p.setPoints([{ n: 'P1', x: 2000, y: 2100, z: 31 }], 'added.csv');
+    if (via === 'Open') await h.open(fixture('B', 26913, b));
+    if (via === 'Live') {
+      const other = new Project();
+      other.state.crs = crsFromEntry(byCode(2256));
+      createLive(() => p).load(createLive(() => other).snapshot());
+    }
+    if (via === 'changed CRS') p.change('Set CRS', (s) => { s.crs = crsFromEntry(byCode(2256)); });
+    const before = h.active();
+    dlg.find((e) => e.attrs.has('data-gisv-go')).onclick();
+    assert.equal(dlg.open, false);
+    if (via === 'unchanged') {
+      assert.equal(p.state.units, 'm');
+      assert.equal(p.state.crs.code, 32612);
+      assert.equal(p.state.gis.layers.length, 1);
+      p.undo();
+      assert.equal(p.state.units, 'ft');
+      assert.equal(p.state.gis.layers.length, 0);
+    } else assert.deepEqual(h.active(), before);
+  });
+}
+
+test('a vector file read finishing after Open does not start an import on the new project', async () => {
+  const h = await harness(), read = Promise.withResolvers();
+  const importing = h.vector.importFiles([{ name: geoPoint.name, arrayBuffer: () => read.promise }]);
+  await h.open(fixture('B', 26913, b));
+  const before = h.active();
+  read.resolve(await geoPoint.arrayBuffer());
+  assert.equal(await importing, null);
+  assert.deepEqual(h.active(), before);
+});
+
 async function answer(offer, decision) {
   assert(offer, 'Move GIS layers was offered');
   offer.resolve(decision);
