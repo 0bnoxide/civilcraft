@@ -22,3 +22,18 @@ Prefer the graph over grep for structure:
 Use grep or `search_code` for literal strings, data files, and anything `.cbmignore` excludes. Calls made
 through UI event handlers, add-on loading or other dynamic dispatch often have no `CALLS` edge, so a function
 with no callers in the graph is not proof it is unused; check the source before saying so.
+
+## Junctions and symlinks: deletion hazard
+
+A recursive delete, copy or move follows an NTFS junction or a symlink into the folder it points at, which can be
+the main checkout or `devshell/vendor`. Before removing a worktree or any folder:
+
+- **List reparse points first:** `dir /AL /S <folder>` (cmd) or
+  `Get-ChildItem -Recurse -Force -Attributes ReparsePoint` (PowerShell); `find <folder> -type l` elsewhere.
+- **Remove each link itself first:** `rmdir <link>` (cmd) or `(Get-Item <link>).Delete()` (PowerShell) removes a
+  junction without touching its target. Never delete recursively through one.
+- **Prefer `git worktree remove`** over deleting a worktree folder by hand.
+- **Unsure what a link points at:** stop and ask.
+
+`npm test` makes only relative symlinks and stops with a message on Windows when symlinks are refused; it never
+makes junctions.

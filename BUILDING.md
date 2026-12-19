@@ -33,6 +33,9 @@ The first time a library is needed (pdf.js, three.js, …) it is downloaded once
 npm test                                  # every test in tests/bin; npm test -- --only test-civilcraft.mjs
 ```
 
+On Windows the tests need symlinks: turn on Developer Mode (Settings > System > For developers) or run the terminal
+as administrator. The runner stops with that message rather than make junctions, which a recursive delete follows.
+
 ## Help and languages
 
 ```sh
