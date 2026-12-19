@@ -23,6 +23,20 @@ Use grep or `search_code` for literal strings, data files, and anything `.cbmign
 through UI event handlers, add-on loading or other dynamic dispatch often have no `CALLS` edge, so a function
 with no callers in the graph is not proof it is unused; check the source before saying so.
 
+## Scratch worktrees (Greg's PC)
+
+Create scratch worktrees under `D:\dev\scratch-worktrees\civilcraft\<task>\` with the launcher, which makes a
+registered, detached worktree:
+
+```powershell
+& 'D:\dev\scratch-worktrees\New-ScratchWorktree.ps1' `
+    -Repo 'C:\Users\ichbi\dev\civilcraft' -Project civilcraft -Task <task> -StartRef origin/main
+```
+
+Keep the task's evidence and replay output inside its task folder, never in `C:\Users\ichbi\dev`. Once the work is
+merged, remove the worktree with `git worktree remove`, following the junction rule below. Cleanup reports and
+recovery archives go in `D:\dev\housekeeping\`.
+
 ## Junctions and symlinks: deletion hazard
 
 A recursive delete, copy or move follows an NTFS junction or a symlink into the folder it points at, which can be
