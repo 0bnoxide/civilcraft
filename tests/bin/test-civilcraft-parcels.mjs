@@ -181,6 +181,9 @@ section('right-of-way station input');
   const repeated = line(300.004, 500.004);
   ok(read('300', false, repeated).value === 300 && read('300', true, repeated).value === 500.004 && read('300', true, repeated).repeated, 'a rounded repeated label counts both physical occurrences');
   ok(read('350', false, back).repeated && read('350', true, back).value === 550 && !read('800').repeated, 'flag repeated labels even for equal endpoints, never a unique label');
+  const sameEnds = buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1400, y: 0 }], eqs: [{ internal: 800, ahead: -600 }] });
+  const defaults = [read('', false, sameEnds), read('', true, sameEnds)];
+  ok(defaults.every((x) => x.value === null && x.repeated && x.label === '0+00.00') && !read('').repeated, 'explain repeated default labels without replacing blank endpoints');
   const raw = PC.rightOfWay(al, { left: 5, right: 5, sta0: 800, sta1: 900 });
   ok(raw.ok && raw.pts[0].x === 800 && raw.sta1 === 900, 'the geometry API still accepts internal stations');
 }

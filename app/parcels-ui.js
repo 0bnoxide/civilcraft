@@ -26,9 +26,10 @@ import { createStylesPanel, styleSwatch } from './parcel-styles-ui.js';
 
 /** A blank endpoint means the alignment limit. A skipped station is an error, never a blank. */
 export function readRowStation(al, text, units, last = false) {
-  const shown = readStation(text, units);
-  if (shown === undefined) return { error: t('pc.row.err.sta') };
-  if (shown === null) return { value: null };
+  const typed = readStation(text, units);
+  if (typed === undefined) return { error: t('pc.row.err.sta') };
+  // Check default labels for repeats too, but keep blank limits at the actual alignment endpoints.
+  const shown = typed ?? al.display(last ? al.end : al.start);
   let first = al.internal(shown), end = al.internal(shown, true);
   // Rounding can put a boundary label just outside its segment. Accept only that exact
   // displayed number, never a tolerance band inside a gap. A back equation can add a second match.
@@ -42,7 +43,8 @@ export function readRowStation(al, text, units, last = false) {
     else { first = Math.min(first, q.internal); end = Math.max(end, q.internal); }
   }
   if (first === null) return { error: t('cv.sta.gap', { sta: text.trim() }) };
-  return { value: last ? end : first, repeated: end - first > 1e-9, label: formatStation(shown, units) };
+  const value = typed === null ? null : last ? end : first;
+  return { value, repeated: end - first > 1e-9, label: formatStation(shown, units) };
 }
 
 export function createParcels(ctx) {
