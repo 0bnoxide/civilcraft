@@ -157,5 +157,111 @@ section('untrusted parcels, the project file');
   ok(q.nextId('r') !== 'r1', 'new ids do not reuse a saved parcel’s');
 }
 
+section('right-of-way station input');
+{
+  const { buildAlignment } = await mod('alignment.js');
+  const { readRowStation } = await mod('parcels-ui.js');
+  const line = (ahead, internal = 500) => buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], eqs: [{ internal, ahead }] });
+  const al = line(700), read = (s, end = false, a = al) => readRowStation(a, s, 'ft', end);
+  ok(read('').value === null && read('8+00').value === 600 && read('900', true).value === 700, 'blank uses the endpoint, typed stations use the equation');
+  ok(read('bad').error && read('6+00').error?.includes('6+00'), 'malformed input and skipped stations are errors, never defaults');
+  ok(readRowStation(al, '0+800', 'm').value === 600 && read('5+00').value === 500 && read('7+00').value === 500, 'metric inputs and both station labels at the equation');
+  const back = line(300);
+  ok(read('3+50', false, back).value === 350 && read('4+50', true, back).value === 650, 'start at the first and end at the last occurrence of a repeated label');
+  const down = line(700.004, 500.004), up = line(700.006, 500.006), decimal = line(700, 399.336);
+  ok(['399.34', '3+99.34'].every((s) => read(s, true, decimal).value === 399.336), 'decimal and station forms of the same back label agree');
+  ok(read('7+00.00', false, down).value === 500.004 && read('5+00.01', true, up).value === 500.006, 'rounded ahead and back labels use the exact equation location');
+  ok(read('7+00.0001', false, down).error && read('5+00.0099', true, up).error && read('699.99', false, down).error, 'even nearby gap values are invalid unless they are the displayed label');
+  ok(read('7+00.005', false, down).value === down.internal(700.005), 'a precise valid input keeps its own position');
+  const metric = (a, s) => readRowStation(a, s, 'm');
+  ok(metric(line(700.0004, 500.0004), '0+700.000').value === 500.0004 && metric(line(700.0006, 500.0006), '0+500.001').value === 500.0006, 'metre labels use three decimals');
+  ok(metric(line(700.0004, 500.0004), '0+699.999').error && metric(down, '0+700.000').error, 'metres never inherit foot rounding');
+  const chained = buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], eqs: [{ internal: 100, ahead: 300 }, { internal: 500.006, ahead: 900, back: 1 }] });
+  ok(read('7+00.01', true, chained).value === 500.006, 'back label comes from earlier stationing, not the stored back field');
+  const repeated = line(300.004, 500.004);
+  ok(read('300', false, repeated).value === 300 && read('300', true, repeated).value === 500.004 && read('300', true, repeated).repeated, 'a rounded repeated label counts both physical occurrences');
+  ok(read('350', false, back).repeated && read('350', true, back).value === 550 && !read('800').repeated, 'flag repeated labels even for equal endpoints, never a unique label');
+  const sameEnds = buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1400, y: 0 }], eqs: [{ internal: 800, ahead: -600 }] });
+  const defaults = [read('', false, sameEnds), read('', true, sameEnds)];
+  ok(defaults.every((x) => x.value === null && x.repeated && x.label === '0+00.00') && !read('').repeated, 'explain repeated default labels without replacing blank endpoints');
+  const raw = PC.rightOfWay(al, { left: 5, right: 5, sta0: 800, sta1: 900 });
+  ok(raw.ok && raw.pts[0].x === 800 && raw.sta1 === 900, 'the geometry API still accepts internal stations');
+}
+
+section('a right of way along an alignment');
+{
+  const AL = await mod('alignment.js');
+  const al = AL.buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 500, y: 0, r: 200 }, { x: 800, y: 400 }] });   // straight, R 200 to the left, straight
+  const radii = (r) => PC.courses(r.pts).filter((c) => c.kind === 'curve').map((c) => +c.R.toFixed(9)).sort((a, b) => a - b);
+  let r = PC.rightOfWay(al, { left: 10, right: 10 });
+  ok(r.ok && !r.spirals.length, 'straight, curve, straight');
+  near(r.area, 20 * al.length, 1e-6, 'area = 20 × the length');
+  ok(JSON.stringify(radii(r)) === '[190,210]', 'the curves are R 190 and R 210: ' + radii(r));
+  ok(PC.cleanParcel({ pts: r.pts })?.pts.length === r.pts.length && PC.signedParcelArea(r.pts) > 0, 'an ordinary parcel outline, counter-clockwise');
+  r = PC.rightOfWay(al, { left: 15, right: 5, sta0: 100, sta1: 700 });
+  const end = al.pointAt(700), ends = r.pts.filter((p) => Math.abs((p.x - end.x) * Math.cos(end.dir) + (p.y - end.y) * Math.sin(end.dir)) < 1e-6);
+  ok(r.ok && ends.length === 2 && Math.abs(Math.hypot(ends[0].x - ends[1].x, ends[0].y - ends[1].y) - 20) < 1e-9, 'square across the end station');
+  ok(r.pts[0].x === 100 && r.pts[0].y === -5 && r.pts[r.pts.length - 1].x === 100 && r.pts[r.pts.length - 1].y === 15, 'off center, square across the start station');
+  r = PC.rightOfWay(al, { left: 250, right: 10 });
+  ok(!r.ok && r.code === 'radius' && r.side === 'left' && r.radius === 200 && Math.abs(r.sta - 400) < 1e-9, 'a width over the radius on the inside is refused, naming the station');
+  ok(PC.rightOfWay(al, { left: 10, right: 250 }).ok, 'the same width on the outside is not');
+  ok(PC.rightOfWay(al, { left: 200, right: 0 }).code === 'radius' && PC.rightOfWay(al, { left: 0, right: 0 }).code === 'width' && PC.rightOfWay(al, { left: -1, right: 5 }).code === 'width', 'width = radius, no width, a negative width');
+  ok(PC.rightOfWay(al, { left: 5, right: 5, sta0: 300, sta1: 300 }).code === 'empty' && PC.rightOfWay(al, { left: 5, right: 5, sta1: al.end + 1 }).code === 'range' && PC.rightOfWay(al, { left: 5, right: 5, sta1: Number(al.end.toFixed(2)) }).ok, 'station range');
+  // a curve that starts at the first station, then a reverse curve; stations starting at 10+00
+  const rev = AL.buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 100, y: 0, r: 100 }, { x: 100, y: 200, r: 100 }, { x: 400, y: 200 }], start: 1000 });
+  ok(rev.ok && rev.elements[0].type === 'arc', 'the alignment starts on a curve');
+  r = PC.rightOfWay(rev, { left: 12, right: 12 });
+  near(r.area, 24 * rev.length, 1e-6, 'reverse curves: area = 24 × the length');
+  ok(JSON.stringify(radii(r)) === '[88,88,112,112]', 'reverse curves: radii ' + radii(r));
+  r = PC.rightOfWay(rev, { left: 100, right: 5 });
+  ok(!r.ok && r.code === 'radius' && r.sta === 1000, 'refused at the first station');
+  // spirals: chords within the tolerance
+  const sp = AL.buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 600, y: 0, r: 200, ls: 100 }, { x: 900, y: 500, r: 150, ls: 80 }, { x: 1600, y: 500 }] });
+  r = PC.rightOfWay(sp, { left: 30, right: 30 });
+  ok(r.ok && r.spirals.length === 4 && r.spirals.every((s) => s.left > 2 && s.right > 2), 'four spirals, each counted on both sides');
+  near(r.area, 60 * sp.length, 1, 'spirals: area within the chords’ error');
+  ok(PC.cleanParcel({ pts: r.pts })?.pts.length === r.pts.length, 'the parcel closes and keeps every corner');
+  const fine = PC.rightOfWay(sp, { left: 30, right: 30, tol: 0.0005 });
+  ok(fine.ok && fine.pts.length > r.pts.length && Math.abs(fine.area - 60 * sp.length) < Math.abs(r.area - 60 * sp.length), 'a finer tolerance: more courses, a closer area');
+  // every chord's ends and middle lie within the tolerance of the true offset
+  const worst = Math.max(...PC.courses(r.pts).filter((c) => c.kind === 'line' && c.dist < 80).map((c) => Math.abs(Math.abs(sp.stationOffset((c.from.x + c.to.x) / 2, (c.from.y + c.to.y) / 2).off) - 30)).filter((v) => v < 1));
+  ok(worst <= 0.0101, 'chords within 0.01 of the true line: ' + worst);
+  ok(PC.rightOfWay(sp, { left: 30, right: 30, tol: 1e-9 }).code === 'corners', 'too many corners is said, not cut off');
+  // an angle point: mitred
+  const k = AL.buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] });
+  r = PC.rightOfWay(k, { left: 10, right: 10 });
+  near(r.area, 4000, 1e-9, 'angle point mitred');
+  ok(PC.rightOfWay(k, { left: 110, right: 10 }).code === 'tight', 'too wide for the angle point');
+  const loop = AL.buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 300 }, { x: 150, y: 300 }, { x: 150, y: -100 }] });
+  ok(PC.rightOfWay(loop, { left: 10, right: 10 }).code === 'cross', 'a strip over itself is refused');
+  const text = PC.legalDescription({ name: al.length ? 'Road' : '', pts: PC.rightOfWay(al, { left: 10, right: 10 }).pts });
+  ok(/along a curve to the left, having a radius of 210\.00 feet/.test(text) && /along a curve to the right, having a radius of 190\.00 feet/.test(text) && /thence /.test(text), 'the legal description reads thence courses and curves');
+}
+
+section('lot numbers (0.15, MW.846)');
+{
+  const sq = (id, name, x, y = 0) => ({ id, name, pts: [{ x, y }, { x: x + 10, y }, { x: x + 10, y: y + 10 }, { x, y: y + 10 }] });
+  const ps = [sq('r1', 'Parcel 1', 30), sq('r2', 'Parcel 2', 0), sq('r3', 'Parcel 3', 20), sq('r4', 'Parcel 4', 10)];
+  const lr = PC.renumberPlan(ps, { prefix: 'Lot', first: 101, step: 1, order: 'lr' });
+  ok(lr.map((q) => q.id + ' ' + q.name).join() === 'r2 Lot 101,r4 Lot 102,r3 Lot 103,r1 Lot 104', 'left to right');
+  ok(PC.renumberPlan(ps, { prefix: 'A-', first: 5, step: 5, ids: ['r3', 'r1'] }).map((q) => q.name).join() === 'A-5,A-10', 'ticked only, as listed, with a step');
+  ok(PC.renumberPlan(ps, { prefix: '', order: 'line', a: { x: 40, y: 0 }, b: { x: 0, y: 0 } }).map((q) => q.id).join() === 'r1,r3,r4,r2', 'along a picked line');
+  ok(PC.renumberPlan(ps, { order: 'line' }).length === 0, 'no line, no plan');
+  const named = ps.map((p) => ({ ...p, name: lr.find((q) => q.id === p.id).name }));
+  ok(PC.nextNames(named, 2, 'Parcel').join() === 'Lot 105,Lot 106', 'the next free numbers of the numbering in use');
+  ok(PC.nextNames(ps.slice(1), 1, 'Parcel')[0] === 'Parcel 5', 'after a delete: no name is used twice');
+  ok(PC.nextNames([], 1, 'Parcel')[0] === 'Parcel 1' && PC.nextNames([sq('r1', 'Block', 0)], 1, 'Parcel')[0] === 'Parcel 1', 'nothing numbered');
+  const mixed = [...named.slice(0, 2), sq('r5', 'Parcel 7', 40), sq('r6', 'Parcel 8', 50)];
+  ok(PC.nextNames(mixed, 1, 'Parcel', 'Lot ')[0] === 'Lot ' + (Math.max(...named.slice(0, 2).map((p) => Number(p.name.slice(4)))) + 1), 'the last renumbering goes first');
+  ok(PC.namesAfter([sq('r1', 'L 007', 0)], 'L ', 1)[0] === 'L 008', 'leading zeros are kept');
+}
+
+section('a parcel\'s style (0.15, parcel-styles.js)');
+{
+  const pts = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
+  ok(PC.cleanParcel({ id: 'r1', pts, style: 'ease' }).style === 'ease' && PC.cleanParcel({ id: 'r1', pts, style: 'ps12' }).style === 'ps12', 'a parcel keeps its style');
+  ok(!('style' in PC.cleanParcel({ id: 'r1', pts })) && !('style' in PC.cleanParcel({ id: 'r1', pts, style: 'std' })) && !('style' in PC.cleanParcel({ id: 'r1', pts, style: 'x y' })), 'none, Standard and junk are not written');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

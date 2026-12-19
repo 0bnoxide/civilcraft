@@ -13,7 +13,7 @@
  *   pick / props / overlay   a click with Select picks a feature; Properties shows its attributes (read-only) and layer
  *   onProject the GIS layers section of the left panel ([data-gis-layers]) follows the open project
  *   crsChange after the project's system changes, offers to move the layers to the new system
- *   pointsLatLon(points, fileName, isCurrent) → { points, crs, note } | null   point files with latitude/longitude columns
+ *   pointsLatLon(points, fileName, isCurrent) → { points, crs, units, note } | null   point files with latitude/longitude columns
  *   landxmlCrs(cs, fileName, project)    a LandXML <CoordinateSystem> offered for the project that opened it
  *   exportExtra  [(container) => void]: other parts fill the GIS › Export dialog's extra spot ([data-gis-export-extra];
  *             builder B's GeoTIFF section goes in its [data-gis-geotiff] child)
@@ -26,6 +26,7 @@ import { gisOf, layerOf, featuresOf, gisExtents, gisScene, pickFeature, layerBou
 import { exportKinds, exportProject } from './gis-export.js';
 import { crsProblem, suggest, crsFromEntry, requireCrsGrid } from './crs.js';
 import { embeddedGridLoads, retainGridBinding } from './crs-grid-state.js';
+import { unitFlip, projectIsEmpty } from './crs-units.js';   // FX.1211 / FX.1212
 import { bounds, vertexCount, KIND } from './gis-geom.js';
 import { t } from './i18n.js';   // 0.4 V6 strings
 
@@ -218,8 +219,8 @@ export async function install(host) {
   }
 
   /** Ask for a coordinate system: builder C's picker when it is there, else a short list of suggested systems. */
-  async function askCrs({ reason, near, purpose = 'project' }) {
-    if (reg.pickCrs) return reg.pickCrs({ reason, near, purpose });
+  async function askCrs({ reason, near, purpose = 'project', allowUnitFlip = false }) {
+    if (reg.pickCrs) return reg.pickCrs({ reason, near, purpose, allowUnitFlip });
     return new Promise((done) => {
       const units = P().state.units;
       let list = [];
@@ -258,6 +259,8 @@ export async function install(host) {
   });
 
   async function importFiles(files) {
+    const owner = P(), generation = owner.documentGeneration;
+    const current = () => P() === owner && owner.documentGeneration === generation;
     const mine = files.filter((f) => VECTOR.test(f.name) || /\.(prj|json)$/i.test(f.name));
     const prog = progress(mine.length === 1 ? t('vec.reading', { file: mine[0].name }) : t('vec.reading.many', { n: mine.length }));
     let r;
@@ -269,20 +272,27 @@ export async function install(host) {
         await prog.tick(0);
       }
       r = await readGisFiles(data, { tick: prog.tick });
-    } catch (e) { prog.done(); host.say(e.message === 'Cancelled.' ? t('vec.import.cancelled') : t('vec.import.failed', { why: e.message })); return null; }   // i18n-ignore: 'Cancelled.' is progress()'s signal
+    } catch (e) { prog.done(); if (current()) host.say(e.message === 'Cancelled.' ? t('vec.import.cancelled') : t('vec.import.failed', { why: e.message })); return null; }   // i18n-ignore: 'Cancelled.' is progress()'s signal
     prog.done();
+    if (!current()) return null;
     const other = files.filter((f) => !mine.includes(f)).map((f) => f.name);
     if (other.length) r.notes.push(t('vec.import.other', { files: other.join(', ') }));
     if (!r.sources.length) { host.say(r.notes.join(' ') || t('vec.import.nothing', { files: files.map((f) => f.name).join(', ') })); return null; }
-    return importDialog(r, files.map((f) => f.name));
+    return importDialog(r, files.map((f) => f.name), current);
   }
 
-  function importDialog(r, names) {
-    const p = P(), s = p.state;
-    const plan = planImport(s, r.sources);
+  function importDialog(r, names, current) {
+    const p = P(), s = p.state, { units, foot: projectFoot } = s, crs = copyCrs(s.crs);
+    const valid = () => current() && p.state.units === units && p.state.foot === projectFoot && sameCrs(p.state.crs, crs);
+    const empty = projectIsEmpty(p);
+    const plan = planImport(s, r.sources, { empty });
     const pick = new Set(r.sources.flatMap((src, si) => src.layers.map((l, li) => si + ':' + li)));
     const overrides = new Map();
     let target = plan.case === 'project' ? s.crs : plan.case === 'offer' ? plan.offer : null, setCrs = plan.case === 'offer';
+    let flip = plan.case === 'offer' ? plan.flip || null : null;   // FX.1211/1212: the units an EMPTY project changes to with the system
+    const hasKml = r.sources.some((x) => x.format === 'KML');
+    let drawing = hasKml;   // FX.1212: a KML's placemarks also become drawing points and lines (one checkbox, on)
+    const unitWord = (u) => t(u === 'm' ? 'vec.utm.unit.m' : 'vec.utm.unit.ft');
     const body = [];
     body.push(el('p', { className: 'cv-note', 'data-gisv-files': '' }, t(names.length === 1 ? 'vec.files.one' : 'vec.files.many', { files: names.join(', ') })));
     const rows = [];
@@ -301,6 +311,11 @@ export async function install(host) {
     const crsBox = el('div', { className: 'cv-gisv-crs', 'data-gisv-crs': '' });
     body.push(el('h3', { className: 'cv-h3' }, t('vec.import.crs')), crsBox);
     const what = el('p', { className: 'cv-note cv-gisv-what', 'data-gisv-what': '' });
+    if (hasKml) {   // FX.1212: the placemarks as drawing points and lines, on for a KML
+      const dbox = el('input', { type: 'checkbox', checked: true, dataset: { gisvDraw: '' } });
+      dbox.onchange = () => { drawing = dbox.checked; upd(); };
+      body.push(el('label', { className: 'cv-check' }, dbox, ' ' + t('vec.draw.put')), el('p', { className: 'cv-note' }, t('vec.draw.note')));
+    }
     body.push(el('h3', { className: 'cv-h3' }, t('vec.import.what')), what);
     const { dlg, foot } = dialog(t('layers.undo.import'), body, 'cv-gisv-import');
     const go = el('button', { type: 'button', className: 'btn-plot btn-sm-cc', 'data-gisv-go': '' }, t('vec.import.go'));
@@ -313,8 +328,10 @@ export async function install(host) {
       else if (plan.case === 'offer' || (plan.case === 'pick' && target)) {
         const nm = 'cv-gisv-off-' + uid;
         if (plan.case === 'offer') {
-          out.push(radio(nm, 'use', el('span', {}, ...strongIn('vec.offer.use', 'crs', plan.offer.name)), setCrs && target === plan.offer, () => { target = plan.offer; setCrs = true; upd(); }));
+          out.push(radio(nm, 'use', el('span', {}, ...strongIn(plan.proposed ? 'vec.utm.use' : 'vec.offer.use', 'crs', plan.offer.name)), setCrs && target === plan.offer, () => { target = plan.offer; setCrs = true; flip = plan.flip || null; renderCrs(); upd(); }));
           out.push(radio(nm, 'pick', t('vec.offer.pick'), target !== plan.offer, async () => { const c = await chooseProject(plan.near); if (c) { target = c; setCrs = true; } renderCrs(); upd(); }));
+          if (plan.spans && target === plan.offer) out.push(el('p', { className: 'cv-note', 'data-gisv-spans': '' }, t('vec.utm.spans', { west: plan.spans[0], east: plan.spans[1] })));
+          if (flip) out.push(el('p', { className: 'cv-note', 'data-gisv-flip': '' }, t('vec.utm.units', { have: unitWord(s.units), unit: unitWord(flip) })));
         } else out.push(el('p', { className: 'cv-note' }, ...strongIn('vec.offer.will', 'crs', target.name), ' ', el('button', { type: 'button', className: 'cv-linkbtn', onclick: async () => { const c = await chooseProject(plan.near); if (c) target = c; renderCrs(); upd(); } }, t('vec.offer.another'))));
         if (plan.case === 'offer' && target !== plan.offer) out.push(el('p', { className: 'cv-note' }, ...strongIn('vec.offer.chosen', 'crs', target.name)));
       } else if (plan.case === 'pick') {
@@ -332,10 +349,12 @@ export async function install(host) {
       crsBox.replaceChildren(...out);
     }
     async function chooseProject(near) {
-      const c = await askCrs({ reason: plan.why || t('vec.pick.reason'), near, purpose: 'project' });
-      if (!c) return null;
-      const why = crsProblem(c, s.units);
+      const c = await askCrs({ reason: plan.why || t('vec.pick.reason'), near, purpose: 'project', allowUnitFlip: empty });
+      if (!c || !valid()) return null;
+      let why = crsProblem(c, s.units), f2 = null;
+      if (why && empty && unitFlip(c, s.units)) { f2 = unitFlip(c, s.units); why = null; }   // FX.1211: an empty project changes units with the system
       if (why) { host.say(why); return null; }
+      flip = f2;
       return c;
     }
     function upd() {
@@ -352,23 +371,26 @@ export async function install(host) {
           const conv = chosen.filter(({ src, si }) => { const x = overrides.get(si) || src.src; return x.kind === 'wgs84' || (x.kind === 'crs' && x.crs.proj4 !== target.proj4) || (x.kind === 'crs' && target.local); }).map(({ src, si }) => srcName(overrides.get(si) || src.src));
           if (conv.length) bits.push(t(target.local ? 'vec.what.convert.local' : 'vec.what.convert', { from: [...new Set(conv)].join(', '), to: target.name }));
           if (setCrs && !s.crs) bits.push(t('vec.what.becomes', { crs: target.name }));
+          if (flip && setCrs) bits.push(t('vec.utm.units', { have: unitWord(s.units), unit: unitWord(flip) }));
         }
+        if (drawing && hasKml && !needs) bits.push(t('vec.what.draw'));
         bits.push(t('vec.what.undo'));
       }
       what.textContent = bits.join(' ');
     }
     go.onclick = () => {
-      const setting = setCrs && !s.crs;
-      const res = importInto(P(), r.sources, { crs: target, setCrs: setting, overrides, pick });
+      const setting = setCrs && !crs;
+      if (!valid() || (setting && flip && !projectIsEmpty(p))) { dlg.close(); return; }
+      const first = !p.points.length && !p.state.alignments.length && !p.state.gis.layers.length;
+      const res = importInto(p, r.sources, { crs: target, setCrs: setting, overrides, pick, units: setting ? flip : null, drawing: drawing && hasKml });
       dlg.close();
-      api.last = { ids: res.ids, notes: res.notes, count: res.count };
+      api.last = { ids: res.ids, notes: res.notes, count: res.count, drawn: res.drawn };
       if (!res.ids.length) { host.say(t('vec.imported.none') + ' ' + res.notes.join(' ')); return; }
       if (setting) for (const f of reg.crsChange) f(null, P().state.crs);
-      const first = !P().points.length && !P().state.alignments.length && P().state.gis.layers.length === res.ids.length;
       host.report(res.notes);
       host.refresh();
       if (first) host.fitAll();
-      host.say(t('vec.imported', { n: res.ids.length, count: num(res.ids.length), features: num(res.count) }));
+      host.say(t('vec.imported', { n: res.ids.length, count: num(res.ids.length), features: num(res.count) }) + (res.drawn ? ' ' + t('gdraw.done', { points: num(res.drawn.points), lines: num(res.drawn.lines) }) : ''));
     };
     renderCrs(); upd();
     open(dlg, go.disabled ? crsBox.querySelector('button, input') || go : go);
@@ -531,15 +553,18 @@ export async function install(host) {
   // ---------------------------------------------------------------- latitude/longitude point files, LandXML systems
   reg.pointsLatLon = async (points, name, isCurrent = () => true) => {
     const project = P(), generation = project.documentGeneration, s = project.state;
-    let crs = s.crs, set = null;
+    let crs = s.crs, set = null, setUnits = null;
     if (!crs) {
       const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
       const near = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-      crs = await askCrs({ reason: t('vec.latlon.reason', { file: name }), near, purpose: 'project' });
+      const empty = projectIsEmpty(project);
+      crs = await askCrs({ reason: t('vec.latlon.reason', { file: name }), near, purpose: 'project', allowUnitFlip: empty });
       if (!crs || P() !== project || project.documentGeneration !== generation || !isCurrent()) return null;
-      const why = crsProblem(crs, s.units);
+      let why = crsProblem(crs, s.units);
+      const fl = why && empty && projectIsEmpty(project) ? unitFlip(crs, s.units) : null;
+      if (fl) why = null;
       if (why) { host.say(why); return null; }
-      set = crs;
+      set = crs; setUnits = fl;
     }
     if (crs.grid) {
       const load = project.crsGridLoad;
@@ -552,7 +577,7 @@ export async function install(host) {
     }
     const r = latLonPoints(points, crs);
     const cname = crs.local ? t('vec.crs.ground', { crs: crs.name }) : crs.name;
-    return { points: r.points, crs: set, note: t(set ? 'vec.latlon.note.set' : 'vec.latlon.note', { crs: cname }) + (r.bad ? ' ' + t('vec.latlon.bad', { n: r.bad }) : '') };
+    return { points: r.points, crs: set, units: setUnits, note: t(set ? 'vec.latlon.note.set' : 'vec.latlon.note', { crs: cname }) + (r.bad ? ' ' + t('vec.latlon.bad', { n: r.bad }) : '') };
   };
   reg.landxmlCrs = async (cs, name, project) => {
     if (P() !== project || cs.ground) return;   // a LandXML ground declaration is never a base grid offer
