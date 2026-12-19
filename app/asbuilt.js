@@ -10,7 +10,7 @@
  *   checkSurface(points, { elevation(x, y) → z|null, tolV }) → { rows, sum }              a design surface
  *   checkDrain(net, points, { reach, endReach, tolInv, tolH, tolFall }) → { rows, falls, sum }   the pipe network
  *
- * row = { n, x, y, z|null, design|null, dz|null, off|null, sta?, pipe?, pipeName?, at?, end?: 'up'|'dn'|null,
+ * row = { n, x, y, z|null, design|null, dz|null, off|null, sta?, displaySta?, pipe?, pipeName?, at?, end?: 'up'|'dn'|null,
  *         status: 'pass'|'fail'|'none' (not checked), fails: ['level'|'line'], why: null|'beyond'|'far'|'noz'|'nodesign'|'offsurface' }
  * A point is never passed unless every difference that applies to it was worked out and is inside its tolerance.
  * A difference exactly on its tolerance passes.
@@ -59,6 +59,8 @@ export function checkString(al, points, { level: at = () => null, tolH, tolV, re
       { what: 'line', value: so.off, tol: tolH },
       { what: 'level', value: l.dz, tol: tolV, why: whyLevel(l, 'nodesign') }]));
   }
+  // Keep the internal station for profile lookup and physical order, even when labels repeat.
+  if (al.eqs?.length) for (const r of rows) if (fin(r.sta)) r.displaySta = al.display(r.sta);
   rows.sort((a, b) => (a.sta ?? Infinity) - (b.sta ?? Infinity) || (a.off ?? 0) - (b.off ?? 0));
   return { rows, sum: summary(rows) };
 }
@@ -187,7 +189,7 @@ export function columns(kind, units) {
   const dz = { h: t('ab.c.dz', { u }), w: 0.11, a: 'right', get: (r) => signed(r.dz, units) };
   const off = { h: t('sk.c.off', { u }), w: 0.11, a: 'right', get: (r) => offText(r.off, units) };
   const res = { h: t('ab.c.result'), w: 0.3, a: 'left', get: resultText };
-  if (kind === 'string') return [point, { h: t('sk.c.sta'), w: 0.1, a: 'right', get: (r) => (fin(r.sta) ? formatStation(r.sta, units) : '') }, off, z, design, dz, res];
+  if (kind === 'string') return [point, { h: t('sk.c.sta'), w: 0.1, a: 'right', get: (r) => (fin(r.sta) ? formatStation(r.displaySta ?? r.sta, units) : '') }, off, z, design, dz, res];
   if (kind === 'drain') return [point, { h: t('ab.c.pipe'), w: 0.09, a: 'left', get: (r) => r.pipeName ?? '' }, { h: t('ab.c.at', { u }), w: 0.09, a: 'right', get: (r) => elev(r.at, units) }, off, z, design, dz, res];
   return [point, { h: t('sk.c.n'), w: 0.14, a: 'right', get: (r) => r.y.toFixed(3) }, { h: t('sk.c.e'), w: 0.14, a: 'right', get: (r) => r.x.toFixed(3) }, z, design, dz, res];
 }

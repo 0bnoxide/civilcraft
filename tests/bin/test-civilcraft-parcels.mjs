@@ -157,6 +157,21 @@ section('untrusted parcels, the project file');
   ok(q.nextId('r') !== 'r1', 'new ids do not reuse a saved parcel’s');
 }
 
+section('right-of-way station input');
+{
+  const { buildAlignment } = await mod('alignment.js');
+  const { readRowStation } = await mod('parcels-ui.js');
+  const line = (ahead) => buildAlignment({ pis: [{ x: 0, y: 0 }, { x: 1000, y: 0 }], eqs: [{ internal: 500, ahead }] });
+  const al = line(700), read = (s, end = false, a = al) => readRowStation(a, s, 'ft', end);
+  ok(read('').value === null && read('8+00').value === 600 && read('900', true).value === 700, 'blank uses the endpoint, typed stations use the equation');
+  ok(read('bad').error && read('6+00').error?.includes('6+00'), 'malformed input and skipped stations are errors, never defaults');
+  ok(readRowStation(al, '0+800', 'm').value === 600 && read('5+00').value === 500 && read('7+00').value === 500, 'metric inputs and both station labels at the equation');
+  const back = line(300);
+  ok(read('3+50', false, back).value === 350 && read('4+50', true, back).value === 650, 'start at the first and end at the last occurrence of a repeated label');
+  const raw = PC.rightOfWay(al, { left: 5, right: 5, sta0: 800, sta1: 900 });
+  ok(raw.ok && raw.pts[0].x === 800 && raw.sta1 === 900, 'the geometry API still accepts internal stations');
+}
+
 section('a right of way along an alignment');
 {
   const AL = await mod('alignment.js');

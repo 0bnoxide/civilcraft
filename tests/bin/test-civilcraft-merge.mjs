@@ -229,6 +229,52 @@ section('The project file, and what cannot be trusted');
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+section('Delete a feature group with draft and pending clips');
+{
+  const { createFeatureGroups } = await imp('feature-groups-ui.js');
+  const AD = await imp('apply-draft.js');
+  const p = new Project(), ui = createFeatureGroups({ project: () => p, say() {} });
+  const g = ui.create(), other = ui.create(), shape = { kind: 'group', id: g }, pad = { kind: 'pad', id: 'p1' };
+  const body = (targets, boundary = pad) => ({ name: 'Limit', mode: 'out', targets, shape: boundary });
+  p.change('clips', (s) => { s.merge = { order: { [g]: 2, [other]: 3 }, clips: [
+    { id: 'cl1', draft: true, targets: null, mode: 'out', name: 'Unfinished' },
+    { id: 'cl2', ...body([g]), pend: body([other]) },
+    { id: 'cl3', ...body([other]), pend: body([g]) },
+    { id: 'cl4', ...body(null, shape), pend: body([g, other]) },
+    { id: 'cl5', ...body(null), pend: body(null, shape) },
+    { id: 'cl6', ...body([g, other]), pend: body([g, 'p2']) },
+    { id: 'cl7', draft: true, ...body(null, shape) },
+    { id: 'cl8', ...body([g]), pend: body([g]) },
+    { id: 'cl9', ...body(null, { kind: 'group', id: other }) },
+    { id: 'cl10', ...body([g, other]), pend: body([other]) },
+    { id: 'cl11', ...body(null, { kind: 'parcel', id: g }) },
+  ] }; });
+  const snapshot = () => JSON.stringify(p.toJSON(), (k, v) => k === 'saved' ? undefined : v);
+  const before = snapshot(), depth = p.undoStack.length;
+  const stop = new Error('rollback');
+  try { p.change('cancel', (s) => { M.dropClipTarget(s.merge, g, 'group'); throw stop; }); } catch (e) { if (e !== stop) throw e; }
+  ok(snapshot() === before && p.undoStack.length === depth, 'a cancelled edit restores both copies without an undo step');
+  ui.remove(g);
+  const get = (id, q = p) => q.state.merge.clips.find((c) => c.id === id);
+  ok(ui.list().length === 1 && ui.list()[0].id === other && !p.state.merge.order[g] && p.state.merge.order[other] === 3, 'only the deleted group and its order go');
+  ok(get('cl1').draft && !get('cl1').shape && get('cl9').shape.id === other, 'an unfinished draft and a different group boundary survive');
+  ok(get('cl11')?.shape.kind === 'parcel', 'a different shape kind with the same identifier survives');
+  ok(!get('cl7') && !get('cl8'), 'a deleted draft boundary or two invalid copies leave no clip');
+  ok(['cl2', 'cl4'].every((id) => get(id)?.draft && get(id).targets.join() === other && !get(id).pend && !p.mergeApplied().clips.some((c) => c.id === id)), 'surviving edits stay drafts, never applied automatically');
+  ok(!get('cl3').pend && get('cl3').targets.join() === other && !get('cl5').pend && get('cl5').shape.id === 'p1', 'deleting a pending target or boundary leaves the applied clip');
+  ok(get('cl6').targets.join() === other && get('cl6').pend.targets.join() === 'p2' && !get('cl10').pend, 'trim both target lists and settle identical copies');
+  const after = snapshot();
+  p.undo(); ok(snapshot() === before, 'one undo restores both copies and group membership');
+  p.redo(); ok(snapshot() === after, 'redo repeats deletion');
+  const reopened = Project.fromJSON(JSON.parse(after)).project;
+  ok(get('cl2', reopened)?.draft && get('cl6', reopened).pend.targets.join() === 'p2', 'pending targets and drafts survive save and reopen');
+  reopened.change('apply', () => { AD.commit(get('cl2', reopened)); AD.commit(get('cl6', reopened)); });
+  ok(get('cl2', reopened).targets.join() === other && !get('cl2', reopened).draft && get('cl6', reopened).targets.join() === 'p2', 'Apply only uses surviving targets');
+  const merge = { clips: [{ id: 'cl1', ...body(['cr5']), pend: body(null) }, { id: 'cl2', ...body(null), pend: body(['cr5']) }] };
+  M.dropClipTarget(merge, 'cr5');
+  ok(merge.clips.length === 2 && merge.clips[0].draft && merge.clips[0].targets === null && !merge.clips[1].pend, 'corridor deletion respects explicit all-target edits too');
+}
+
 section('The pieces: keyhole and line runs');
 {
   const ring = M.keyhole([sq(0, 0, 10, 10), sq(4, 4, 6, 6).reverse()]);

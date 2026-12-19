@@ -31,6 +31,7 @@
  *       the parts under later items (and outside the item's own clipped outline) are taken away
  */
 
+import { changedFields } from './apply-draft.js';
 import { intersect, difference, area as multiArea } from './gis-poly.js';
 import { buildSurface, pointInPoly, polyArea } from './tin.js';
 import { METHODS as GRID_METHODS } from './gridding.js';
@@ -93,10 +94,22 @@ export function cleanMerge(obj) {
   return Object.keys(order).length || clips.length ? { order, clips } : null;
 }
 
-/** An object is deleted: it leaves the clips that name it; a clip that named only it goes (targets null would mean every object). */
-export function dropClipTarget(merge, id) {
+/** Remove the deleted target or boundary from each copy independently. An empty target list must never become "all". */
+export function dropClipTarget(merge, id, shapeKind = null) {
   if (!merge?.clips) return;
-  merge.clips = merge.clips.filter((c) => { if (!c.targets) return true; c.targets = c.targets.filter((x) => x !== id); return c.targets.length > 0; });
+  const keep = (c) => {
+    if (shapeKind && c.shape?.kind === shapeKind && c.shape.id === id) return false;
+    if (!c.targets) return true;
+    c.targets = c.targets.filter((x) => x !== id);
+    return c.targets.length > 0;
+  };
+  merge.clips = merge.clips.flatMap((c) => {
+    const live = keep(c), pending = c.pend && keep(c.pend);
+    // If only the edit survives, it must still wait for Apply.
+    if (!live) return pending ? { ...c.pend, id: c.id, draft: true } : [];
+    if (c.pend && (!pending || !changedFields(c).length)) delete c.pend;
+    return c;
+  });
 }
 
 export const orderOf = (merge, id) => (fin(merge?.order?.[id]) ? merge.order[id] : 0);
