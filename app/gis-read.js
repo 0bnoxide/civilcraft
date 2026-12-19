@@ -32,6 +32,7 @@ import { t } from './i18n.js';
 import { listZip, unzipEntry } from './zipfile.js';
 import { mapXY, mapZ, bounds } from './gis-geom.js';
 import { addLayers } from './gis-layers.js';
+import { MAX_LAYERS } from './gis-state.js';
 import { drawingFromLayers } from './gis-drawing.js';
 import { takeNumber } from './history/ids.js';
 import { byCode, crsFromPrj, crsFromEntry, frame, transformer, crsFromLandXml, sameGridCrs, METRES_PER, gridStatus, crsProblem } from './crs.js';
@@ -291,10 +292,15 @@ export function importInto(project, sources, { crs = project.state.crs, setCrs =
   const chosen = sources.map((s, si) => ({ ...s, layers: s.layers.filter((l, li) => !pick || pick.has(si + ':' + li)) }));
   const { layers, notes } = buildLayers(chosen, { project: crs, units: project.state.units, overrides });
   const keep = layers.filter((l) => l.features.some((f) => f.g));
+  const room = Math.max(0, MAX_LAYERS - (project.state.gis?.layers?.length || 0));
+  if (keep.length > room) {
+    notes.push(t('gread.cut.layers', { n: keep.length - room, max: MAX_LAYERS }));
+    keep.length = room;
+  }
   const files = [...new Set(keep.map((l) => l.source.file))];
   let drawn = null;
   const withPoints = drawing && keep.length ? (s, ids, map, ed) => {   // FX.1212: the same geometry as the drawing's own points and polylines, in the SAME undo step
-    drawn = drawingFromLayers(keep, { units: s.units, existing: project.points, nextId: () => 'f' + takeNumber(s) });
+    drawn = drawingFromLayers(keep, { units: s.units, existing: project.points, existingLines: s.features?.length || 0, nextId: () => 'f' + takeNumber(s) });
     if (drawn.points.length) ed.add(drawn.points);
     if (drawn.lines.length) { (s.features ||= []).push(...drawn.lines); if (s.display?.construction === false) s.display.construction = true; }
   } : undefined;

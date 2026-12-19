@@ -14371,6 +14371,8 @@
   "crs.u.done": "The project is now in {unit} and uses {crs}.",
   "crs.u.word.m": "meters",
   "crs.u.word.ft": "feet",
+  "gread.cut.layers": "GIS layers left out: {n}. A project can hold up to {max} GIS layers.",
+  "gdraw.cut.vertices": "Lines with more than {max} vertices left out of the drawing: {n}. They remain in the GIS layers.",
   "gdraw.cut.lines": "{n} more lines were left out of the drawing (at most {max} are drawn); they are all in the GIS layers.",
   "gdraw.cut.pts": "{n} more points were left out of the drawing (at most {max} are drawn); they are all in the GIS layers.",
   "gdraw.holes": "{n} holes inside polygons are in the GIS layers only; the drawing has each polygon's outline.",

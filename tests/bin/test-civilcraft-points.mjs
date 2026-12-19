@@ -163,9 +163,11 @@ section('Points from a JobXML survey file are one undo step (0.15 MW.852)');
   ok(J.putPoints(p, got.points, 'job.jxl') && p.points.length === 5 && p.state.surface.tin === null, 'five points in, in place of ' + n0);
   p.undo();
   ok(p.points.length === n0 && JSON.stringify(p.points) === before && p.state.surface.tin === tin, 'one Undo takes them out again, the old points and TIN are back');
-  p.redo(); ok(p.points.length === 5 && p.points.some((q) => q.n === 'T2'), 'Redo puts them back');
+  ok(p.pointsFile === 'site-topo.csv' && p.toJSON().pointsFile === 'site-topo.csv', 'Undo restores the original point source on save');
+  p.redo(); ok(p.pointsFile === 'job.jxl', 'Redo restores the JobXML source');
+  ok(p.points.length === 5 && p.points.some((q) => q.n === 'T2'), 'Redo puts them back');
   const e = new PJ.Project(); J.putPoints(e, got.points, 'job.jxl'); ok(e.points.length === 5 && e.state.name === 'job', 'an untitled project takes the file name');
-  e.undo(); ok(e.points.length === 0, 'Undo empties an empty project again');
+  e.undo(); ok(e.points.length === 0 && e.pointsFile === '', 'Undo restores an empty project and its blank point source');
 }
 
 section('Point group markers: cleaning, shapes, plan, PDF, DXF and DWG (0.15)');

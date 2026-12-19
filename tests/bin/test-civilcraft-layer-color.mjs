@@ -7,15 +7,15 @@
  *   node bin/test-civilcraft-layer-color.mjs
  */
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = path.join(ROOT, 'public_html/assets/apps/civilcraft/dev');
 let pass = 0, fail = 0;
 const ok = (c, what, d) => { if (c) pass++; else { fail++; console.log('  FAIL  ' + what + (d !== undefined ? ' - ' + JSON.stringify(d).slice(0, 300) : '')); } };
 
-const H = await import(path.join(APP, 'handles-layer-cv.js'));
-const S = await import(path.join(APP, 'scene.js'));
+const H = await import(pathToFileURL(path.join(APP, 'handles-layer-cv.js')).href);
+const S = await import(pathToFileURL(path.join(APP, 'scene.js')).href);
 const colors = { red: '#b3122e', blue: '#1e48c8', green: '#17703a', ink: '#17202b', pale: '#f4f4f4' };
 const colorOf = (tok) => colors[tok] || (/^#[0-9a-f]{6}$/i.test(tok || '') ? tok : colors.ink);
 const L = S.LAYERS;

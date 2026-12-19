@@ -167,5 +167,32 @@ section('A new start station moves the profile and the corridor with it');
   ok(RS.restation(t2, 'x', 10) === 6 && t2.alignments[0].corridor.pc.rates[0].rows[0].sta === 13 && t2.alignments[0].corridors[0].to === 19 && t2.alignments[0].corridor.named[0].rows[0].sta1 === 12, 'regions, named values, super rows and the other corridors move too');
 }
 
+section('Start shifts applied and pending corridors independently');
+{
+  const { editCorridor, applyCorridor } = await imp('apply-pc.js');
+  const p = ground();
+  p.change('road', (s) => {
+    const road = al('a1', 'Main', 0, 103, { ...asm, from: 10, to: 90 });
+    road.corridors = [{ ...asm, id: 'cr1' }];
+    s.alignments.push(road);
+  });
+  const road = () => p.state.alignments[0];
+  for (const key of ['a1', 'cr1']) editCorridor(p, key, 'Range', (c) => {
+    c.from = 20; c.to = 70; c.regions = [{ from: 25 }];
+    c.named = [{ key: 'w', rows: [{ sta0: 30, sta1: 35 }] }];
+    c.pc = { rates: [{ key: 'k', rows: [{ sta: 40 }] }] };
+  });
+  p.change('Start', (s) => { road().start = 100; RS.restation(s, 'a1', 100); }, { settle: true });
+  const moved = (c) => c?.from === 120 && c.to === 170 && c.regions[0].from === 125 &&
+    c.named[0].rows[0].sta0 === 130 && c.named[0].rows[0].sta1 === 135 && c.pc.rates[0].rows[0].sta === 140;
+  ok(road().corridor.from === 110 && road().corridor.to === 190 && moved(road().corridor.pend), 'applied and pending ranges remain distinct');
+  ok(moved(road().corridors[0].pend), 'an additional corridor without applied bounds moves too');
+  p.undo();
+  ok(road().corridor.from === 10 && road().corridor.pend?.from === 20, 'undo restores both ranges');
+  p.redo();
+  applyCorridor(p, ['a1', 'cr1'], 'Apply');
+  ok(moved(road().corridor) && moved(road().corridors[0]) && !road().corridor.pend, 'redo then Apply keeps both stationed designs');
+}
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

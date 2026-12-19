@@ -367,7 +367,7 @@ export const STORE = 'civilcraft.input';
 
 /** The page side the shell asks for (app-input-ui.js). civilcraft.js sets window.ccInputHooks = { status, busy }. */
 export function hooks({ t } = {}) {
-  const T = (k, fb) => (t ? t(k) : fb);
+  const translate = (k, fb) => (t ? t(k) : fb);
   return {
     toolbar: () => document.querySelector('body > main > .cv-tools'),
     mouse: (mm) => setMouse(mm),
@@ -377,9 +377,9 @@ export function hooks({ t } = {}) {
     why(cmd, b, generic) {
       if (cmd.id === 'app.about' && !b && document.querySelector('[data-about]')) return '';   // 0.12 ABT.1: the shell's About button exists only inside the Help panel; the event opens the same dialog
       // FX.1202: a Profile view that cannot open says what to do first (the button's own tip only repeats the name)
-      if (cmd.id === 'design.profile' && b && (b.disabled || b.getAttribute('aria-disabled') === 'true')) return T('input.why.noalign', 'There is no alignment yet.');
+      if (cmd.id === 'design.profile' && b && (b.disabled || b.getAttribute('aria-disabled') === 'true')) return translate('input.why.noalign', 'There is no alignment yet.');
       // FX.1203: Export DXF runs from the DWG / DXF dialog's own command button, which is never shown: that is no reason to grey it
-      if (cmd.id === 'export.dxf' && b) return b.disabled ? T('input.why.nowork', 'There is nothing to export yet.') : '';
+      if (cmd.id === 'export.dxf' && b) return b.disabled ? translate('input.why.nowork', 'There is nothing to export yet.') : '';
       const h = b?.closest('[hidden]');
       if (h && h.matches('[data-ls-group], [data-pl-group]') && !b.disabled && b.getAttribute('aria-disabled') !== 'true') return '';
       return generic(cmd, b);

@@ -243,7 +243,7 @@ export function mountProps(ctx) {
       if (Math.abs(x - was) < 1e-9) return;
       // The reference guard restores source geometry, but local sample lines and corridors would stay shifted.
       if (current.ref) { ctx.project.onRefBlocked?.([current.name]); renderProps(true); return false; }
-      ctx.project.change(t('cv.al.start'), (s) => { current.start = x; restation(s, a.id, x - was); });
+      ctx.project.change(t('cv.al.start'), (s) => { current.start = x; restation(s, a.id, x - was); }, { settle: true });
     };
     // 0.5 WL.23: a design minimum radius (empty = none): curves under it are said, with the smallest radius that fits
     const alMinR = (v) => { const x = v.trim() === '' ? 0 : Number(v); if (!(x >= 0)) return false; ctx.project.change(t('why.undo.minr'), () => { findAl(a.id).minR = x; }, { keys: ctx.project.keysOf('alignments', a.id) }); };

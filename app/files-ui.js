@@ -432,7 +432,7 @@ export function mountFiles(ctx) {
       s.surface.tin = null;
       if (!replacing && !s.alignments.length && s.name === t('project.untitled')) s.name = name.replace(/\.[^.]+$/, '').slice(0, 120);
       ctx.lastReport = null;
-      if (llCrs) { const before = s.crs; if (llUnits) s.units = llUnits; s.crs = llCrs; for (const f of ctx.gisReg.crsChange) f(before, llCrs); }   // GIS; llUnits: FX.1211, an empty project takes the system's units
+      if (llCrs) { const before = s.crs; if (llUnits) s.units = llUnits; s.crs = llCrs; for (const f of ctx.gisReg.crsChange) f(before, llCrs); }   // GIS
       project.setPoints(pts, name);
       ctx.sel = null; ctx.selPvi = -1; ctx.picked.clear();
       refresh(); fitAll();

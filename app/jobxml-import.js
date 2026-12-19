@@ -13,11 +13,11 @@
 import { sniff, readCollector, jobPoints } from './collector.js';
 import { t } from './i18n.js';
 import { num, el } from './ui-util.js';
-import { fixed, unitOf, METRES_PER } from './units.js';
+import { fixed, footOf, projectUnitName, FOOT_M } from './units.js';
 
 export const isJobXml = (head) => sniff(head) === 'jobxml' && !/<\s*LandXML/.test(head);
 
-const FILE_METRES = { m: 1, usft: METRES_PER.USSurveyFoot, ft: METRES_PER.foot };
+const FILE_METRES = { m: 1, usft: FOOT_M.ftUS, ft: FOOT_M.ft };
 
 function reason(p) {
   const id = p.id || t('cv.jx.noname'), station = p.station || t('cv.jx.noname');
@@ -36,16 +36,12 @@ function reason(p) {
 /** The points into the project as ONE undo step, in place of the ones there (as a point file does). A surface TIN is not part of the history, so
  *  the step keeps the one it replaced and Undo brings it back. */
 export function putPoints(p, pts, name) {
-  const was = p.state.surface.tin, had = p.points.length;
-  const done = p.editPoints(t('cv.jx.undo'), (_, s) => {
+  const had = p.points.length;
+  return p.editPoints(t('cv.jx.undo'), (_, s) => {
     s.surface.tin = null;
     if (!had && !s.alignments.length && s.name === t('project.untitled')) s.name = name.replace(/\.[^.]+$/, '').slice(0, 120);
     return pts.map((q) => ({ ...q }));
-  });
-  if (!done) return false;
-  if (was) { const step = p.undoStack[p.undoStack.length - 1]; step.tin = was; step.tinSet = true; p.cache.clear(); }
-  p.pointsFile = name;
-  return true;
+  }, { pointsFile: name });
 }
 
 export function importJobXml(ctx, text, name, { refused, fitAll }) {
@@ -55,12 +51,14 @@ export function importJobXml(ctx, text, name, { refused, fitAll }) {
   const own = [...dlg.querySelectorAll('[data-imp-unit],[data-imp-unit-label]')];
   const csv = [...dlg.querySelectorAll('[data-imp-format],label[for="cv-imp-format"]')];
   let pts = [];
-  const projectUnit = () => (ctx.project.state.units === 'm' ? 'm' : 'ft');
+  const p = ctx.project, generation = p.documentGeneration;
+  const projectUnit = () => footOf(p.state.units, p.state.crs, p.state.foot);
+  const to = projectUnit(), unitName = projectUnitName(p.state);
   const show = () => {
-    const from = $d('[data-imp-unit]').value, to = projectUnit(), k = FILE_METRES[from] / METRES_PER[unitOf(to).landxml];
+    const from = $d('[data-imp-unit]').value, k = FILE_METRES[from] / (to === 'm' ? 1 : FOOT_M[to]);
     pts = got.points.map((p) => ({ ...p, x: p.x * k, y: p.y * k, z: p.z === null ? null : p.z * k }));
     const head = pts.length ? [t('cv.jx.read', { count: num(pts.length), stored: num(got.stored), reduced: num(got.reduced) })] : [t('cv.jx.none')];
-    head.push(t(from === 'm' ? 'cv.jx.units.m' : 'cv.jx.units.other', { from: t('cv.jx.unit.' + from), to: t('units.' + to) }));
+    head.push(t(from === 'm' ? 'cv.jx.units.m' : 'cv.jx.units.other', { from: t('cv.jx.unit.' + from), to: unitName }));
     if (job.shownUnits) head.push(t('cv.jx.units.shown', { shown: job.shownUnits }));
     if (got.checks) head.push(t('cv.jx.checks', { count: num(got.checks) }));
     if (got.repeats) head.push(t('cv.jx.repeats', { count: num(got.repeats) }));
@@ -85,7 +83,8 @@ export function importJobXml(ctx, text, name, { refused, fitAll }) {
   $d('[data-imp-unit]').onchange = show;
   $d('[data-imp-ok]').onclick = () => {
     dlg.close('ok');
-    const p = ctx.project, replacing = p.points.length;
+    if (ctx.project !== p || p.documentGeneration !== generation || projectUnit() !== to) return;
+    const replacing = p.points.length;
     if (!putPoints(p, pts, name)) return;
     ctx.lastReport = got.problems.length ? got.problems.map(reason) : null;
     ctx.sel = null; ctx.selPvi = -1; ctx.picked.clear();

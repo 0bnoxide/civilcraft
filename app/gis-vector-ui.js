@@ -13,7 +13,7 @@
  *   pick / props / overlay   a click with Select picks a feature; Properties shows its attributes (read-only) and layer
  *   onProject the GIS layers section of the left panel ([data-gis-layers]) follows the open project
  *   crsChange after the project's system changes, offers to move the layers to the new system
- *   pointsLatLon(points, fileName, isCurrent) → { points, crs, note } | null   point files with latitude/longitude columns
+ *   pointsLatLon(points, fileName, isCurrent) → { points, crs, units, note } | null   point files with latitude/longitude columns
  *   landxmlCrs(cs, fileName, project)    a LandXML <CoordinateSystem> offered for the project that opened it
  *   exportExtra  [(container) => void]: other parts fill the GIS › Export dialog's extra spot ([data-gis-export-extra];
  *             builder B's GeoTIFF section goes in its [data-gis-geotiff] child)
@@ -259,6 +259,8 @@ export async function install(host) {
   });
 
   async function importFiles(files) {
+    const owner = P(), generation = owner.documentGeneration;
+    const current = () => P() === owner && owner.documentGeneration === generation;
     const mine = files.filter((f) => VECTOR.test(f.name) || /\.(prj|json)$/i.test(f.name));
     const prog = progress(mine.length === 1 ? t('vec.reading', { file: mine[0].name }) : t('vec.reading.many', { n: mine.length }));
     let r;
@@ -270,16 +272,18 @@ export async function install(host) {
         await prog.tick(0);
       }
       r = await readGisFiles(data, { tick: prog.tick });
-    } catch (e) { prog.done(); host.say(e.message === 'Cancelled.' ? t('vec.import.cancelled') : t('vec.import.failed', { why: e.message })); return null; }   // i18n-ignore: 'Cancelled.' is progress()'s signal
+    } catch (e) { prog.done(); if (current()) host.say(e.message === 'Cancelled.' ? t('vec.import.cancelled') : t('vec.import.failed', { why: e.message })); return null; }   // i18n-ignore: 'Cancelled.' is progress()'s signal
     prog.done();
+    if (!current()) return null;
     const other = files.filter((f) => !mine.includes(f)).map((f) => f.name);
     if (other.length) r.notes.push(t('vec.import.other', { files: other.join(', ') }));
     if (!r.sources.length) { host.say(r.notes.join(' ') || t('vec.import.nothing', { files: files.map((f) => f.name).join(', ') })); return null; }
-    return importDialog(r, files.map((f) => f.name));
+    return importDialog(r, files.map((f) => f.name), current);
   }
 
-  function importDialog(r, names) {
-    const p = P(), s = p.state;
+  function importDialog(r, names, current) {
+    const p = P(), s = p.state, { units, foot: projectFoot } = s, crs = copyCrs(s.crs);
+    const valid = () => current() && p.state.units === units && p.state.foot === projectFoot && sameCrs(p.state.crs, crs);
     const empty = projectIsEmpty(p);
     const plan = planImport(s, r.sources, { empty });
     const pick = new Set(r.sources.flatMap((src, si) => src.layers.map((l, li) => si + ':' + li)));
@@ -346,7 +350,7 @@ export async function install(host) {
     }
     async function chooseProject(near) {
       const c = await askCrs({ reason: plan.why || t('vec.pick.reason'), near, purpose: 'project', allowUnitFlip: empty });
-      if (!c) return null;
+      if (!c || !valid()) return null;
       let why = crsProblem(c, s.units), f2 = null;
       if (why && empty && unitFlip(c, s.units)) { f2 = unitFlip(c, s.units); why = null; }   // FX.1211: an empty project changes units with the system
       if (why) { host.say(why); return null; }
@@ -375,9 +379,10 @@ export async function install(host) {
       what.textContent = bits.join(' ');
     }
     go.onclick = () => {
-      const setting = setCrs && !s.crs;
-      const first = !P().points.length && !P().state.alignments.length && !P().state.gis.layers.length;
-      const res = importInto(P(), r.sources, { crs: target, setCrs: setting, overrides, pick, units: setting ? flip : null, drawing: drawing && hasKml });
+      const setting = setCrs && !crs;
+      if (!valid() || (setting && flip && !projectIsEmpty(p))) { dlg.close(); return; }
+      const first = !p.points.length && !p.state.alignments.length && !p.state.gis.layers.length;
+      const res = importInto(p, r.sources, { crs: target, setCrs: setting, overrides, pick, units: setting ? flip : null, drawing: drawing && hasKml });
       dlg.close();
       api.last = { ids: res.ids, notes: res.notes, count: res.count, drawn: res.drawn };
       if (!res.ids.length) { host.say(t('vec.imported.none') + ' ' + res.notes.join(' ')); return; }
@@ -556,7 +561,7 @@ export async function install(host) {
       crs = await askCrs({ reason: t('vec.latlon.reason', { file: name }), near, purpose: 'project', allowUnitFlip: empty });
       if (!crs || P() !== project || project.documentGeneration !== generation || !isCurrent()) return null;
       let why = crsProblem(crs, s.units);
-      const fl = why && empty ? unitFlip(crs, s.units) : null;
+      const fl = why && empty && projectIsEmpty(project) ? unitFlip(crs, s.units) : null;
       if (fl) why = null;
       if (why) { host.say(why); return null; }
       set = crs; setUnits = fl;
