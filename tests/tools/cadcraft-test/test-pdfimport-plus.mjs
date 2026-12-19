@@ -185,5 +185,135 @@ const door = (x, y, th, mirror = false, leaf = 900) => {
   ok(h.hatches === 1 && h.entities.find((e) => e.type === 'hatch').pattern === 'NET', 'two sets across each other become NET', JSON.stringify(h.entities.map((e) => e.pattern || e.type)));
   void diag;
 }
+// ---- MW.808: tiling-pattern fills become hatches; pictures under clips keep them, through DWG and DXF
+{
+  const pjs = path.join(ROOT, 'tools/markupcraft-test/node_modules/pdfjs-dist/legacy/build/pdf.mjs');
+  if (!fs.existsSync(pjs)) console.log('(pdf.js for Node is not installed: the pattern and clip checks are skipped)');
+  else {
+    const pdfjs = await import(pathToFileURL(pjs).href);
+    const H = await load('pdfhost.js'); H.configurePdf({ pdfjs });
+    const F = await import('./make-pdfimport-808-pdfs.mjs'), { hatchLines } = await load('hatch.js');
+    const names = { lines: 'p', fills: 'p-FILL', text: 'p-TEXT' }, M = [MM, 0, 0, MM, 0, 0];
+    const read = async (bytes, opts = {}) => U.importPage(await H.pageVector({ name: 'x.pdf', bytes }, 1), M, names, { opts });
+    const hatchesOf = (r) => r.entities.filter((e) => e.type === 'hatch');
+    const one = async (n, o) => { const r = await read(F.fillsPdf([n]), o); return { r, h: hatchesOf(r) }; };
+    // the angle (mod 180°) and the spacing of the lines a hatch really draws
+    const drawn = (h) => {
+      const L = hatchLines(h), segs = (L.lines || L).map((s) => (Array.isArray(s) ? s : [s.x1, s.y1, s.x2, s.y2]));
+      const angs = new Map();
+      for (const [x1, y1, x2, y2] of segs) { if (Math.hypot(x2 - x1, y2 - y1) < 1e-6) continue; const a = Math.round((((Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI) % 180) + 180) % 180) % 180; (angs.get(a) || angs.set(a, []).get(a)).push(-x1 * Math.sin(a * Math.PI / 180) + y1 * Math.cos(a * Math.PI / 180)); }
+      return [...angs].map(([a, offs]) => { const u = offs.sort((p, q) => p - q).filter((v, i, all) => !i || v - all[i - 1] > 0.01); return { a, d: (u[u.length - 1] - u[0]) / (u.length - 1), n: u.length }; }).sort((p, q) => p.a - q.a);
+    };
+    const within = (v, w) => Math.abs(v - w) <= 0.05 * w;
+    let { r, h } = await one('P1');
+    let d = h[0] ? drawn(h[0]) : [];
+    ok(h.length === 1 && !h[0].solid && h[0].pattern === 'ANSI31' && d.length === 1 && within(d[0].a, 45) && within(d[0].d, 10 / Math.SQRT2 * MM) && r.counts.patterned === 1 && r.counts.guessed === 0, 'a diagonal tiling fill is ONE hatch at 45° with its spacing', JSON.stringify([h[0]?.pattern, h[0]?.pscale, d]));
+    ok(r.entities.filter((e) => e.type === 'poly' || e.type === 'line').length === 1, 'the outline stays, nothing else', JSON.stringify(r.entities.map((e) => e.type)));
+    ({ h } = await one('P2')); d = h[0] ? drawn(h[0]) : [];
+    ok(h.length === 1 && h[0].pattern === 'LINE' && d.length === 1 && within(d[0].a, 30) && within(d[0].d, 8 * MM), 'a pattern turned by its matrix: LINE at 30°, 8 pt apart', JSON.stringify([h[0], d]));
+    ({ h } = await one('P3')); d = h[0] ? drawn(h[0]) : [];
+    ok(h.length === 1 && h[0].pattern === 'NET' && d.length === 2 && d.every((x) => within(x.d, 10 * MM)) && h[0].color === '#ff0000', 'crossed lines: NET, 10 pt apart, in the lines\' red', JSON.stringify([h[0]?.pattern, h[0]?.color, d]));
+    for (const [n, want] of [['P4', 'DOTS'], ['P5', 'PDF-CELL1']]) {   // MW.957: a cell of dots, a cell of broken lines
+      ({ r, h } = await one(n));
+      ok(h.length === 1 && h[0].pattern === want && r.counts.guessed === 0 && r.counts.dotted + r.counts.cellmade === 1, n + ' is read from its cell: ' + want + ', counted', JSON.stringify([h[0]?.pattern, r.counts]));
+      const bare = await read(F.fillsPdf([n], { stroke: false }));
+      ok(bare.entities.filter((e) => e.type === 'poly').length === 1 && hatchesOf(bare).length === 1, n + ' filled only: the outline is drawn too', JSON.stringify(bare.entities.map((e) => e.type)));
+    }
+    ({ h } = await one('P5')); d = h[0] ? drawn(h[0]) : [];
+    ok(d.length === 1 && d[0].a === 0 && within(d[0].d, 8 * MM), 'the dashed cell draws horizontal dashes 8 pt apart', JSON.stringify(d));
+    ({ r, h } = await one('P1', { hatches: false }));
+    ok(h.length === 0 && r.counts.guessed === 1 && r.entities.length === 1, 'with the hatch tick off: the outline only, counted', JSON.stringify(r.counts));
+    { // the two-point scale carries the pattern's spacing and origin with the outline
+      const src = fs.readFileSync(path.join(APP, 'pdfunder.js'), 'utf8');
+      ok(/case 'hatch':[^\n]*pscale: \+\(\(e\.pscale \|\| 1\) \* f\)/.test(src), 'scaling an import scales a hatch pattern');
+    }
+    r = await read(F.fillsPdf());
+    ok(hatchesOf(r).length === 5 && r.counts.patterned === 3 && r.counts.dotted === 1 && r.counts.cellmade === 1 && r.counts.guessed === 0, 'all five on one page: three as lines, one as dots, one made from its cell', JSON.stringify(r.counts));
+    // pictures under clips
+    r = await read(F.clipsPdf());
+    const P = r.pictures, clip = P.map((p) => p.clip);
+    ok(P.length === 5 && r.counts.pictures === 5 && r.counts.skipped === 1 && r.counts.clipped === 3, 'five pictures (one clipped away is counted), three with a clip', JSON.stringify(r.counts));
+    const box = (c) => [Math.min(...c.map((p) => p.x)), Math.min(...c.map((p) => p.y)), Math.max(...c.map((p) => p.x)), Math.max(...c.map((p) => p.y))].map((v) => +(v / MM).toFixed(3));
+    ok(clip[0]?.length === 4 && box(clip[0]).join() === '10,10,50,40', 'the rectangular clip, in the picture\'s own space', JSON.stringify(clip[0] && box(clip[0])));
+    ok(clip[1]?.length === 3 && clip[2]?.length === 6 && !clip[3] && !clip[4], 'the triangle and the L-shaped clips keep their corners; no clip where nothing is cut', JSON.stringify(clip.map((c) => c?.length)));
+    // saved and reopened
+    const { Doc } = await load('doc.js'), Pc = await load('pictures.js'), { saveDwg } = await load('dwg-save.js'), { importDwg } = await load('dwg-import.js'), { readDwg } = await load('dwg/read.js');
+    const { readDxf } = await load('dxf.js'), { writeDxf2000 } = await load('dxf2000.js');
+    const doc = new Doc();
+    doc.change('t', () => P.forEach((p, i) => {
+      const rec = Pc.addPicture(doc, 'p' + i + '.png', Pc.pngFromPixels({ w: p.pixels.w, h: p.pixels.h, rgb: p.pixels.rgb }));
+      doc.defineBlock(Pc.pictureBlock('*I' + (i + 1), { file: rec.name, ...p.pic }, p.clip));
+      doc.add({ type: 'insert', block: '*I' + (i + 1), x: p.at.x, y: p.at.y, sx: 1, sy: 1, rot: 0, layer: '0', color: null });
+    }));
+    const outlines = (dd) => { const out = []; for (const e of dd.entities ?? dd.model.values()) { if (e.type !== 'insert') continue; const b = dd.blocks.get ? dd.blocks.get(e.block) : dd.blocks.find((x) => x.name === e.block), fr = Pc.pictureFrame(b); if (!fr) continue; const pl = Pc.picturePlacement(e, b); out.push({ file: pl.file, n: pl.clip ? pl.clip.length : 0, pts: pl.clip || [] }); } return out.sort((a, c) => a.file.localeCompare(c.file)); };
+    const want = outlines(doc);
+    const same = (got) => got.length === want.length && want.every((w, i) => (!w.n ? !got[i].n : got[i].n >= w.n && w.pts.every((p) => got[i].pts.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-6))));
+    const reopen = (data) => { const dd = new Doc(); dd.load(data); return dd; };
+    const dwg = importDwg(readDwg(saveDwg(doc).bytes), { versionTag: 'x' }), viaDwg = outlines(reopen(dwg.doc ?? dwg));
+    ok(same(viaDwg), 'DWG saved and reopened: every clip is kept', JSON.stringify(viaDwg.map((x) => x.n)) + ' want ' + JSON.stringify(want.map((x) => x.n)));
+    const text = writeDxf2000(doc).text, back = readDxf(text);
+    const viaDxf = outlines(reopen(back.doc ?? back));
+    ok(same(viaDxf), 'DXF saved and reopened: every picture and clip is kept', JSON.stringify(viaDxf.map((x) => x.n)) + ' want ' + JSON.stringify(want.map((x) => x.n)));
+    ok((text.match(/\nIMAGE\r\n/g) || []).length >= 5 && /ACAD_IMAGE_DICT/.test(text) && /IMAGEDEF_REACTOR/.test(text), 'the DXF holds IMAGE, IMAGEDEF and their reactors');
+  }
+}
+// ---- MW.957: ellipses, splines, polylines with arcs, gradients, patterned cells
+{
+  const C = await load('pdfimport-curves.js'), P0 = (x, y) => ({ x, y }), K = 4 * (Math.SQRT2 - 1) / 3;
+  // a stadium: two straight sides, two half circles of two cubics each
+  const slot = [['M', 0, -10], ['L', 50, -10], ['C', 50 + 10 * K, -10, 60, -10 * K, 60, 0], ['C', 60, 10 * K, 50 + 10 * K, 10, 50, 10], ['L', 0, 10], ['C', -10 * K, 10, -10, 10 * K, -10, 0], ['C', -10, -10 * K, -10 * K, -10, 0, -10]];
+  const g = C.pathGeometry(slot, true, P0, 0.02);
+  ok(g.length === 1 && g[0].type === 'poly' && g[0].closed && g[0].pts.length === 4 && g[0].pts.filter((p) => near(p.b, 1, 1e-6)).length === 2, 'a slot is one closed polyline of four corners, two half circles', JSON.stringify(g));
+  const cw = C.pathGeometry([['M', 10, 0], ['C', 10, -10 * K, 10 * K, -10, 0, -10]], false, P0, 0.02);
+  ok(cw.length === 1 && cw[0].type === 'arc' && near(cw[0].r, 10, 0.01) && near(cw[0].a0, 1.5 * Math.PI, 1e-6) && near(cw[0].a1 % (2 * Math.PI), 0, 1e-6), 'a clockwise quarter comes as an arc stored counterclockwise', JSON.stringify(cw));
+  const L = C.pathGeometry([['M', 0, 0], ['C', 10, 0, 20, 0, 30, 0]], false, P0, 0.02);
+  ok(L.length === 1 && L[0].type === 'line', 'a straight cubic is a line', JSON.stringify(L));
+  const sp = C.pathGeometry([['M', 0, 0], ['C', 10, 20, 20, 20, 30, 0], ['C', 40, -20, 50, -20, 60, 0]], false, P0, 0.02);
+  ok(sp.length === 1 && sp[0].type === 'spline' && sp[0].ctrl.length === 7 && sp[0].knots.length === 11, 'an S curve is one spline with the file\'s own control points', JSON.stringify(sp));
+  const two = C.pathGeometry([['M', 0, 0], ['C', 10, 20, 20, 20, 30, 0], ['C', 40, 20, 50, 20, 60, 0]], false, P0, 0.02);
+  ok(two.length === 2, 'a corner splits the run', JSON.stringify(two.map((e) => e.type)));
+  const { pointAt } = await load('spline.js');
+  const at = pointAt(sp[0], 0.5);
+  ok(near(at.x, 15, 1e-6) && near(at.y, 15, 1e-6), 'the spline passes where the file\'s curve does', JSON.stringify(at));
+  const wave = [['M', 0, 0]];
+  for (let i = 0; i < 150; i++) wave.push(['C', 30 * i + 10, 20, 30 * i + 20, -20, 30 * i + 30, 0]);
+  const long = C.pathGeometry(wave, false, P0, 0.02);
+  ok(long.length === 3 && long.every((e) => e.type === 'spline') && long[0].ctrl.length === 181, 'a very long run is several splines', JSON.stringify(long.map((e) => e.ctrl?.length)));
+  const F9 = await import('./make-pdfimport-957-pdfs.mjs');
+  const pjs = path.join(ROOT, 'tools/markupcraft-test/node_modules/pdfjs-dist/legacy/build/pdf.mjs');
+  if (!fs.existsSync(pjs)) console.log('(pdf.js for Node is not installed: the MW.957 file checks are skipped)');
+  else {
+    const pdfjs = await import(pathToFileURL(pjs).href);
+    const H = await load('pdfhost.js'); H.configurePdf({ pdfjs });
+    const names = { lines: 'p', fills: 'p-FILL', text: 'p-TEXT' };
+    const read = async (bytes) => U.importPage(await H.pageVector({ name: 'x.pdf', bytes }, 1), [MM, 0, 0, MM, 0, 0], names);
+    let r = await read(F9.curvesPdf());
+    const of = (ty) => r.entities.filter((e) => e.type === ty);
+    ok(of('ellipse').length === 2 && of('spline').length === 1 && of('poly').length === 2 && r.entities.length === 5, 'the curve page: two ellipses, one spline, two polylines', JSON.stringify(r.entities.map((e) => e.type)));
+    const el = of('ellipse').find((e) => e.t1 - e.t0 > 6), half = of('ellipse').find((e) => e !== el);
+    ok(el && near(Math.hypot(el.mx, el.my), 70 * MM, 0.05) && near(el.ratio, 0.5, 2e-3) && near(((Math.atan2(el.my, el.mx) * 180 / Math.PI) + 180) % 180, 20, 0.1) && near(el.cx, 100 * MM, 0.02) && near(el.cy, 220 * MM, 0.02), 'the ellipse: center, axes and turn', JSON.stringify(el));
+    ok(half && near(half.t1 - half.t0, Math.PI, 0.01) && near(half.t0, 0, 0.01) && near(half.ratio, 0.4, 2e-3), 'half an ellipse is an elliptical arc', JSON.stringify(half));
+    ok(of('poly').every((p) => p.closed && p.pts.some((q) => q.b)) && of('poly').map((p) => p.pts.length).sort().join() === '4,8' && r.counts.bulged === 2, 'slot and rounded rectangle are closed polylines with bulges', JSON.stringify(of('poly').map((p) => p.pts.map((q) => +q.b.toFixed(3)))));
+    ok(r.counts.ellipses === 2 && r.counts.splines === 1, 'counted', JSON.stringify(r.counts));
+    r = await read(F9.fillsPdf957());
+    const hs = r.entities.filter((e) => e.type === 'hatch'), { gradOf } = await load('hatch-gradient.js'), { hatchLines } = await load('hatch.js');
+    const gr = hs.map(gradOf).filter(Boolean);
+    ok(gr.length === 4 && r.counts.gradients === 4, 'four gradient hatches', JSON.stringify([hs.map((h) => h.pattern || (h.solid ? 'solid' : '?')), r.counts]));
+    ok(gr[0]?.n === 'LINEAR' && gr[0].c1 === '#ff0000' && gr[0].c2 === '#0000ff' && near(gr[0].a, 0, 1e-6), 'red to blue, left to right', JSON.stringify(gr[0]));
+    ok(gr[1]?.n === 'LINEAR' && gr[1].c1 === '#00ff00' && gr[1].c2 === '#ffff00' && near(gr[1].a, Math.PI / 2, 1e-6), 'painted with sh under a clip: green to yellow, upward', JSON.stringify(gr[1]));
+    ok(gr[2]?.n === 'SPHERICAL' && gr[2].c2 === '#ffffff' && gr[2].c1 === '#008000', 'a radial one: white at the center, green at the rim', JSON.stringify(gr[2]));
+    ok(gr[3]?.s?.length === 3 && gr[3].s[1][1].startsWith('#0') , 'three colors are kept as stops', JSON.stringify(gr[3]));
+    const dot = hs.find((h) => h.pattern === 'DOTS'), made = hs.find((h) => h.pattern === 'PDF-CELL1');
+    ok(dot && near(dot.pscale * 1.5875, 10 * MM, 0.01) && hatchLines(dot)?.length > 10, 'a dot cell is a DOTS hatch at its spacing', JSON.stringify(dot && [dot.pscale, hatchLines(dot)?.length]));
+    ok(made && made.patlines.length > 1 && hatchLines(made)?.length > 20 && r.counts.cellmade === 1 && r.counts.dotted === 2 && r.counts.guessed === 0, 'a cell of curves is a pattern of its own; a small picture in a cell is dots', JSON.stringify([made?.patlines.length, made && hatchLines(made)?.length, r.counts]));
+    // saved and reopened
+    const { Doc } = await load('doc.js'), { writeDxf2000 } = await load('dxf2000.js'), { readDxf } = await load('dxf.js');
+    const doc = new Doc();
+    doc.change('t', () => { for (const e of r.entities) doc.add({ ...e, layer: '0' }); });
+    const back = readDxf(writeDxf2000(doc).text), dd = new Doc(); dd.load(back.doc ?? back);
+    const es = [...(dd.entities?.values ? dd.entities.values() : dd.all())].filter((e) => e.type === 'hatch');
+    ok(es.filter((e) => gradOf(e)).length === 4 && es.some((e) => e.patlines?.length === made?.patlines.length), 'DXF saved and reopened: gradients and the made pattern stay', JSON.stringify(es.map((e) => [e.pattern, !!gradOf(e), e.patlines?.length])));
+  }
+}
 console.log(fail ? `${fail} FAILED, ${pass} passed` : `all ${pass} passed`);
 process.exit(fail ? 1 : 0);

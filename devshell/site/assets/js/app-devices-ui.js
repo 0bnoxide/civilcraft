@@ -173,7 +173,7 @@ function boot() {
   // ---- one loop for the devices that stream (3D mouse, controller) ----
   let raf = 0, lastT = 0;
   const space = { dev: null, t: [0, 0, 0], r: [0, 0, 0], buttons: 0, prev: 0 };
-  const pads = new Map();   // index → previous buttons bitmask
+  const pads = new Map();   // index → D.padState (what it has shown so far)
   function needLoop() { return (space.dev && P.spacemouse.on) || (pads.size && P.gamepad.on); }
   function kick() { if (!raf && needLoop()) { lastT = performance.now(); raf = requestAnimationFrame(tick); } }
   function busyUi() { return !!document.querySelector('dialog[open]'); }
@@ -192,7 +192,8 @@ function boot() {
     if (pads.size && P.gamepad.on && navigator.getGamepads) {
       for (const gp of navigator.getGamepads()) {
         if (!gp || !pads.has(gp.index)) continue;
-        const G = P.gamepad, a = (i) => D.deadZone(gp.axes[i] || 0, G.dead), inv = G.invertY ? -1 : 1;
+        const G = P.gamepad, st = pads.get(gp.index), was = st.status, r = D.padRead(st, gp, G.dead);
+        const a = (i) => D.deadZone(r.axes[i], G.dead), inv = G.invertY ? -1 : 1;
         const pairs = [];
         const stick = (act, x, y) => {
           if (act === 'view:pan') pairs.push(['pan-x', x], ['pan-y', y * inv]);
@@ -200,15 +201,13 @@ function boot() {
           else if (act === 'view:zoom') pairs.push(['zoom', -y * inv]);
         };
         stick(G.left, a(0), a(1)); stick(G.right, a(2), a(3));
-        if (G.triggers === 'view:zoom' && gp.mapping === 'standard') pairs.push(['zoom', (gp.buttons[7]?.value || 0) - (gp.buttons[6]?.value || 0)]);
+        if (G.triggers === 'view:zoom') pairs.push(['zoom', r.triggers]);
         const m = D.axesToView(pairs, G.speed, dt);
-        let bits = 0; gp.buttons.forEach((b, i) => { if (b.pressed && i < 31) bits |= 1 << i; });
         if (!busyUi()) {
           if (m.pan[0] || m.pan[1] || m.zoom !== 1 || m.orbit[0] || m.orbit[1]) { move(activeView(), { pan: [-m.pan[0], -m.pan[1]], zoom: m.zoom, orbit: m.orbit }); }
-          const prev = pads.get(gp.index) || 0;
-          for (const [name, i] of Object.entries(D.PAD_INDEX)) if ((bits & (1 << i)) && !(prev & (1 << i))) perform(G.buttons[name], { from: 'gamepad' });
+          for (const [name, i] of Object.entries(D.PAD_INDEX)) if (r.down & (1 << i)) perform(G.buttons[name], { from: 'gamepad' });
         }
-        pads.set(gp.index, bits);
+        if (was !== st.status) changed();   // the card says whether it is idle
         active = true;   // a controller is polled while connected
       }
     }
@@ -216,7 +215,7 @@ function boot() {
   }
 
   // game controllers: no permission; noticed on their first button press
-  window.addEventListener('gamepadconnected', (e) => { pads.set(e.gamepad.index, 0); markSeen('gamepad', e.gamepad.id); kick(); changed(); });
+  window.addEventListener('gamepadconnected', (e) => { pads.set(e.gamepad.index, D.padState(e.gamepad)); markSeen('gamepad', e.gamepad.id); kick(); changed(); });
   window.addEventListener('gamepaddisconnected', (e) => { pads.delete(e.gamepad.index); changed(); });
 
   // 3D mouse over WebHID
@@ -288,6 +287,7 @@ function boot() {
     connectSpace, connectMidi, learnMidi, midiInputs,
     spaceName: () => (space.dev ? space.dev.productName || 'HID' : ''),
     pads: () => (navigator.getGamepads ? [...navigator.getGamepads()].filter((g) => g && pads.has(g.index)).map((g) => g.id) : []),
+    padList: () => (navigator.getGamepads ? [...navigator.getGamepads()].filter((g) => g && pads.has(g.index)).map((g) => ({ name: g.id, status: pads.get(g.index).status })) : []),
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     // tests: feed a 3D mouse report or a frame as if a device sent it
     _space: space, _tick: (ms = 16) => { lastT = performance.now() - ms; tick(performance.now()); },
@@ -318,7 +318,9 @@ function mountSettings(A) {
   const openCards = new Set();
   let uid = 0;
 
+  let cmdList = null;   // the app's commands, read once per draw (every action list of the panel asked for them again: about 30 reads of the whole palette per open)
   function commands() {
+    if (cmdList) return cmdList;
     const I = window.ccInput;
     if (!I || !I.paletteItems) return [];
     return I.paletteItems().map((it) => ({ id: it.id.replace(/^input:/, ''), label: it.label, group: it.group }));
@@ -363,8 +365,9 @@ function mountSettings(A) {
     const s = A.seen()[dev];
     const d = el('details', { className: 'shell-dev', 'data-dev-card': dev, open: openCards.has(dev) });
     d.addEventListener('toggle', () => { if (d.open) openCards.add(dev); else openCards.delete(dev); });
+    const pad = dev === 'gamepad' ? A.padList()[0] : null;
     const state = dev === 'spacemouse' && A.spaceName() ? T('shell.dev.connected', { name: A.spaceName() })
-      : dev === 'gamepad' && A.pads().length ? T('shell.dev.connected', { name: A.pads()[0] })
+      : pad ? T(A.prefs().gamepad.on && (pad.status === 'press' || pad.status === 'held') ? 'shell.dev.gp.idle' : 'shell.dev.connected', { name: pad.name })
         : s ? T('shell.dev.seen') : T('shell.dev.notseen');
     d.append(el('summary', {}, icon(iconCls), ' ', el('span', { className: 'shell-dev-name' }, T('shell.dev.' + dev)), ' ', el('span', { className: 'shell-hint-text shell-dev-state', 'data-dev-state': '' }, state)));
     d.append(el('div', { className: 'shell-dev-body' }, body));
@@ -372,6 +375,10 @@ function mountSettings(A) {
   }
 
   function render() {
+    cmdList = null; cmdList = commands();
+    try { draw(); } finally { cmdList = null; }
+  }
+  function draw() {
     const P = A.prefs(), scope = A.scope();
     box.textContent = '';
     // scope: every app, or this app only
@@ -441,7 +448,13 @@ function mountSettings(A) {
 
     const G = P.gamepad;
     const stickList = [['off', 'shell.dev.act.off'], ['view:pan', 'shell.dev.act.pan'], ['view:orbit', 'shell.dev.act.orbit'], ['view:zoom', 'shell.dev.act.zoom']];
+    // what each one is, in plain words, and why it is idle (FX.1341: a device the person does not know as a controller)
+    const padWords = A.padList().flatMap((p) => [
+      el('p', { className: 'shell-hint-text', 'data-dev-pad': p.status }, T('shell.dev.gp.what', { name: p.name }), ' ',
+        G.on && p.status ? T('shell.dev.gp.why.' + p.status) : ''),
+    ]);
     box.append(card('gamepad', 'bi-controller', [
+      ...padWords,
       check('gamepad.on', G.on, 'shell.dev.on'),
       row('shell.dev.gp.left', choiceSelect('gamepad.left', G.left, stickList)),
       row('shell.dev.gp.right', choiceSelect('gamepad.right', G.right, stickList)),
@@ -535,7 +548,9 @@ function mountSettings(A) {
   // re-draw when the stored settings change (this tab, another window) and when the dialog opens (commands, devices seen)
   let quiet = false;
   A.on(() => { if (!quiet && (!dlg || dlg.open)) render(); });
-  if (dlg) new MutationObserver(() => { if (dlg.open) render(); }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
+  // owner 2026-12-13 ("open should be immediate ... lazy load the rest"): the dialog is shown first, the panel is drawn once it is on screen
+  const afterPaint = (fn) => (dlg.ccWhenOpen ? dlg.ccWhenOpen(fn) : requestAnimationFrame(() => setTimeout(fn, 0)));   // ccWhenOpen (app-settings.js): after the dialog's open motion
+  if (dlg) new MutationObserver(() => { if (dlg.open) afterPaint(() => { if (dlg.open) render(); }); }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
   // Startup perf (2026-11-05): the panel builds every action list from the app's whole command palette (~120 ms on CadCraft), and nobody sees it
   // until Settings is open. So it is drawn when the dialog opens (the observer above), not at page load.
   window.addEventListener('cc-input-ready', () => { if (!dlg || dlg.open) render(); });

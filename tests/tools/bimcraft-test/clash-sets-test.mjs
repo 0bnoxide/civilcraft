@@ -216,6 +216,74 @@ export async function clashSetsMode({ APP, WebIFC, IfcModel, quiet }) {
   let big = ''; try { S.saveOp({ result: { ...again, hits: Array.from({ length: 5000 }, (_, i) => ({ ...again.hits[0], id: 'x'.repeat(90) + i, na: 'n'.repeat(300), nb: 'n'.repeat(300), note: 'q'.repeat(1000) })) } }); } catch (e) { big = e.key; }
   ok(big === 'clash.save.toobig', 'a result too large for the file is refused before anything is written');
 
+  // ---- MW.441: the record of what a run covered
+  console.log('== the record of a run');
+  const REC = await import(path.join(APP, 'clash-record.js'));
+  const t = (k, v = {}) => k + Object.entries(v).map(([a, b]) => ' ' + a + '=' + b).join('');
+  const lv = { 1: 'Level 1', 3: 'Level 1', 2: 'Level 2', 4: 'Level 2' };
+  const mk = (over = {}) => REC.buildRecord({
+    at: '2026-12-13T10:00:00Z', who: 'EL', ms: 1234, ruleSet: '', rules: REC.rulesOf(null, { tol: 0.01, joined: true }),
+    files: [{ name: 'house.ifc', size: 100, mod: '2026-12-01T00:00:00.000Z', linked: false }],
+    checks: [{ a: { def: { value: 'cls:IfcDuctSegment' }, keys: [1, 3, 5] }, b: { def: { value: 'cls:IfcBeam' }, keys: [2, 4] } }],
+    universe: [1, 2, 3, 4, 5, 6, 7], noShape: [{ key: 8, guid: G('N'), name: 'Duct with no shape' }], drawn: new Set([1, 2, 3, 4]),
+    joined: [[1, 2], [6, 7]], dropped: [{ a: 3, b: 4, why: 'host' }, { a: 4, b: 3, why: 'host' }], levelOf: (k) => lv[k] || '', guidOf: (k) => G(String.fromCharCode(96 + k)),
+    tested: 5, found: 2, approved: 1, ...over,
+  });
+  const one = mk(), o = one.record.out;
+  ok(one.record.a === 3 && one.record.b === 2 && one.record.checks[0].a.n === 3 && one.record.tested === 5 && one.record.found === 2, 'record: set sizes, pairs tested, clashes found');
+  ok(o.neither.n === 2 && o.nogeom.n === 2 && o.nogeom.names[0] === 'Duct with no shape' && one.keys.neither.join() === '6,7' && one.keys.nogeom.join() === '5,8', 'record: left out in neither set and with no shape', o);
+  ok(o.joined.pairs === 1 && o.joined.n === 2 && o.host.pairs === 1 && o.host.n === 2 && !o.system && !o.touching, 'record: left out by a rule, one pair each way round once');
+  ok(JSON.stringify(one.record.levels) === JSON.stringify([{ name: 'Level 1', n: 2 }, { name: 'Level 2', n: 2 }]) && REC.leftOut(one.record) === 4, 'record: levels covered, and the total left out');
+  const rs = REC.rulesOf({ tolerance: 0.02, clearance: 0.05, ignore: { joined: false, sameSystem: true, sameHost: true, touching: 0.003 } });
+  ok(rs.map((r) => r.kind).join() === 'hard,clearance,system,host,touching' && rs[1].tol === 0.05, 'the rules of a rule set, each with its tolerance');
+  ok(REC.diffRecords(one.record, mk().record).length === 0 && REC.diffRecords(undefined, one.record).length === 0, 'the same run again, or no earlier record: no difference');
+  const two = mk({ checks: [{ a: { def: { value: 'pick' }, keys: [1] }, b: { def: { value: 'cls:IfcBeam' }, keys: [2, 4] } }], rules: [{ kind: 'hard', tol: 0.05 }, { kind: 'host' }], files: [{ name: 'house.ifc', size: 120, mod: '2026-12-02T00:00:00.000Z', linked: false }] });
+  const df = REC.diffRecords(one.record, two.record);
+  ok(df.some((d) => d.code === 'set' && d.side === 'a' && d.from === 3 && d.to === 1) && !df.some((d) => d.code === 'set' && d.side === 'b'), 'difference: set A fell by more than a tenth, set B did not', df);
+  ok(['def', 'rule.tol', 'rule.added', 'rule.removed', 'file.changed'].every((c) => df.some((d) => d.code === c)), 'difference: definition, tolerance, rule added and removed, model file changed', df);
+  two.record.diff = df;
+  const words = REC.describeRecord(two.record, t);
+  ok(/a=1 b=2/.test(words.summary) && words.sections.find((s) => s.id === 'out').lines.every((l) => l.reason) && words.sections.find((s) => s.id === 'diff').lines.length === df.length, 'the words: a summary, a reason on each left-out line, a line per difference');
+  ok(REC.recordCsv(mk({ who: '=cmd()' }).record, (k, v = {}) => (k === 'clash.rec.who' ? v.who : k)).includes("'=cmd()"), 'the CSV does not let a cell run as a formula');
+  const kept = R.unpackResult(R.packResult({ ...carried, record: two.record }));
+  ok(JSON.stringify(kept.record) === JSON.stringify(two.record), 'the record is kept with the result, unchanged');
+  ok(R.unpackResult(R.packResult(carried)).record === undefined && R.unpackResult('{"hits":[],"record":{"nope":1}}').record === undefined, 'a result saved by an earlier version reads with no record');
+  const issue = R.groupTopics({ ...carried, record: one.record }, { guid: () => 'g', now: 'n' })[0];
+  ok(/^Check run 2026-12-13 10:00 UTC/.test(issue.description) && !/^Check run/.test(R.groupTopics(carried, { guid: () => 'g', now: 'n' })[0].description), 'an issue made from the result names the run');
+  const E2 = [box(1, 0, 0, 0, 1, 1, 1), box(2, 0.5, 0.5, 0.5, 1, 1, 1)];
+  let total = -1; K.clashes(E2, E2, { onProgress: (d, n) => { total = n; } });
+  ok(total === 1, 'an element in both sets: a pair is compared and counted once', total);
+  const seenPairs = [], gone2 = [];
+  await RU.runRuleSet({ name: 'T', tolerance: 0.001, pairs: [{ a: 'A', b: 'B' }], ignore: { sameSystem: true } }, { ...env, checked: (c) => seenPairs.push(c), dropped: (c, why) => gone2.push(why) });
+  ok(seenPairs.length === 1 && seenPairs[0].ka.length === 4 && gone2.includes('system'), 'a rule-set run reports what it checked and what a rule left out');
+
+  // ---- faces that only touch
+  const bx = (key, x0, y0, z0, x1, y1, z1) => {
+    const v = (i) => [i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0];
+    return { key, box: [x0, y0, z0, x1, y1, z1], tris: Float32Array.from([[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]].flatMap(([a, b, c, d]) => [a, b, c, a, c, d].flatMap(v))) };
+  };
+  const TA = [bx(1, 0, 0, 0, 4, 0.3, 0.3)], TB = [bx(2, 1, 0.3, 0.05, 3, 0.6, 0.25), bx(3, 3.5, 0.2, 0.1, 3.7, 0.7, 0.2)];
+  const tenv = { keysOf: (c) => (c === 'A' ? [1] : [2, 3]), prepare: () => ({ A: TA, B: TB, skip: null }) };
+  const flush = { name: 'Faces', tolerance: 0.001, pairs: [{ a: 'A', b: 'B' }] };
+  ok(RU.cleanRuleSet(flush).touching === 'ignore' && RU.cleanRuleSet({ ...base, touching: 'yes' }).touching === 'ignore' && RU.DEFAULTS.touching === 'ignore', 'a set saved before reads ignore');
+  ok(RU.importRuleSets(RU.exportRuleSets([RU.cleanRuleSet({ ...base, touching: 'warn' })]), []).list[0].touching === 'warn', 'warn is kept through export and import');
+  ok((await RU.runRuleSet(flush, tenv)).raw.map((c) => c.kind).join() === 'hard', 'ignore: the overlap only');
+  const warned = (await RU.runRuleSet({ ...base, touching: 'warn', ignore: { touching: 0.005 } }, tenv)).raw;
+  ok(warned.map((c) => c.kind).join() === 'hard,touch', 'warn: the touch after the overlap; ignoring small overlaps does not drop it', warned.map((c) => c.kind));
+  ok((await RU.runRuleSet({ ...base, touching: 'warn', ignore: { sameSystem: true } }, { ...tenv, systemOf: () => 'S' })).raw.length === 0, 'the ignore rules apply to touches too');
+  const th = R.toHits(warned, (k) => info.get(k));
+  const run1 = R.compareRuns(null, th, { at: 'a' });
+  ok(R.countsOf(run1).touch === 1 && R.countsOf(run1).total === 2 && R.countsOf(first).touch === 0, 'counts: warnings apart, the total still every hit');
+  ok(R.unpackResult(R.packResult(run1)).hits.filter((h) => h.kind === 'touch').length === 1, 'a touch is saved as a touch');
+  ok(R.groupTopics(run1, { guid: () => 'g', now: 'n' }).some((x) => /\(touching\)/.test(x.description)), 'BCF: the topic reads touching');
+  const t1 = th.find((h) => h.kind === 'touch');
+  const run2 = R.compareRuns(R.setApproved(run1, [t1.id], true), th.map((h) => (h.id === t1.id ? { ...h, kind: 'hard', depth: 0.02 } : h)), { at: 'b' });
+  ok(run2.hits.every((h) => h.state === 'active') && run2.resolved.length === 0, 'a touch that became an overlap is the same pair, still active');
+  ok(!run2.hits.find((h) => h.id === t1.id).approved, 'the approval of the warning does not cover the overlap');
+  const tr = REC.rulesOf({ ignore: {}, touching: 'warn', tolerance: 0.01 }), pr = REC.rulesOf(null, { tol: 0.01, touch: true });
+  ok(tr.some((r) => r.kind === 'touch') && pr.some((r) => r.kind === 'touch') && !REC.rulesOf(null, { tol: 0.01 }).some((r) => r.kind === 'touch'), 'the record says whether touches were listed');
+  ok(R.foundLine([{ kind: 'hard' }, { touch: true }], (k, v) => k + v.n) === 'clash.found1 clash.found.touch1', 'the found line counts overlaps and touches apart');
+
   console.log(`clash sets: ${good} ok, ${bad} failed`);
   return bad ? 1 : 0;
 }

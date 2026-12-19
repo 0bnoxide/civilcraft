@@ -8,6 +8,11 @@ keywords: whats new, what's new, 0.12.1, patch, release notes, changelog, change
 
 This is what changed in CivilCraft 0.12.1, a patch release to 0.12. It switches on a set of interface features that were finished but until now ran only in our test builds. Everything in 0.12 is still there: see What's new in 0.12 (earlier).
 
+## In the lab build (0.16)
+
+- **Assistant suggestions you have not decided are kept** in this browser and offered again when you open the file: **Bring back** or **Discard**. A file never saved keeps none. See [Let it only suggest](topic:assistants).
+- **An assistant or script can work the window itself: list and press buttons, run commands, type answers and take a picture of the window.** It is off until you tick **Press buttons and take pictures of the window** under Assistants in Settings. See [Use CivilCraft with an assistant](topic:assistants).
+
 ## Fixed
 
 - **Take the tour.** The start card's Take the tour button did nothing. It now opens the guided tour.
@@ -47,4 +52,5 @@ This is what changed in CivilCraft 0.12.1, a patch release to 0.12. It switches 
 
 ## In the 0.14 lab build
 
+- Fences follow arcs and smooth curves: a fence along an alignment follows its curves, and Smooth curve through the points bends a fence along a drawn line. See [Fences](topic:fences).
 - Every app: Esc stops slow work, the same as the Stop button on the working card.

@@ -369,6 +369,18 @@
     var p = load()[nameOf(d)];
     if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) put(d, p.x, p.y); else centre(d);
   }
+  /** An open dialog is shown whole (owner 2026-12-17: a place kept on a big screen must not leave it off a laptop's). The kept place
+   *  is applied again first and not overwritten, so the big screen gets it back. */
+  function fit(d) {
+    if (!d.open || small.matches || d.classList.contains('shell-dw-dialog')) return;
+    restore(d);
+    if (!d.style.left) return;   // centred by its stylesheet: already on screen
+    var w = d.ownerDocument.defaultView, r = d.getBoundingClientRect();
+    d.style.left = Math.round(Math.max(0, Math.min(r.left, w.innerWidth - r.width))) + 'px';
+    d.style.top = Math.round(Math.max(0, Math.min(r.top, w.innerHeight - r.height))) + 'px';
+  }
+  window.addEventListener('resize', function () { [].forEach.call(document.querySelectorAll('dialog[open]'), function (d) { if (set.has(d)) fit(d); }); });
+  var sized = typeof ResizeObserver === 'function' ? new ResizeObserver(function (list) { list.forEach(function (e) { fit(e.target); }); }) : null;   // opening, and content filled in after it
   function say(t) { if (window.ccShellScreen && ccShellScreen.say) ccShellScreen.say(t); }
 
   function setup(d) {
@@ -426,6 +438,7 @@
     }
     d.addEventListener('close', function () { var p = popEntry(d); if (p) dock(p, false); });
     restore(d);
+    if (sized) sized.observe(d);
   }
 
   /* ---------------- Own window (Studio) ---------------- */
@@ -594,4 +607,31 @@
       dlg.showModal(); yes.focus();
     });
   };
+})();
+
+/* Owner 2026-12-14 ("full screen, bug reporting, help, settings (far right)"): on the app bar, Report a problem, Help, Settings and Full screen
+ * are the last four buttons, whatever the shell and the apps add later (they insert in front of Settings). Report and Help are moved to sit
+ * just before Settings; Settings and Full screen keep their places. The phone bar orders itself (app-phone.js) and is left alone. */
+(function () {
+  'use strict';
+  var bar = document.querySelector('.app-bar');
+  if (!bar || typeof MutationObserver === 'undefined') return;
+  var SEL = ['.app-bar-report', '.app-bar-help', '.app-bar-settings', '.app-bar-fs'];
+  var busy = false;
+  function keep() {
+    busy = false;
+    if (document.documentElement.classList.contains('cc-phone')) return;
+    var four = [];
+    SEL.forEach(function (s) { var n = bar.querySelector(':scope > ' + s); if (n) four.push(n); });
+    if (four.length < 2) return;
+    var last = four[four.length - 1], inside = false, stray = false;
+    for (var n = four[0]; n && n !== last; n = n.nextElementSibling) {
+      if (four.indexOf(n) >= 0) { inside = true; continue; }
+      if (inside && n.tagName === 'BUTTON' && !n.hidden) { stray = true; break; }
+    }
+    if (!stray) return;
+    for (var i = 0; i < four.length - 1; i++) bar.insertBefore(four[i], last);   // in order, just before the last of the four
+  }
+  new MutationObserver(function () { if (!busy) { busy = true; (window.requestAnimationFrame || setTimeout)(keep); } }).observe(bar, { childList: true });
+  keep();
 })();
