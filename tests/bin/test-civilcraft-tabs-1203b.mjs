@@ -52,10 +52,11 @@ ok(tabsOf('ribbon').length - 8 === 3, 'ribbon: three tabs added (Site, Corridors
 }
 
 section('Each command on exactly one tab, none lost');
+const geometry015 = ['surface.table-points', 'surface.table-parcels', 'surface.table-courses', 'surface.parcel-row'];
 for (const k of ['ribbon', 'drafting']) {
   const now = new Set(tabsOf(k).flatMap(idsOf));
   ok(BEFORE[k].every((id) => now.has(id)), k + ': no command lost', BEFORE[k].filter((id) => !now.has(id)));
-  const NEWER = ['surface.boundary-extract', 'surface.boundary-remove', 'surface.erosion', 'edit.my-objects', 'surface.offset-alignment', 'surface.points', 'surface.triangles', 'design.alignment-from-line', 'surface.station-offset', 'surface.edit-boundary', 'surface.tin-tri', 'surface.tin-add', 'surface.tin-rm', 'surface.tin-flip', 'surface.tin-line', 'surface.tin-unedit', 'surface.tin-reset', 'surface.surface-volume'];   /* MW.172 */   // 0.13.1 s-2582 / s-2578: Edit boundary, the Edit surface tools and Station and offset input; 0.13 FX.845 (s-2486): Points and Triangles on the Surfaces tab; 0.13 PO.3 (civil-13): My objects, in the Edit group, not a discipline tool; 0.13 WB.11: Offset alignment, in the Corridors group
+  const NEWER = ['surface.boundary-extract', 'surface.boundary-remove', 'surface.erosion', 'edit.my-objects', 'surface.offset-alignment', 'surface.points', 'surface.triangles', 'design.alignment-from-line', 'surface.station-offset', 'surface.edit-boundary', 'surface.tin-tri', 'surface.tin-add', 'surface.tin-rm', 'surface.tin-flip', 'surface.tin-line', 'surface.tin-unedit', 'surface.tin-reset', 'surface.surface-volume', ...geometry015];   /* MW.172 */   // 0.13.1 s-2582 / s-2578: Edit boundary, the Edit surface tools and Station and offset input; 0.13 FX.845 (s-2486): Points and Triangles on the Surfaces tab; 0.13 PO.3 (civil-13): My objects, in the Edit group, not a discipline tool; 0.13 WB.11: Offset alignment, in the Corridors group
   const DRAWN = (id) => id.startsWith('cvdraw.') || id === 'surface.create-points' || id.startsWith('survey.') || id === 'measure.label-bearing';   // FX.958; s-2732: the surveyor's Inverse, Best fit and bearing labels: the Drawing tab's commands (and today's Tangent arc, Fillet), Create points
   ok([...now].every((id) => BEFORE[k].includes(id) || NEWER.includes(id) || DRAWN(id)), k + ': nothing new appears', [...now].filter((id) => !BEFORE[k].includes(id) && !NEWER.includes(id) && !DRAWN(id)));
   const reg = new Set(IC.COMMANDS.map((c) => c.id));
@@ -74,7 +75,7 @@ const WANT = {
     'surface.fl-terrain', 'surface.fl-group', 'surface.fl-offset', 'surface.fl-slope', 'surface.fl-long', 'surface.fl-trim', 'surface.fl-extend', 'surface.fl-break', 'surface.fl-join', 'surface.fl-reverse', 'surface.fl-team'],
   corridors: ['surface.corridors', 'surface.corridor-templates', 'surface.geo-road', 'surface.geo-rail', 'surface.eg-route'],
   drainage: ['design.pipe', 'surface.eg-rain', 'surface.eg-pond', 'surface.river', 'surface.utilities', 'surface.util-run', 'surface.water'],
-  geometry: ['surface.sections', 'surface.sample-lines', 'surface.free-section', 'surface.section-lines', 'surface.geo-survey', 'design.alignment', 'design.profile', 'surface.design-point'],
+  geometry: [...geometry015, 'surface.sections', 'surface.sample-lines', 'surface.free-section', 'surface.section-lines', 'surface.geo-survey', 'design.alignment', 'design.profile', 'surface.design-point'],
 };
 for (const [tab, ids] of Object.entries(WANT)) for (const k of ['ribbon', 'drafting'])
   ok(ids.every((id) => tabHolding(k, id).includes(tab)), k + ': ' + tab + ' holds its ' + ids.length + ' tools', ids.filter((id) => !tabHolding(k, id).includes(tab)));

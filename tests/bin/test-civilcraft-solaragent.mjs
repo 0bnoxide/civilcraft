@@ -13,7 +13,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APP = path.join(REPO, 'public_html/assets/apps/civilcraft/dev');
 const manifest = JSON.parse(fs.readFileSync(path.join(APP, 'manifest.json'), 'utf8'));
 registerHooks({ resolve(spec, ctx, next) { const m = manifest.imports?.[spec]; if (m && spec !== 'three') return { url: pathToFileURL(path.join(REPO, 'public_html', m)).href, shortCircuit: true }; return next(spec, ctx); } });
-const mod = (f) => import(pathToFileURL(f.startsWith('/') ? f : path.join(APP, f)).href);
+const mod = (f) => import(pathToFileURL(path.resolve(APP, f)).href);
 (await mod('i18n.js')).init({ strings: JSON.parse(fs.readFileSync(path.join(APP, 'lang/en.json'), 'utf8')) });
 const PJ = await mod('project.js'), AG = await mod('solar-agent.js'), CT = await mod(path.join(REPO, 'tools/mcp/contract.mjs'));
 let pass = 0, fail = 0;
