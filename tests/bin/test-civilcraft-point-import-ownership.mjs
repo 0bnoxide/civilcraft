@@ -293,6 +293,30 @@ for (const [gate, label] of [['gis', 'GIS initialization'], ['units', 'Unit choi
 
 test('A stale CRS picker result cannot post a unit warning over B’s Open status', () => scenario('picker', 'incompatible', true));
 
+test('a latitude/longitude import can adopt metre units in an empty feet project', async () => {
+  const h = harness('picker');
+  const p = h.ctx.project;
+  assert.equal(p.state.units, 'ft');
+  const { finished } = await h.start();
+  await h.answer('incompatible');
+  await finished;
+  assert.equal(p.state.units, 'm');
+  assert.equal(p.state.crs.code, 26912);
+  assert.equal(p.points[0].n, 'G1');
+  closeTo(p.points[0].x, 500000, 0.01, 'Projected E');
+});
+
+test('a pending CRS choice cannot relabel work added while the picker was open', async () => {
+  const h = harness('picker');
+  const p = h.ctx.project;
+  const { finished } = await h.start();
+  p.setPoints([{ n: 'P1', x: 12, y: 30, z: 7 }], 'new.csv');
+  const before = surveyState(p);
+  await h.answer('incompatible');
+  await finished;
+  assert.deepEqual(surveyState(p), before);
+});
+
 function loadB(h, hasCrs) {
   const { project } = Project.fromJSON(projectFile('B', hasCrs));
   createLive(() => h.ctx.project).load(createLive(() => project).snapshot());
