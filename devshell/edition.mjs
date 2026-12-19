@@ -132,7 +132,7 @@ for (const f of ['assets/css/tokens.css', 'assets/css/site.css', 'assets/css/app
   // Kept in step with devshell/edition.php (edition-parity.mjs compares the two editions file by file): the shared scripts the site's packer
   // copies that this list had fallen behind on.
   'assets/js/docinfo.js', 'assets/js/app-docinfo.js', 'assets/js/app-about-capture.js', 'assets/js/app-settings-search.js', 'assets/js/app-connect-ai.js', 'assets/js/mcp-clients.js', 'assets/js/app-import-units.js', 'assets/js/import-units.js', 'assets/js/problems.js', 'assets/js/problems-pdf.js', 'assets/js/app-problems.js', 'assets/css/app-problems.css', 'assets/js/app-nodes.js', 'assets/css/app-nodes.css', 'assets/js/app-addons.js', 'assets/js/app-addon-license.js', 'assets/js/addon-license.js', 'assets/js/addon-license-keys.js', 'assets/js/app-crosshair.js', 'assets/js/app-toolbar-tear.js', 'assets/js/app-fit.js', 'assets/js/app-palette.js', 'assets/js/app-addons-account.js', 'assets/js/app-addons-account-mount.js', 'assets/js/app-devices.js', 'assets/js/app-devices-ui.js', 'assets/js/app-devices-studio.js', 'assets/js/teamwork.js', 'assets/js/app-teamwork.js', 'assets/js/engines.js', 'assets/js/app-engines.js',
-  'assets/js/app-account-sync.js',
+  'assets/js/app-account-sync.js', 'assets/js/app-launch.js',
   'favicon.svg', 'favicon.ico', 'favicon-32.png']) {
   fs.mkdirSync(path.dirname(path.join(ed, f)), { recursive: true });
   fs.copyFileSync(path.join(SITE, f), path.join(ed, f));
