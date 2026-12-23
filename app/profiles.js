@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+import { cleanName as styleName } from './element-styles.js';
 /**
  * profiles.js — several named profiles on one alignment (0.13 FX.846, s-2488). No DOM; every function changes the alignment record in place
  * (call it inside project.change: one undo step).
@@ -93,7 +94,7 @@ export function setActive(a, id, defaultName) {
   if (id === activeId(a)) return true;
   const i = (a.profiles || []).findIndex((p) => p.id === id);
   if (i < 0) return false;
-  const next = a.profiles[i], old = { id: activeId(a), name: activeName(a, defaultName), color: activeColor(a), pvis: a.pvis || [] };
+  const next = a.profiles[i], old = { id: activeId(a), name: activeName(a, defaultName), color: activeColor(a), pvis: a.pvis || [], ...(a.profEs ? { es: a.profEs } : {}) };
   a.profiles.splice(i, 1, old);
   if (a.profIfcSource) old.ifcSource = a.profIfcSource;
   if (next.ifcSource) a.profIfcSource = next.ifcSource; else delete a.profIfcSource;
@@ -102,6 +103,7 @@ export function setActive(a, id, defaultName) {
   a.pvis = next.pvis; a.profId = next.id; a.profName = next.name;
   if (next.color === 'red') delete a.profColor; else a.profColor = next.color;
   if (a.profId === 'p1') delete a.profId;
+  if (next.es) a.profEs = next.es; else delete a.profEs;
   return true;
 }
 
@@ -141,6 +143,8 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
   const col = colorKey(raw?.profColor);
   if (pid !== 'p1') out.profId = pid;
   if (col && col !== 'red') out.profColor = col;
+  const activeEs = styleName(raw?.profEs);   // element styles: each profile's own
+  if (activeEs) out.profEs = activeEs;
   const activeSource = cleanIfcSource(raw?.profIfcSource);
   if (activeSource) out.profIfcSource = activeSource;
   // Older LandXML projects can carry a source name without a role.
@@ -171,7 +175,8 @@ export function cleanProfileKeys(raw, cleanPvi, defaultName, limit = 1e4) {
     names.add(nm.toLowerCase());
     const ifcSource = cleanIfcSource(p.ifcSource);
     const lxSourceName = cleanName(p.lxSourceName);
-    list.push({ id, name: nm, color: colorKey(p.color) || PROFILE_COLORS[(list.length + 1) % PROFILE_COLORS.length], pvis, ...(ifcSource ? { ifcSource } : {}), ...(lxSourceName ? { lxSourceName } : {}) });
+    const es = styleName(p.es);
+    list.push({ id, name: nm, color: colorKey(p.color) || PROFILE_COLORS[(list.length + 1) % PROFILE_COLORS.length], pvis, ...(es ? { es } : {}), ...(ifcSource ? { ifcSource } : {}), ...(lxSourceName ? { lxSourceName } : {}) });
   }
   if (merging) {
     let nameUnnamedActive = false;
