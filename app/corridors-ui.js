@@ -218,7 +218,7 @@ export function createCorridors(ctx) {
     try {
       if (mode === 'add') {
         const f = files[0], other = await readFile(f);
-        if (other.state.units !== P().state.units && !RB.emptyFile(P())) return xnote(t('xref.err.units', { file: f.name, units: other.state.units }), false);
+        if (!RB.sameUnits(other.state, P().state) && !RB.emptyFile(P())) return xnote(t('xref.err.units', { file: f.name, units: RB.unitName(other.state) }), false);
         xpend = { other, name: f.name, info: XR.listSource(other), ps: new Set(), pa: new Set(), corridor: false };
         for (const x of xpend.info.surfaces) xpend.ps.add(x.name);
         render();
@@ -230,7 +230,7 @@ export function createCorridors(ctx) {
       } else if (mode?.startsWith('refresh:')) {
         const file = mode.slice(8), f = files[0], other = await readFile(f), r = XR.refreshFile(P(), other, file);
         xstate = null;
-        xnote(!r.ok ? t('xref.err.read', { file, why: r.why }) : r.changed ? t('xref.refreshed', { file, alignments: r.alignments, surfaces: r.surfaces }) : t('xref.refreshed.same', { file }), !!r.ok);
+        xnote(r.why === 'units' ? t('xref.err.units', { file: f.name, units: r.units }) : !r.ok ? t('xref.err.read', { file, why: r.why }) : r.changed ? t('xref.refreshed', { file, alignments: r.alignments, surfaces: r.surfaces }) : t('xref.refreshed.same', { file }), !!r.ok);
       }
     } catch (e) { xnote(t('xref.err.read', { file: files[0]?.name || '', why: e.message }), false); }
   }

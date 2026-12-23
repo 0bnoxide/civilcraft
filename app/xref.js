@@ -22,7 +22,8 @@
  *   containerInfo(p)             → { container: bool, files: n, own: bool }   container = it has references and nothing of its own
  */
 import * as CO from './corridor-objects.js';
-import { emptyFile } from './ref-bundle.js';
+import { emptyFile, sameUnits, unitName } from './ref-bundle.js';
+import { footOf } from './units.js';
 import { t } from './i18n.js';
 
 const MAX_FILES = 40;
@@ -62,7 +63,7 @@ const refItem = (g, file, now) => ({ name: g.name, pts: g.pts, faces: g.faces, r
 export function referenceFile(p, source, file, opts = {}) {
   const now = opts.now || new Date().toISOString(), other = source.state, f = String(file || '').slice(0, 200);
   if (!f) return { ok: false, why: 'nofile' };
-  if (other.units !== p.state.units && !emptyFile(p)) return { ok: false, why: 'units', units: other.units };
+  if (!sameUnits(other, p.state) && !emptyFile(p)) return { ok: false, why: 'units', units: unitName(other) };   // feet of a different foot are another length
   const have = new Set((p.state.alignments || []).filter((a) => a.ref?.file === f).map((a) => a.ref.name));
   const alist = CO.alignmentsOf(other).filter((a) => opts.alignments === '*' || (opts.alignments || []).includes(a.id));
   const offered = surfacesOf(source), want = opts.surfaces === '*' ? offered : offered.filter((g) => (opts.surfaces || []).includes(g.name));
@@ -70,9 +71,11 @@ export function referenceFile(p, source, file, opts = {}) {
   const fresh = alist.filter((a) => !have.has(a.name));
   if (!want.length && !fresh.length) return { ok: false, why: alist.length ? 'already' : 'nothing', skipped };
   const adopt = !!opts.adoptUnits && emptyFile(p) && other.units !== p.state.units;
+  const foot = (s) => footOf(s.units, s.crs, s.foot), adoptFoot = !!opts.adoptUnits && emptyFile(p) && other.units === 'ft' && foot(other) !== foot(p.state);
   const ids = [];
   const fn = (st) => {
     if (adopt) st.units = other.units;
+    if (adoptFoot) st.foot = foot(other);
     for (const a of fresh) { const id = CO.referenceAlignment(st, other, a.id, f, (x) => p.nextId(x), now, { corridor: !!opts.corridor, ground: want.length > 0 }); if (id) ids.push(id); }
   };
   // the surfaces of this file already referenced and not asked for again stay: only the asked-for names are replaced
@@ -124,6 +127,7 @@ export function refreshFile(p, source, file, opts = {}) {
   const aligns = (p.state.alignments || []).filter((a) => a.ref?.file === f);
   const mine = p.refSurfaces().filter((m) => m.ref.file === f);
   if (!aligns.length && !mine.length) return { ok: false, why: 'none' };
+  if (!sameUnits(other, p.state)) return { ok: false, why: 'units', units: unitName(other) };   // as reloadWithBundle: lengths are copied as they are
   const offered = new Map(surfacesOf(source).map((x) => [x.name, x]));
   const missing = [];
   const items = mine.map((m) => {
