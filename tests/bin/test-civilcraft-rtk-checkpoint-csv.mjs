@@ -25,10 +25,10 @@ const ridge = {
   ],
 };
 
-test('keeps every checkpoint and status, signed numbers and full precision in one table', () => {
+test('keeps every checkpoint and status and signed numbers in one table', () => {
   const before = structuredClone(ridge);
   const csv = rtkCheckpointCsv(ridge);
-  const maxTail = 'tn1,RTK ridge,local-A,m,m,level-A,0.25,m,true,15,mm,6,4,-0.09375,0.28641098093474,0.5,D,0.3125,surface.verticalDatum|checkpoint.horizontalCrs';
+  const maxTail = 'tn1,RTK ridge,local-A,m,m,level-A,0.25,m,true,15,mm,6,4,-0.09375,0.286411,0.5,D,0.3125,surface.verticalDatum|checkpoint.horizontalCrs';
   const tail = maxTail.replace(',D,', ',,');
   assert.deepEqual(csv.split('\r\n'), [
     header,
@@ -87,15 +87,15 @@ test('guards text prefixes, including whitespace and fullwidth forms, while keep
   const report = {
     surface: { id: '@id', name: '  =name', sourceResolutionUnit: '＝unit' },
     reference: { horizontalCrs: '+crs', xyUnit: '＋xy', zUnit: '－z', verticalDatum: '\t=datum' },
-    rtk: { uncertaintyUnit: '＠unit' }, summary: { inputCount: 1, pairedCount: 1, bias: -1e-12, maxAbsErrorId: '-0.125' },
-    rows: [{ id: '-0.125', easting: -1, northing: 0, observedZ: 0, surfaceZ: -1e-12, residual: -1e-12,
+    rtk: { uncertaintyUnit: '＠unit' }, summary: { inputCount: 1, pairedCount: 1, bias: -0.25, maxAbsErrorId: '-0.125' },
+    rows: [{ id: '-0.125', easting: -1, northing: 0, observedZ: 0, surfaceZ: -0.25, residual: -0.25,
       status: '=status', sourceLine: 2 }],
   };
   const records = rtkCheckpointCsv(report).split('\r\n');
   assert.equal(records.length, 3);
   assert.deepEqual(records[1].split(','), [
-    'checkpoint', "'-0.125", '-1', '0', '0', '-1e-12', '-1e-12', "'=status", '2', "'@id", "'  =name",
-    "'+crs", "'＋xy", "'－z", "'\t=datum", '', "'＝unit", '', '', "'＠unit", '1', '1', '-1e-12', '', '', "'-0.125", '', '',
+    'checkpoint', "'-0.125", '-1', '0', '0', '-0.25', '-0.25', "'=status", '2', "'@id", "'  =name",
+    "'+crs", "'＋xy", "'－z", "'\t=datum", '', "'＝unit", '', '', "'＠unit", '1', '1', '-0.25', '', '', "'-0.125", '', '',
   ]);
 });
 
@@ -129,6 +129,24 @@ test('an 8192-character maximum ID is preserved once in the maximum column witho
   assert.ok(Buffer.byteLength(csv) < 300000);
   assert.equal(csv.split('\r\n').length, 1002);
   assert.equal(csv.split("'" + maxAbsErrorId).length, 3);
+});
+
+test('rounds float noise in computed values to the report precision and keeps entered values', () => {
+  // Values from the Dec 2026 browser check: 100.2 - 100.25 and friends.
+  const report = {
+    surface: { id: 'eg', name: 'Existing ground' }, reference: { zUnit: 'm' },
+    summary: { inputCount: 2, pairedCount: 2, bias: 0.046666666666666856, rmse: 0.08286535263103872,
+      maxAbsError: 0.09999999999999432, maxAbsErrorId: 'CP2', sampleStdDev: 0.08386497083605826 },
+    rows: [
+      { id: 'CP1', easting: 2.123456789, northing: 2, observedZ: 100.2512345, surfaceZ: 100.20000000000002,
+        residual: -0.04999999999999716, status: 'paired', sourceLine: 2 },
+      { id: 'CP2', easting: 5, northing: 5, observedZ: 100.4, surfaceZ: 100.5, residual: 4e-15, status: 'paired', sourceLine: 3 },
+    ],
+  };
+  const records = rtkCheckpointCsv(report).split('\r\n').map(r => r.split(','));
+  assert.deepEqual(records[1].slice(2, 7), ['2.123456789', '2', '100.2512345', '100.2', '-0.05']);
+  assert.deepEqual(records[2].slice(4, 7), ['100.4', '100.5', '0']);
+  assert.deepEqual([22, 23, 24, 25, 26].map(i => records[2][i]), ['0.046667', '0.082865', '0.1', 'CP2', '0.083865']);
 });
 
 test('refuses a complete export over 16 MiB measured in UTF-8 bytes', () => {
